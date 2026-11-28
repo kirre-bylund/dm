@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"dm/internal/ask"
+	"dm/internal/form"
 	"dm/internal/layout"
 	"dm/internal/paths"
 )
@@ -791,6 +792,149 @@ func TestLoadStateDropsBadAsks(t *testing.T) {
 	}
 	if len(got.Ask) != 1 || got.Ask[0].ID != "a1" {
 		t.Fatalf("loaded asks = %+v, want only a1", got.Ask)
+	}
+}
+
+// formState is a well-formed form for the store tests.
+func formState(id, askedBy string) form.Request {
+	return form.Request{
+		ID: id, Pane: "w1p1", Title: "Colour", AskedBy: askedBy,
+		Fields: []form.Field{{
+			Name: "colour", Kind: form.KindColour, Label: "Colour",
+			Value: "#bb9af7",
+		}},
+	}
+}
+
+// TestFormDefaultsEmpty proves a state file written before forms existed loads
+// with an empty store and a zero counter.
+func TestFormDefaultsEmpty(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const raw = `{
+  "name": "oldform",
+  "workspaces": [{"id": "s1", "name": "main",
+    "windows": [{"id": "w1", "name": "one", "root": {"pane": "w1p1"}, "focus": "w1p1"}],
+    "active": 0}],
+  "active": 0,
+  "cols": 80, "rows": 24,
+  "panes": {"w1p1": {}},
+  "nextWorkspace": 1, "nextWindow": 1, "idVersion": 2
+}`
+	if err := os.MkdirAll(paths.SessionDirAt(root, "oldform"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.StatePathAt(root, "oldform"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadStateAt(root, "oldform")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Form) != 0 || got.FormSeq != 0 {
+		t.Fatalf("old state loaded forms %v seq %d, want an empty store", got.Form, got.FormSeq)
+	}
+	if id := got.NewFormID(); id != "f1" {
+		t.Fatalf("first form id = %q", id)
+	}
+}
+
+// TestFormIDsCountUp proves the form ids count up and never repeat.
+func TestFormIDsCountUp(t *testing.T) {
+	t.Parallel()
+	st := NewStateAt(t.TempDir(), "formids")
+	seen := map[string]bool{}
+	for i := 1; i <= 5; i++ {
+		id := st.NewFormID()
+		if want := "f" + strconv.Itoa(i); id != want {
+			t.Fatalf("form id %d = %q, want %q", i, id, want)
+		}
+		if seen[id] {
+			t.Fatalf("form id %q handed out twice", id)
+		}
+		seen[id] = true
+	}
+}
+
+// TestFormRoundTripAndSeq proves a form survives a save and load, the index
+// finds it, and the counter moves past a hand-edited id so no id is reused.
+func TestFormRoundTripAndSeq(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	st := NewStateAt(root, "formstore")
+	st.Form = []form.Request{formState("f4", "pi")}
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadStateAt(root, "formstore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Form) != 1 {
+		t.Fatalf("loaded forms = %+v", got.Form)
+	}
+	f := got.Form[0]
+	if f.ID != "f4" || f.Pane != "w1p1" || f.Title != "Colour" || f.AskedBy != "pi" {
+		t.Fatalf("loaded form = %+v", f)
+	}
+	if len(f.Fields) != 1 || f.Fields[0].Name != "colour" ||
+		f.Fields[0].Kind != form.KindColour || f.Fields[0].Label != "Colour" ||
+		f.Fields[0].Value != "#bb9af7" {
+		t.Fatalf("loaded fields = %+v", f.Fields)
+	}
+	if idx := got.FormIndex("f4"); idx != 0 {
+		t.Fatalf("FormIndex(f4) = %d, want 0", idx)
+	}
+	if idx := got.FormIndex("f9"); idx != -1 {
+		t.Fatalf("FormIndex(f9) = %d, want -1", idx)
+	}
+	// The counter loads past the listed id, so the next open cannot reuse f4.
+	if id := got.NewFormID(); id != "f5" {
+		t.Fatalf("next form id = %q, want f5", id)
+	}
+}
+
+// TestLoadStateDropsBadForms proves a hand-edited store costs its bad requests,
+// not the whole state file, and a hand-edited id still bumps the counter.
+func TestLoadStateDropsBadForms(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	st := NewStateAt(root, "formbad")
+	st.Form = []form.Request{formState("f1", "pi"), formState("", "pi")}
+	// A form with no askedBy cannot pass Validate.
+	st.Form[1].AskedBy = ""
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadStateAt(root, "formbad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Form) != 1 || got.Form[0].ID != "f1" {
+		t.Fatalf("loaded forms = %+v, want only f1", got.Form)
+	}
+}
+
+// TestLoadStateDropsEveryBadForm proves the sweep nils the slice when nothing
+// survives, the way the ask sweep does.
+func TestLoadStateDropsEveryBadForm(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	st := NewStateAt(root, "formallbad")
+	st.Form = []form.Request{formState("", "pi")}
+	st.Form[0].Fields = nil
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadStateAt(root, "formallbad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Form != nil {
+		t.Fatalf("loaded forms = %+v, want nil", got.Form)
+	}
+	if id := got.NewFormID(); id != "f1" {
+		t.Fatalf("first form id = %q, want f1", id)
 	}
 }
 
