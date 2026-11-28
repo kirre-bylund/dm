@@ -69,15 +69,18 @@ type formView struct {
 	// focus is the focused field's index in form.Fields, -1 when the form has
 	// no focusable field. texts carries the draft of a text field, on the toggle
 	// state, pick the chosen option of a choice (-1 while none is picked), multi
-	// the picks of a multi, sel the option cursor of a choice or multi and nums
-	// the value of a number or range.
-	focus int
-	texts []ui.Input
-	on    []bool
-	pick  []int
-	multi [][]bool
-	sel   []int
-	nums  []int
+	// the picks of a multi, sel the option cursor of a choice or multi, nums the
+	// value of a number or range and colours the value of a colour. colourNote
+	// carries the row a colour field wears when its declared default was refused.
+	focus      int
+	texts      []ui.Input
+	on         []bool
+	pick       []int
+	multi      [][]bool
+	sel        []int
+	nums       []int
+	colours    []ui.Colour
+	colourNote []string
 
 	// top is the first content row on screen, note the status row: an answer in
 	// flight or a refusal's message. pending is true once an answer is on the
@@ -155,7 +158,7 @@ func (t *tui) syncForm() {
 // openFormFloat puts the float on the desk and gives it the keyboard.
 func (t *tui) openFormFloat(f *wire.Form) {
 	v := &formView{id: f.ID, pane: f.Pane, form: *f, readOnly: t.readOnly}
-	v.reset()
+	v.reset(t.theme())
 	v.float = &panel.FloatingPane{ID: formFloatID, Active: true}
 	v.float.Paint = func(b *bytes.Buffer, r layout.Rect) { v.paint(b, r, t.theme()) }
 	t.form = v
@@ -183,8 +186,10 @@ func (t *tui) closeFormFloat() {
 
 // reset sizes the per-field draft to the form's fields and fills each one from
 // the declared value, so a form opened with defaults shows them and a fresh form
-// never inherits another form's draft.
-func (v *formView) reset() {
+// never inherits another form's draft. A colour default that is not #rrggbb is
+// refused here, as a note on the field, and the field starts from the first
+// theme accent: one bad default never fails the whole form.
+func (v *formView) reset(th theme.Theme) {
 	n := len(v.form.Fields)
 	v.texts = make([]ui.Input, n)
 	v.on = make([]bool, n)
@@ -192,6 +197,8 @@ func (v *formView) reset() {
 	v.multi = make([][]bool, n)
 	v.sel = make([]int, n)
 	v.nums = make([]int, n)
+	v.colours = make([]ui.Colour, n)
+	v.colourNote = make([]string, n)
 	for i := range v.form.Fields {
 		v.pick[i] = -1
 		f := v.form.Fields[i]
@@ -225,12 +232,31 @@ func (v *formView) reset() {
 			}
 		case form.KindNumber, form.KindRange:
 			v.nums[i] = formClampInt(formFieldInt(f), f)
+		case form.KindColour:
+			v.colours[i], v.colourNote[i] = formColour(f, th)
 		}
 	}
 	v.focus = v.firstFocusable()
 	v.top = 0
 	v.note = ""
 	v.pending = false
+}
+
+// formColour is one colour field's starting value: the declared #rrggbb, or the
+// first theme accent when the field declares none. A declared value that is not
+// #rrggbb is refused as the note the field wears, and the accent stands in for
+// it, so a caller's typo costs one row and not the whole form.
+func formColour(f wire.FormField, th theme.Theme) (ui.Colour, string) {
+	accent, _ := ui.NewColour(th.Accents[0].Hex())
+	s, ok := f.Value.(string)
+	if !ok || strings.TrimSpace(s) == "" {
+		return accent, ""
+	}
+	c, err := ui.NewColour(s)
+	if err != nil {
+		return accent, fmt.Sprintf("%s is not #rrggbb, starting from the theme accent", s)
+	}
+	return c, ""
 }
 
 // formStrings reads a multi field's declared value, which arrives as []string
@@ -282,15 +308,15 @@ func formClampInt(n int, f wire.FormField) int {
 	return n
 }
 
-// focusable reports whether a field takes the focus. A note is prose and a
-// colour is not built yet, so neither does.
+// focusable reports whether a field takes the focus. A note is prose, so it does
+// not.
 func (v *formView) focusable(i int) bool {
 	if i < 0 || i >= len(v.form.Fields) {
 		return false
 	}
 	switch v.form.Fields[i].Kind {
 	case form.KindText, form.KindNumber, form.KindRange,
-		form.KindToggle, form.KindChoice, form.KindMulti:
+		form.KindToggle, form.KindChoice, form.KindMulti, form.KindColour:
 		return true
 	}
 	return false
@@ -335,7 +361,8 @@ func (v *formView) stepFocus(d int) {
 
 // arrow moves inside the focused field. Text moves the caret with left and
 // right; a number and a range step by the field's step, held inside its bounds;
-// a choice and a multi move the option cursor, which space or enter picks.
+// a choice and a multi move the option cursor, which space or enter picks; a
+// colour moves its square cursor one cell, and stops on the square's edge.
 func (v *formView) arrow(dy, dx int) {
 	if !v.focusable(v.focus) {
 		return
@@ -369,6 +396,18 @@ func (v *formView) arrow(dy, dx int) {
 			j = n - 1
 		}
 		v.sel[v.focus] = j
+	case form.KindColour:
+		c := &v.colours[v.focus]
+		switch {
+		case dy < 0:
+			c.Up()
+		case dy > 0:
+			c.Down()
+		case dx < 0:
+			c.Left()
+		case dx > 0:
+			c.Right()
+		}
 	}
 }
 
@@ -439,10 +478,10 @@ func (v *formView) backspaceRune() {
 }
 
 // values is the answer the reader has given: one entry per field that carries
-// one. A note and the colour field carry none, so neither is sent; a blank
-// optional text and an empty optional multi are left out for the same reason,
-// and a required one the reader left blank is left out too so the daemon names
-// it in its refusal.
+// one. A note carries none, so it is never sent; a blank optional text and an
+// empty optional multi are left out, and a required one the reader left blank is
+// left out too so the daemon names it in its refusal. A colour always carries
+// #rrggbb, because the field has no empty state.
 func (v *formView) values() form.Values {
 	vals := form.Values{}
 	for i, f := range v.form.Fields {
@@ -469,6 +508,8 @@ func (v *formView) values() form.Values {
 			if len(picks) > 0 {
 				vals[f.Name] = picks
 			}
+		case form.KindColour:
+			vals[f.Name] = v.colours[i].Hex()
 		}
 	}
 	return vals
@@ -749,6 +790,19 @@ func (t *tui) formMouse(ev mouseEvent) {
 		}
 	case v.form.Fields[ln.field].Kind == form.KindToggle:
 		v.on[ln.field] = !v.on[ln.field]
+	case v.form.Fields[ln.field].Kind == form.KindColour:
+		// The block's square starts two cells in, past the mark and its space.
+		cell := x - (r.X + 2)
+		switch {
+		case ln.colourRow >= 1 && ln.colourRow <= ln.sqH:
+			v.colours[ln.field].SetAt(cell, ln.colourRow-1)
+		case ln.colourRow == ln.sqH+1:
+			span := ln.sqW - 1
+			if span < 1 {
+				span = 1
+			}
+			v.colours[ln.field].SetSaturation(float64(cell) / float64(span))
+		}
 	}
 	t.dirty = true
 }
@@ -811,14 +865,19 @@ func (v *formView) hint() *hintbar.Bar {
 // formLine is one painted row: the field it belongs to (-1 for the rule and the
 // keys), the option row inside a choice or multi (-1 for the field's own row)
 // and the runs. input, when set, means the row is a ui.Input and the painter
-// draws it with DrawInput instead of the runs.
+// draws it with DrawInput instead of the runs. colour, when set, means the row
+// belongs to a colour block: colourRow is its row in the block and sqW and sqH
+// are the square it paints, so the painter and the hit test read one geometry.
 type formLine struct {
-	segs   []segment.Seg
-	field  int
-	option int
-	input  *ui.Input
-	prompt string
-	bg     theme.RGB
+	segs      []segment.Seg
+	field     int
+	option    int
+	input     *ui.Input
+	prompt    string
+	colour    *ui.Colour
+	colourRow int
+	sqW, sqH  int
+	bg        theme.RGB
 }
 
 // mark is the cell that opens a row: the theme's active mark on the focused
@@ -852,8 +911,8 @@ func (v *formView) lines(th theme.Theme, width int) []formLine {
 
 // fieldLines is one field's block. A text field is one ui.Input row, a number
 // and a range one row of label and value, a toggle one row, a choice and a multi
-// a label row and one row per option, a note its prose, and a colour the one row
-// that says it is not built yet.
+// a label row and one row per option, a note its prose, and a colour a label
+// row, the square and the saturation bar under it.
 func (v *formView) fieldLines(th theme.Theme, width, i int) []formLine {
 	p := th.Palette
 	f := v.form.Fields[i]
@@ -944,14 +1003,21 @@ func (v *formView) fieldLines(th theme.Theme, width, i int) []formLine {
 		}
 		return out
 	case form.KindColour:
-		return []formLine{{
-			segs: []segment.Seg{
-				v.mark(th, i),
-				{Text: " " + label + ": ", FG: p.RailHeader, BG: p.RailBG},
-				{Text: formColourRefusal, FG: p.RailWorking, BG: p.RailBG},
-			},
-			field: i, option: -1, bg: p.RailBG,
-		}}
+		sqW, sqH := formColourSquare(width)
+		v.colours[i].Fit(sqW, sqH)
+		rows := 1 + sqH + 1
+		if v.colourNote[i] != "" {
+			rows++
+		}
+		out := make([]formLine, 0, rows)
+		for k := 0; k < rows; k++ {
+			out = append(out, formLine{
+				field: i, option: -1,
+				colour: &v.colours[i], colourRow: k, sqW: sqW, sqH: sqH,
+				bg: p.RailBG,
+			})
+		}
+		return out
 	}
 	return []formLine{{
 		segs: []segment.Seg{
@@ -962,9 +1028,23 @@ func (v *formView) fieldLines(th theme.Theme, width, i int) []formLine {
 	}}
 }
 
-// formColourRefusal is the row a colour field wears until the picker is built.
-// The form stays open, and every other field still submits.
-const formColourRefusal = "the colour field is not built yet"
+// formColourMaxW is the widest square a form asks for. The square is twice as
+// wide as it is tall, so a wider field costs two rows a cell.
+const formColourMaxW = 24
+
+// formColourSquare is the square a colour field draws at width: as many cells as
+// the interior holds up to formColourMaxW, and half as many rows, so the field is
+// a square of pixels. The caller sizes it and the component clamps to it.
+func formColourSquare(width int) (w, h int) {
+	w = width - 4
+	if w > formColourMaxW {
+		w = formColourMaxW
+	}
+	if w < 2 {
+		w = 2
+	}
+	return w, (w + 1) / 2
+}
 
 // formBarCells is the room a range's bar has between its label and its value,
 // at most 24 cells and never fewer than four, so a bar is a bar and not a
@@ -1055,22 +1135,29 @@ func (v *formView) tailLines(th theme.Theme, width int) []formLine {
 	return out
 }
 
-// reveal keeps the focused field's first row inside a window of h rows.
+// reveal keeps the focused field inside a window of h rows. A block that fits
+// the window is shown whole, because a colour field cut in half is a field the
+// reader cannot read; a block taller than the window shows its head.
 func (v *formView) reveal(lines []formLine, h int) {
 	if h <= 0 {
 		v.top = 0
 		return
 	}
 	for i, ln := range lines {
-		if ln.field == v.focus {
-			if i < v.top {
-				v.top = i
-			}
-			if i >= v.top+h {
-				v.top = i - h + 1
-			}
-			break
+		if ln.field != v.focus {
+			continue
 		}
+		end := i
+		for end+1 < len(lines) && lines[end+1].field == v.focus {
+			end++
+		}
+		if i < v.top {
+			v.top = i
+		}
+		if end >= v.top+h {
+			v.top = end - h + 1
+		}
+		break
 	}
 	maxTop := len(lines) - h
 	if maxTop < 0 {
@@ -1097,13 +1184,54 @@ func (v *formView) paint(b *bytes.Buffer, r layout.Rect, th theme.Theme) {
 		window = 0
 	}
 	v.reveal(lines, window)
+	painted := map[int]bool{}
 	for i := 0; i < window && v.top+i < len(lines); i++ {
-		v.paintRow(b, lines[v.top+i], r.X, r.Y+i, r.W, th)
+		ln := lines[v.top+i]
+		if ln.colour == nil {
+			v.paintRow(b, ln, r.X, r.Y+i, r.W, th)
+			continue
+		}
+		// The block writes its own rows, so it is painted once, from its first
+		// row: a partially scrolled block still lands on the rows it owns.
+		if painted[ln.field] {
+			continue
+		}
+		painted[ln.field] = true
+		v.paintColour(b, ln, r.X, r.Y+i-ln.colourRow, r.W, th)
 	}
 	for i, ln := range tail {
 		if at := r.Y + window + i; at < r.Y+r.H {
 			paintLine(b, askLine{segs: ln.segs, choice: -1, bg: ln.bg}, r.X, at, r.W)
 		}
+	}
+}
+
+// paintColour writes one colour block: the label and the colour's hex, the
+// square and the saturation bar under it, and, when the declared default was
+// refused, one row saying so.
+func (v *formView) paintColour(b *bytes.Buffer, ln formLine, x, y, width int, th theme.Theme) {
+	p := th.Palette
+	label := formLabel(v.form.Fields[ln.field])
+	paintLine(b, askLine{segs: []segment.Seg{
+		v.mark(th, ln.field),
+		{Text: " " + label + "  ", FG: p.RailHeader, BG: p.RailBG},
+		{Text: ln.colour.Hex(), FG: p.RailText, BG: p.RailBG},
+	}, choice: -1, bg: p.RailBG}, x, y, width)
+	sq := layout.Rect{X: x + 2, Y: y + 1, W: ln.sqW, H: ln.sqH}
+	bar := layout.Rect{X: x + 2, Y: y + 1 + ln.sqH, W: ln.sqW, H: 1}
+	ln.colour.Draw(b, th, ui.ColourProps{
+		Rect:   sq,
+		Bar:    bar,
+		Ground: p.RailBG,
+		Dim:    p.RailDim,
+		Text:   p.RailText,
+		Handle: p.BarAccent,
+		Active: ln.field == v.focus,
+	})
+	if note := v.colourNote[ln.field]; note != "" {
+		paintLine(b, askLine{segs: []segment.Seg{
+			{Text: " " + note, FG: p.RailWorking, BG: p.RailBG},
+		}, choice: -1, bg: p.RailBG}, x, y+2+ln.sqH, width)
 	}
 }
 

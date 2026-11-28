@@ -11,7 +11,9 @@ import (
 	"testing"
 
 	"dm/internal/form"
+	"dm/internal/layout"
 	"dm/internal/theme"
+	"dm/internal/ui"
 	"dm/internal/vt"
 	"dm/internal/wire"
 )
@@ -187,13 +189,12 @@ func TestFormFocusStepsOverNotes(t *testing.T) {
 	}
 }
 
-// TestFormWithNoFocusableField: notes and an unbuilt colour take no focus, and a
-// form with nothing else still opens and paints.
+// TestFormWithNoFocusableField: a note takes no focus, and a form with nothing
+// else still opens and paints.
 func TestFormWithNoFocusableField(t *testing.T) {
 	t.Parallel()
 	tu, _ := formTUI(t, []wire.FormField{
 		{Name: "hint", Kind: form.KindNote, Text: "Nothing to fill in."},
-		{Name: "colour", Kind: form.KindColour, Label: "Colour"},
 	})
 	if tu.form == nil || tu.form.focus != -1 {
 		t.Fatalf("form = %v focus = %d, want an open form with no focus", tu.form != nil, tu.form.focus)
@@ -430,9 +431,67 @@ func TestFormRefusalKeepsTheFormAndMovesFocus(t *testing.T) {
 	}
 }
 
-// TestFormColourIsRefusedOpen: the colour kind is not painted, the row says so,
-// and the form stays open instead of pretending to paint it.
-func TestFormColourIsRefusedOpen(t *testing.T) {
+// formScreen draws the float and returns the terminal it painted, so a test can
+// read the colour of a cell the reader would see.
+func formScreen(t *testing.T, tu *tui) *vt.Term {
+	t.Helper()
+	v := tu.form
+	if v == nil {
+		t.Fatal("no form float")
+	}
+	var buf bytes.Buffer
+	v.float.Draw(&buf, theme.DefaultTheme())
+	screen := vt.NewTerm(tu.snap.Cols, tu.snap.Rows)
+	screen.Write(buf.Bytes())
+	screen.Flush()
+	return screen
+}
+
+// formColourRect is a colour block's square on the screen: the rect the painter
+// hands the component, and the value behind it.
+func formColourRect(t *testing.T, tu *tui) (layout.Rect, *ui.Colour) {
+	t.Helper()
+	v := tu.form
+	lines := v.lines(theme.DefaultTheme(), v.float.Rect.W)
+	for i, ln := range lines {
+		if ln.colour == nil || ln.colourRow != 1 {
+			continue
+		}
+		top := i - 1 - v.top
+		return layout.Rect{
+			X: v.float.Rect.X + 2,
+			Y: v.float.Rect.Y + top + 1,
+			W: ln.sqW,
+			H: ln.sqH,
+		}, ln.colour
+	}
+	t.Fatalf("no colour square in the form")
+	return layout.Rect{}, nil
+}
+
+// formCursor is the square's cursor cell, relative to the square: the one cell
+// painted solid in the handle colour.
+func formCursor(t *testing.T, tu *tui, sq layout.Rect) (int, int) {
+	t.Helper()
+	handle := theme.DefaultTheme().Palette.BarAccent
+	want := vt.RGBColor(uint8(handle.R), uint8(handle.G), uint8(handle.B))
+	screen := formScreen(t, tu)
+	for y := sq.Y; y < sq.Y+sq.H; y++ {
+		for x := sq.X; x < sq.X+sq.W; x++ {
+			cell := screen.Grid().Cell(x, y)
+			if cell.Style.Fg == want && cell.Style.Bg == want {
+				return x - sq.X, y - sq.Y
+			}
+		}
+	}
+	t.Fatalf("no cursor cell in the square")
+	return -1, -1
+}
+
+// TestFormColourPaintsItsBlock: a colour field is its label and hex, the square
+// of half blocks and the saturation bar under it, and the answer carries the
+// hex string.
+func TestFormColourPaintsItsBlock(t *testing.T) {
 	t.Parallel()
 	tu, got := formTUI(t, []wire.FormField{
 		{Name: "project", Kind: form.KindText, Label: "Project", Value: "dm"},
@@ -442,20 +501,203 @@ func TestFormColourIsRefusedOpen(t *testing.T) {
 		t.Fatalf("the colour field closed the form: %v mode %q", tu.form, tu.mode)
 	}
 	text := formScreenText(t, tu)
-	if !strings.Contains(text, "the colour field is not built yet") {
-		t.Fatalf("the colour row does not say it is unbuilt:\n%s", text)
+	for _, want := range []string{"Colour", "#bb9af7", "▀"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the colour block does not paint %q:\n%s", want, text)
+		}
 	}
-	// The answer carries the text field and leaves the colour out.
+	sq, c := formColourRect(t, tu)
+	if sq.W < 8 || sq.H < 4 {
+		t.Fatalf("the square is %dx%d cells", sq.W, sq.H)
+	}
+	// Each cell carries two square pixels, so the field is twice as wide as it
+	// is tall.
+	if sq.W < 2*sq.H-1 || sq.W > 2*sq.H+1 {
+		t.Fatalf("the square is %dx%d cells, want twice as wide as tall", sq.W, sq.H)
+	}
+	screen := formScreen(t, tu)
+	// Every cell of the square is a half block: the field paints w by 2h pixels.
+	for y := sq.Y; y < sq.Y+sq.H; y++ {
+		for x := sq.X; x < sq.X+sq.W; x++ {
+			if cell := screen.Grid().Cell(x, y); cell.Content != "▀" {
+				t.Fatalf("cell %d,%d = %q, want a half block", x, y, cell.Content)
+			}
+		}
+	}
+	if c.Hex() != "#bb9af7" {
+		t.Fatalf("the declared colour opened as %s", c.Hex())
+	}
+	// The colour field is focusable, so tab reaches it and enter submits its
+	// value as the #rrggbb string.
+	feed(tu, "\t")
+	if tu.form.focus != 1 {
+		t.Fatalf("tab focused %d, want the colour at 1", tu.form.focus)
+	}
+	// The focused field's saturation bar sits under the square and wears the
+	// bright handle colour at the pinned saturation.
+	handle := theme.DefaultTheme().Palette.BarAccent
+	wantHandle := vt.RGBColor(uint8(handle.R), uint8(handle.G), uint8(handle.B))
+	screen = formScreen(t, tu)
+	found := false
+	for x := sq.X; x < sq.X+sq.W; x++ {
+		if screen.Grid().Cell(x, sq.Y+sq.H).Style.Fg == wantHandle {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the saturation bar has no handle under the square")
+	}
+	feed(tu, "\r")
+	req := formAnswerReq(t, nextBoxMsg(t, got))
+	if req.Values["colour"] != "#bb9af7" {
+		t.Fatalf("colour = %#v, want the hex string", req.Values["colour"])
+	}
+}
+
+// TestFormColourPressPicksTheCell: a press on the square lands on the cell under
+// the pointer, and the answer carries exactly that cell's colour.
+func TestFormColourPressPicksTheCell(t *testing.T) {
+	t.Parallel()
+	tu, got := formTUI(t, []wire.FormField{
+		{Name: "colour", Kind: form.KindColour, Label: "Colour", Value: "#bb9af7"},
+	})
+	sq, c := formColourRect(t, tu)
+	screen := formScreen(t, tu)
+	// A cell away from the cursor, so the painted cell is the gradient's.
+	at := struct{ x, y int }{sq.X + 3, sq.Y + 2}
+	before := screen.Grid().Cell(at.x, at.y)
+	tu.formMouse(mouseEvent{btn: 0, x: at.x + 1, y: at.y + 1})
+	if cx, cy := formCursor(t, tu, sq); cx != 3 || cy != 2 {
+		t.Fatalf("the press landed on %d,%d, want 3,2", cx, cy)
+	}
+	// The gradient cell that was under the pointer is the colour the answer
+	// claims, so the hit test and the paint agree.
+	want := fmt.Sprintf("#%02x%02x%02x", before.Style.Fg.R, before.Style.Fg.G, before.Style.Fg.B)
+	if c.Hex() != want {
+		t.Fatalf("the press took %s, want the painted cell %s", c.Hex(), want)
+	}
+	// A press on the saturation bar's end pins the square to that cell: the
+	// bar's handle lands on its last cell.
+	barY := sq.Y + sq.H
+	tu.formMouse(mouseEvent{btn: 0, x: sq.X + sq.W, y: barY + 1})
+	handle := formScreen(t, tu).Grid().Cell(sq.X+sq.W-1, barY)
+	if want := vt.RGBColor(uint8(theme.DefaultTheme().Palette.BarAccent.R),
+		uint8(theme.DefaultTheme().Palette.BarAccent.G),
+		uint8(theme.DefaultTheme().Palette.BarAccent.B)); handle.Style.Fg != want {
+		t.Fatalf("the bar's handle is not on its last cell: %+v", handle.Style.Fg)
+	}
+	feed(tu, "\r")
+	req := formAnswerReq(t, nextBoxMsg(t, got))
+	hex, _ := req.Values["colour"].(string)
+	if hex != c.Hex() {
+		t.Fatalf("colour = %#v, want %s", req.Values["colour"], c.Hex())
+	}
+	if !strings.HasPrefix(hex, "#") || len(hex) != 7 {
+		t.Fatalf("the answer is not #rrggbb: %#v", req.Values["colour"])
+	}
+}
+
+// formBarColour is the colour the saturation bar's filled share paints: the
+// value's own colour, read back from the screen.
+func formBarColour(t *testing.T, tu *tui, sq layout.Rect) string {
+	t.Helper()
+	handle := theme.DefaultTheme().Palette.BarAccent
+	dim := theme.DefaultTheme().Palette.RailDim
+	skip := map[vt.Color]bool{
+		vt.RGBColor(uint8(handle.R), uint8(handle.G), uint8(handle.B)): true,
+		vt.RGBColor(uint8(dim.R), uint8(dim.G), uint8(dim.B)):          true,
+	}
+	screen := formScreen(t, tu)
+	for x := sq.X; x < sq.X+sq.W; x++ {
+		cell := screen.Grid().Cell(x, sq.Y+sq.H)
+		if !skip[cell.Style.Fg] {
+			return fmt.Sprintf("#%02x%02x%02x", cell.Style.Fg.R, cell.Style.Fg.G, cell.Style.Fg.B)
+		}
+	}
+	t.Fatalf("the bar painted no filled share")
+	return ""
+}
+
+// TestFormColourArrowsMoveTheCell: the arrows move the square's cursor one cell,
+// stop at the edge, and the submitted value follows the cell it lands on.
+func TestFormColourArrowsMoveTheCell(t *testing.T) {
+	t.Parallel()
+	tu, got := formTUI(t, []wire.FormField{
+		{Name: "colour", Kind: form.KindColour, Label: "Colour", Value: "#bb9af7"},
+	})
+	sq, c := formColourRect(t, tu)
+	tu.formMouse(mouseEvent{btn: 0, x: sq.X + 6 + 1, y: sq.Y + 4 + 1})
+	if cx, cy := formCursor(t, tu, sq); cx != 6 || cy != 4 {
+		t.Fatalf("the press landed on %d,%d, want 6,4", cx, cy)
+	}
+	start := c.Hex()
+	feed(tu, "\x1b[C")
+	if cx, _ := formCursor(t, tu, sq); cx != 7 {
+		t.Fatalf("right arrow left the cursor at %d", cx)
+	}
+	if c.Hex() == start {
+		t.Fatal("a hue step did not move the colour")
+	}
+	feed(tu, "\x1b[D")
+	if c.Hex() != start {
+		t.Fatalf("left arrow did not return to %s", start)
+	}
+	feed(tu, "\x1b[B")
+	if _, cy := formCursor(t, tu, sq); cy != 5 {
+		t.Fatalf("down arrow left the cursor at row %d", cy)
+	}
+	// The edge holds, and the value is the edge cell's colour.
+	for i := 0; i < 30; i++ {
+		feed(tu, "\x1b[D")
+		feed(tu, "\x1b[A")
+	}
+	if cx, cy := formCursor(t, tu, sq); cx != 0 || cy != 0 {
+		t.Fatalf("the cursor ran past the origin: %d,%d", cx, cy)
+	}
+	// The bar's filled share is painted in the value's own colour, so the bar
+	// and the answer agree on the colour the corner stands for.
+	want := formBarColour(t, tu, sq)
+	if c.Hex() != want {
+		t.Fatalf("the corner took %s, want the colour the bar paints %s", c.Hex(), want)
+	}
+	feed(tu, "\r")
+	req := formAnswerReq(t, nextBoxMsg(t, got))
+	if req.Values["colour"] != c.Hex() {
+		t.Fatalf("colour = %#v, want %s", req.Values["colour"], c.Hex())
+	}
+}
+
+// TestFormColourRefusesABadDefault: a declared default that is not #rrggbb is
+// refused on one row and the field starts from the first theme accent, so one
+// typo never fails the whole form.
+func TestFormColourRefusesABadDefault(t *testing.T) {
+	t.Parallel()
+	tu, got := formTUI(t, []wire.FormField{
+		{Name: "project", Kind: form.KindText, Label: "Project", Value: "dm"},
+		{Name: "colour", Kind: form.KindColour, Label: "Colour", Value: "#zz9af7"},
+	})
+	if tu.form == nil || tu.mode != "form" {
+		t.Fatalf("a bad colour default closed the form: %v mode %q", tu.form, tu.mode)
+	}
+	text := formScreenText(t, tu)
+	if !strings.Contains(text, "#zz9af7 is not #rrggbb") {
+		t.Fatalf("the field does not say the default was refused:\n%s", text)
+	}
+	accent := theme.DefaultTheme().Accents[0].Hex()
+	if got := tu.form.colours[1].Hex(); got != accent {
+		t.Fatalf("the refused field started at %s, want the theme accent %s", got, accent)
+	}
+	// The rest of the form still paints and still submits.
+	if !strings.Contains(text, "Project") || !strings.Contains(text, "dm") {
+		t.Fatalf("the refusal cost the other fields their rows:\n%s", text)
+	}
 	feed(tu, "\t")
 	feed(tu, "\r")
 	req := formAnswerReq(t, nextBoxMsg(t, got))
-	if _, ok := req.Values["colour"]; ok {
-		t.Fatalf("the answer painted a colour value: %+v", req.Values)
+	if req.Values["colour"] != accent {
+		t.Fatalf("colour = %#v, want %s", req.Values["colour"], accent)
 	}
 	if req.Values["project"] != "dm" {
 		t.Fatalf("project = %#v, want dm", req.Values["project"])
-	}
-	if tu.form == nil {
-		t.Fatal("the form closed on a submit that touched no colour")
 	}
 }
