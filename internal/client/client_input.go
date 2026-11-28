@@ -502,6 +502,37 @@ func (t *tui) processInput() {
 			}
 			continue
 		}
+		if t.mode == "form" {
+			// While the form float is up every key belongs to it: nothing
+			// reaches a pane. A lone esc cancels the form, so it skips the paste
+			// marker check: a bare esc is not the start of one. A mouse press
+			// focuses and picks; a paste is swallowed whole.
+			if len(t.inbuf) == 1 && t.inbuf[0] == 0x1b {
+				if !t.formKey() {
+					return
+				}
+				continue
+			}
+			if ev, n, ok := parseMouse(t.inbuf); ok {
+				t.inbuf = t.inbuf[n:]
+				t.formMouse(ev)
+				continue
+			} else if n == 0 {
+				return // partial sequence, wait for the rest
+			}
+			if _, n, started := t.takePaste(); started {
+				if n == 0 {
+					t.holdPaste(time.Now())
+					return
+				}
+				t.inbuf = append([]byte(nil), t.inbuf[n:]...)
+				continue
+			}
+			if !t.formKey() {
+				return
+			}
+			continue
+		}
 		if t.mode == "float" {
 			// The float owns the keyboard: the bytes go to the command, and
 			// the prefix alone is the client's. A lone esc is the esc key, so
@@ -875,6 +906,9 @@ func (t *tui) expireMode(now time.Time) bool {
 	case "ask":
 		// A stalled escape was never the decline key: the reader pressed esc
 		// and something followed. Drop the bytes and keep the ask open.
+	case "form":
+		// The same for a form: a stalled escape was never its cancel key, so
+		// the bytes go and the form stays open.
 	case "rename":
 		t.closeRename()
 	case "search":
@@ -1274,7 +1308,7 @@ func (t *tui) exitScroll() {
 	t.mode = ""
 	t.inbuf = nil
 	t.dirty = true
-	t.openDeferredAsk()
+	t.openDeferredFloats()
 }
 
 // altScrollRefusal is what an alternate-screen pane answers when the operator
@@ -2877,7 +2911,7 @@ func (t *tui) closePicker() {
 	t.mode = ""
 	t.inbuf = nil
 	t.dirty = true
-	t.openDeferredAsk()
+	t.openDeferredFloats()
 }
 
 // openRenamePrompt takes over input for the active workspace's label. The
@@ -2961,7 +2995,7 @@ func (t *tui) closeRename() {
 		t.mode = "ask"
 		t.askFit()
 	}
-	t.openDeferredAsk()
+	t.openDeferredFloats()
 }
 
 // submitRename sends the trimmed draft to the server and closes the prompt. An

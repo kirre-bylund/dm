@@ -202,10 +202,25 @@ func (t *tui) syncAsk() {
 	t.dirty = true
 }
 
-// openDeferredAsk opens an ask an overlay held back, once no overlay is up.
-func (t *tui) openDeferredAsk() {
-	if t.askDeferred && !t.overlayBusy() {
+// openDeferredFloats opens the ask and the form an overlay held back, once no
+// overlay is up. Both wait on the same tick: the ask first, because it is the
+// older surface and a form that arrived behind it waits one more moment.
+func (t *tui) openDeferredFloats() {
+	if t.overlayBusy() {
+		return
+	}
+	if t.askDeferred {
 		t.syncAsk()
+	}
+	t.openDeferredForm()
+}
+
+// openDeferredForm opens a form an overlay held back, once no overlay is up. It
+// is called wherever the desk gets its keys back, so a form that arrived behind
+// the ask float opens when that float leaves.
+func (t *tui) openDeferredForm() {
+	if t.formDeferred && !t.overlayBusy() {
+		t.syncForm()
 	}
 }
 
@@ -258,6 +273,7 @@ func (t *tui) closeAskFloat() {
 	t.inbuf = nil
 	t.pending = false
 	t.dirty = true
+	t.openDeferredForm()
 }
 
 // barAskOf is the question the status strip pins: the focused pane's open ask
@@ -350,6 +366,7 @@ func (t *tui) hideAsk() {
 	t.inbuf = nil
 	t.pending = false
 	t.dirty = true
+	t.openDeferredForm()
 }
 
 // showAsk puts a hidden ask back, or opens the focused pane's ask when the

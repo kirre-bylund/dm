@@ -100,9 +100,10 @@ internal/clidoc -> internal/configdoc, internal/keymap, internal/theme
 internal/client -> internal/transport, internal/webui, internal/boxview,
   internal/configdoc, internal/hintbar, internal/keymapview, internal/palette,
   internal/panel, internal/rail, internal/segment, internal/switcher,
-  internal/ui, internal/ask, internal/box, internal/keymap, internal/layout,
-  internal/theme, internal/vt, internal/wire, internal/browser, internal/cells,
-  internal/paths, internal/release, internal/version, internal/wlabel
+  internal/ui, internal/ask, internal/box, internal/form, internal/keymap,
+  internal/layout, internal/theme, internal/vt, internal/wire,
+  internal/browser, internal/cells, internal/paths, internal/release,
+  internal/version, internal/wlabel
 internal/configdoc -> internal/keymap, internal/theme
 internal/esctest -> internal/vt
 internal/hintbar -> internal/segment, internal/theme
