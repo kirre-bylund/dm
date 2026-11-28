@@ -30,6 +30,14 @@ func TestComponentPageNamesEveryField(t *testing.T) {
 				checkFields(t, "state", c.state, reflect.TypeOf(ui.Search{}))
 				checkMethods(t, c.keys, reflect.TypeOf(&ui.Search{}), "")
 			})
+		case "colour":
+			t.Run(c.name, func(t *testing.T) {
+				checkFields(t, "props", c.props, reflect.TypeOf(ui.ColourProps{}))
+				if len(c.state) != 0 {
+					t.Errorf("colour has state rows; every field of the value is unexported")
+				}
+				checkMethods(t, c.keys, reflect.TypeOf(&ui.Colour{}), c.draw)
+			})
 		case "box":
 			t.Run(c.name, func(t *testing.T) {
 				checkFields(t, "props", c.props, reflect.TypeOf(panel.FloatingPane{}))
