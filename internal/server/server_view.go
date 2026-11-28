@@ -138,6 +138,7 @@ func (s *server) snapshotLocked() *wire.Snapshot {
 		Sync:         win.Sync,
 		Web:          s.web != nil,
 		Ask:          wireAsks(s.st.Ask),
+		Form:         wireForms(s.st.Form),
 	}
 	for _, w := range s.st.ActiveWorkspace().Windows {
 		snap.Windows = append(snap.Windows, wire.WindowInfo{ID: w.ID, Name: w.Name, Named: w.Named, Layout: w.Layout})

@@ -448,3 +448,74 @@ func TestPasteRoundTrip(t *testing.T) {
 		t.Fatalf("an unset paste kept the key: %s", b)
 	}
 }
+
+// TestSnapshotFormRoundTrip proves the snapshot carries the flattened form with
+// the published field names and the answer, and that an empty store leaves the
+// key out.
+func TestSnapshotFormRoundTrip(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	maxLength := 32
+	low, high := 1, 9
+	step := 2
+	in := wire.Snapshot{Session: "s", Form: []wire.Form{{
+		ID: "f1", Pane: "w1p1", Title: "Project colour", AskedBy: "pi", At: at,
+		Fields: []wire.FormField{
+			{
+				Name: "project", Kind: "text", Label: "Project", Value: "dm",
+				Required: true, MaxLength: &maxLength,
+			},
+			{
+				Name: "mode", Kind: "choice", Value: "solo",
+				Options: []wire.FormOption{"solo", "team"},
+			},
+			{
+				Name: "count", Kind: "number", Value: 3,
+				Min: &low, Max: &high, Step: &step,
+			},
+			{Name: "notes", Kind: "note", Text: "Applies to every workspace."},
+		},
+		Answer: &wire.FormAnswer{At: at, Values: map[string]any{"project": "dm", "count": float64(3)}},
+	}}}
+	var buf bytes.Buffer
+	if err := wire.WriteMsg(&buf, wire.Msg{Type: "snapshot", Snap: &in}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := wire.ReadMsg(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Snap == nil || len(out.Snap.Form) != 1 {
+		t.Fatalf("form round trip = %+v, want one form", out.Snap)
+	}
+	got := out.Snap.Form[0]
+	if got.ID != "f1" || got.Pane != "w1p1" || got.Title != "Project colour" ||
+		got.AskedBy != "pi" || !got.At.Equal(at) {
+		t.Errorf("form = %+v", got)
+	}
+	if len(got.Fields) != 4 {
+		t.Fatalf("fields = %+v, want four", got.Fields)
+	}
+	if f := got.Fields[0]; f.Value != "dm" || !f.Required || f.MaxLength == nil || *f.MaxLength != 32 {
+		t.Errorf("text field = %+v", f)
+	}
+	if f := got.Fields[1]; len(f.Options) != 2 || f.Options[1] != "team" {
+		t.Errorf("choice field = %+v", f)
+	}
+	if f := got.Fields[2]; f.Value != float64(3) || f.Min == nil || *f.Min != 1 || *f.Step != 2 {
+		t.Errorf("number field = %+v", f)
+	}
+	if f := got.Fields[3]; f.Text != "Applies to every workspace." || f.Value != nil {
+		t.Errorf("note field = %+v", f)
+	}
+	if got.Answer == nil || got.Answer.Values["project"] != "dm" {
+		t.Fatalf("answer = %+v", got.Answer)
+	}
+
+	b, err := json.Marshal(wire.Snapshot{Session: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte(`"form"`)) {
+		t.Fatalf("an empty store kept the key: %s", b)
+	}
+}

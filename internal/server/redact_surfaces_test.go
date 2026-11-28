@@ -145,3 +145,45 @@ func TestAskStoreRedactsALiveValue(t *testing.T) {
 	}
 	noValue(t, "the ask list after the answer", string(list.Res), value)
 }
+
+// TestFormStoreRedactsALiveValue proves a value carried by a title, a field
+// label, a note, an option label or a declared default never enters the store:
+// not the state file, not the list, not a snapshot.
+//
+// The answer half of the ask test has no form twin yet: settle is form-answer,
+// and internal/form carries no code for an answered form or a missing one, so
+// the store refuses a second answer with nothing to name.
+func TestFormStoreRedactsALiveValue(t *testing.T) {
+	t.Parallel()
+	const value = "poc-form-9f2c-secret"
+	s, cl, conn := liveSecret(t, "gh", value)
+
+	body := fmt.Sprintf(`{"title":"about %s","askedBy":"%s","fields":[`+
+		`{"name":"project","kind":"text","label":"the %s one","value":"%s","required":true},`+
+		`{"name":"mode","kind":"choice","label":"mode %s","options":["solo-%s","team"]},`+
+		`{"name":"notes","kind":"note","text":"a note about %s"}]}`,
+		value, value, value, value, value, value, value,
+	)
+	open := wire.Msg{Type: "req", Action: "form-open", Target: "w1p1", Res: json.RawMessage(body)}
+	rep := rpcCall(t, s, cl, conn, open)
+	if !rep.OK {
+		t.Fatalf("form-open: %s", rep.Error)
+	}
+	var opened struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rep.Res, &opened); err != nil {
+		t.Fatal(err)
+	}
+	if opened.ID == "" {
+		t.Fatalf("form-open reply carries no id: %s", rep.Res)
+	}
+
+	noValue(t, "state.json after the open", stateText(t, s), value)
+	list := rpcCall(t, s, cl, conn, wire.Msg{Type: "req", Action: "form-list"})
+	if !list.OK {
+		t.Fatalf("form-list: %s", list.Error)
+	}
+	noValue(t, "the form list", string(list.Res), value)
+	noValue(t, "the snapshot after the open", snapshotText(t, s), value)
+}
