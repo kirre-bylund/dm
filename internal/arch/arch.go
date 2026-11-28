@@ -81,6 +81,7 @@ var Layers = []Layer{
 		Packages: []string{
 			"dm/internal/ask",
 			"dm/internal/box",
+			"dm/internal/form",
 			"dm/internal/keymap",
 			"dm/internal/layout",
 			"dm/internal/layoutdoc",
