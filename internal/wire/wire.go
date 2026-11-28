@@ -312,6 +312,10 @@ type Snapshot struct {
 	// client that attaches mid-question draws the open ones at once. The
 	// answer rides the ask-list reply, not the snapshot.
 	Ask []Ask `json:"ask,omitempty"`
+	// Form is every form the session lists, oldest first, the answered ones
+	// included: unlike ask, the snapshot carries the answer, so a client that
+	// attaches mid-form or after it paints the outcome without a second call.
+	Form []Form `json:"form,omitempty"`
 }
 
 // Ask is one listed question set as the snapshot carries it: who asked, which
@@ -340,6 +344,51 @@ type AskOption struct {
 	Label       string `json:"label"`
 	Description string `json:"description,omitempty"`
 	Preview     string `json:"preview,omitempty"`
+}
+
+// Form is one listed form as the snapshot carries it: what asked, which fields
+// the form declares and the answer once the reader gave one. It is flattened,
+// so the pane's rendering state stays out of the snapshot.
+type Form struct {
+	ID      string      `json:"id"`
+	Pane    string      `json:"pane"`
+	Title   string      `json:"title,omitempty"`
+	AskedBy string      `json:"askedBy"`
+	At      time.Time   `json:"at"`
+	Fields  []FormField `json:"fields"`
+	// Answer is the reader's reply, nil while the form is open. It stays in the
+	// snapshot so a client that attaches after the submit paints the outcome.
+	Answer *FormAnswer `json:"answer,omitempty"`
+}
+
+// FormField is one field of a listed form, with the same field names as the
+// form package's Field. Value keeps its JSON type: a string, an integer, a
+// boolean or a list of labels, following the kind.
+type FormField struct {
+	Name      string       `json:"name"`
+	Kind      string       `json:"kind"`
+	Label     string       `json:"label,omitempty"`
+	Value     any          `json:"value,omitempty"`
+	Required  bool         `json:"required,omitempty"`
+	MaxLength *int         `json:"maxLength,omitempty"`
+	Min       *int         `json:"min,omitempty"`
+	Max       *int         `json:"max,omitempty"`
+	Step      *int         `json:"step,omitempty"`
+	Options   []FormOption `json:"options,omitempty"`
+	Text      string       `json:"text,omitempty"`
+}
+
+// FormOption is one label a choice or a multi field offers. It is a bare
+// string, the way the form package's Option is: the answer carries the label
+// back, so an index never crosses the wire.
+type FormOption string
+
+// FormAnswer is the reader's reply to a listed form, with the same field names
+// as the form package's Answer. Values is keyed by field name.
+type FormAnswer struct {
+	At     time.Time      `json:"at"`
+	Cancel bool           `json:"cancel,omitempty"`
+	Values map[string]any `json:"values,omitempty"`
 }
 
 // MaxFrame is the largest frame the socket accepts, four bytes of length plus

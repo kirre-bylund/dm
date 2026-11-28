@@ -145,3 +145,55 @@ func TestAskStoreRedactsALiveValue(t *testing.T) {
 	}
 	noValue(t, "the ask list after the answer", string(list.Res), value)
 }
+
+// TestFormStoreRedactsALiveValue proves a value carried by a title, a field
+// label, a note, an option label or a declared default never enters the store:
+// not the state file, not the list, not a snapshot. It also proves the reader's
+// own value is scrubbed on the answer.
+func TestFormStoreRedactsALiveValue(t *testing.T) {
+	t.Parallel()
+	const value = "poc-form-9f2c-secret"
+	s, cl, conn := liveSecret(t, "gh", value)
+
+	body := fmt.Sprintf(`{"title":"about %s","askedBy":"%s","fields":[`+
+		`{"name":"project","kind":"text","label":"the %s one","value":"%s","required":true},`+
+		`{"name":"mode","kind":"choice","label":"mode %s","options":["solo-%s","team"]},`+
+		`{"name":"notes","kind":"note","text":"a note about %s"}]}`,
+		value, value, value, value, value, value, value,
+	)
+	open := wire.Msg{Type: "req", Action: "form-open", Target: "w1p1", Res: json.RawMessage(body)}
+	rep := rpcCall(t, s, cl, conn, open)
+	if !rep.OK {
+		t.Fatalf("form-open: %s", rep.Error)
+	}
+	var opened struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rep.Res, &opened); err != nil {
+		t.Fatal(err)
+	}
+	if opened.ID == "" {
+		t.Fatalf("form-open reply carries no id: %s", rep.Res)
+	}
+
+	noValue(t, "state.json after the open", stateText(t, s), value)
+	list := rpcCall(t, s, cl, conn, wire.Msg{Type: "req", Action: "form-list"})
+	if !list.OK {
+		t.Fatalf("form-list: %s", list.Error)
+	}
+	noValue(t, "the form list", string(list.Res), value)
+	noValue(t, "the snapshot after the open", snapshotText(t, s), value)
+
+	answer := fmt.Sprintf(`{"values":{"project":"typed %s"}}`, value)
+	settle := wire.Msg{Type: "req", Action: "form-answer", Target: opened.ID, Res: json.RawMessage(answer)}
+	if rep := rpcCall(t, s, cl, conn, settle); !rep.OK {
+		t.Fatalf("form-answer: %s", rep.Error)
+	}
+	noValue(t, "state.json after the answer", stateText(t, s), value)
+	list = rpcCall(t, s, cl, conn, wire.Msg{Type: "req", Action: "form-list"})
+	if !list.OK {
+		t.Fatalf("form-list: %s", list.Error)
+	}
+	noValue(t, "the form list after the answer", string(list.Res), value)
+	noValue(t, "the snapshot after the answer", snapshotText(t, s), value)
+}
