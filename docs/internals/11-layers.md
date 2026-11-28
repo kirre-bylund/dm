@@ -32,7 +32,7 @@ no edge, because the model lets a tool read domain types and no tool does.
 | entry | entry, services, presentation, domain, leaf, tooling | `dm`, `cmd/dm-wasm`, `cmd/esctest-harness` |
 | services | services, presentation, domain, leaf | `internal/cli`, `internal/client`, `internal/pane`, `internal/proxy`, `internal/server`, `internal/transport`, `internal/websession`, `internal/webui` |
 | presentation | presentation, domain, leaf | `internal/boxview`, `internal/clidoc`, `internal/configdoc`, `internal/esctest`, `internal/hintbar`, `internal/keymapview`, `internal/palette`, `internal/panel`, `internal/rail`, `internal/segment`, `internal/shot`, `internal/switcher`, `internal/testutil`, `internal/ui` |
-| domain | domain, leaf | `internal/ask`, `internal/box`, `internal/keymap`, `internal/layout`, `internal/layoutdoc`, `internal/notify`, `internal/osc`, `internal/secrets`, `internal/session`, `internal/theme`, `internal/vt`, `internal/wire` |
+| domain | domain, leaf | `internal/ask`, `internal/box`, `internal/form`, `internal/keymap`, `internal/layout`, `internal/layoutdoc`, `internal/notify`, `internal/osc`, `internal/secrets`, `internal/session`, `internal/theme`, `internal/vt`, `internal/wire` |
 | leaf | nothing | `blackbox`, `internal/browser`, `internal/cells`, `internal/kdl`, `internal/lesson`, `internal/paths`, `internal/provision`, `internal/ptyspawn`, `internal/push`, `internal/redact`, `internal/release`, `internal/version`, `internal/webshell`, `internal/wlabel` |
 | tooling | tooling, domain, leaf | `internal/arch`, `internal/archdoc` |
 
@@ -82,8 +82,8 @@ filters (`internal/client/command_palette.go#paintPaletteRows`) and renders with
 Domain holds the state, the data types and the rules that need no screen:
 `internal/wire`, `internal/session`, `internal/layout`, `internal/layoutdoc`,
 `internal/vt`, `internal/theme`, `internal/keymap`, `internal/box`,
-`internal/notify`, `internal/osc` and `internal/secrets`. A domain package may
-not import presentation.
+`internal/form`, `internal/notify`, `internal/osc` and `internal/secrets`. A
+domain package may not import presentation.
 
 A wire message can carry a `*vt.Snapshot` (`internal/wire/wire.go#Msg`). Each
 snapshot row carries `SnapshotCell` values
