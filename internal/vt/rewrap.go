@@ -80,7 +80,12 @@ func (g *Grid) Rewrap(cols, rows int) bool {
 			}
 			line = append(line, row[x])
 		}
-		if y < g.rows-1 && g.wrapped[y+1] {
+		// The mark says the row below continues this one, but a row that paints
+		// nothing carries no content to continue: an app that fills a row and
+		// then moves the cursor away leaves the mark set on blank fill, and
+		// joining it would carry the row's old width into the next line as
+		// leading blanks.
+		if y < g.rows-1 && g.wrapped[y+1] && paintsRow(row) {
 			lines[len(lines)-1] = line
 			continue
 		}
@@ -202,6 +207,18 @@ func (g *Grid) Rewrap(cols, rows int) bool {
 	g.resetScrollRegion()
 	g.modes.ColumnMode = cols > 80
 	return true
+}
+
+// paintsRow reports whether a row holds anything a reader would see: a glyph, a
+// style, a link or a protection mark. A row of default blanks is fill, so the
+// wrap mark on the row below it joins nothing.
+func paintsRow(row []Cell) bool {
+	for _, c := range row {
+		if !isDefaultBlank(c) {
+			return true
+		}
+	}
+	return false
 }
 
 // trimLine drops the trailing cells that paint nothing: a blank in the default

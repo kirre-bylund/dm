@@ -231,3 +231,41 @@ func TestRewrapSameShapeIsSafe(t *testing.T) {
 		t.Errorf("cursor = %+v, want %+v", term.Grid().Cursor(), beforeCur)
 	}
 }
+
+// TestRewrapClearedRowKeepsItsColumn pins the row the shelf float moved. An app
+// that fills a row and then moves the cursor back to the row start, as zsh does
+// when it clears the line to the width it last knew, leaves the wrap mark set
+// on rows that paint nothing. The next width change joined those rows into the
+// line below, so that line kept a column from the old width: the recording
+// shows the prompt at column 58 of a 90 wide shelf box.
+func TestRewrapClearedRowKeepsItsColumn(t *testing.T) {
+	// The pane from the recording: 29 wide when the shell wrote 80 spaces and
+	// carried the cursor back, then the prompt and its command.
+	term := NewTerm(29, 20)
+	term.Write([]byte(strings.Repeat(" ", 80) + "\r\r"))
+	term.Write([]byte("$ git status -sb\r\n## main\r\n M README.md\r\n$ "))
+	term.Flush()
+
+	// The split widened the pane to 55, and the shelf float summons it at 90
+	// through a snapshot, so each new width is a rewrap of a restored screen.
+	for _, cols := range []int{55, 90} {
+		if !term.Grid().Rewrap(cols, 30) {
+			t.Fatalf("Rewrap refused a plain primary screen at %d", cols)
+		}
+		next := NewTerm(cols, 30)
+		if err := next.Restore(term.Snapshot()); err != nil {
+			t.Fatalf("restore at %d: %v", cols, err)
+		}
+		term = next
+	}
+
+	// The cleared rows stay blank and the prompt keeps the column it was
+	// written at, which is the row start.
+	want := []string{"", "", "$ git status -sb", "## main", " M README.md", "$"}
+	got := rewrapScreen(term)
+	for y, w := range want {
+		if got[y] != w {
+			t.Errorf("row %d = %q, want %q", y, got[y], w)
+		}
+	}
+}
