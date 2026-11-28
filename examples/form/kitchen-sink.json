@@ -1,0 +1,69 @@
+{
+  "title": "Release dm",
+  "askedBy": "release script",
+  "fields": [
+    {
+      "name": "version",
+      "kind": "text",
+      "label": "Version",
+      "value": "0.6.0",
+      "required": true,
+      "maxLength": 32
+    },
+    {
+      "name": "channel",
+      "kind": "choice",
+      "label": "Channel",
+      "options": ["stable", "beta", "nightly"],
+      "value": "stable"
+    },
+    {
+      "name": "platforms",
+      "kind": "multi",
+      "label": "Platforms",
+      "options": ["linux", "darwin", "windows"],
+      "value": ["linux"]
+    },
+    {
+      "name": "dryRun",
+      "kind": "toggle",
+      "label": "Dry run",
+      "value": true
+    },
+    {
+      "name": "jobs",
+      "kind": "number",
+      "label": "Jobs",
+      "value": 4,
+      "min": 1,
+      "max": 16
+    },
+    {
+      "name": "timeout",
+      "kind": "range",
+      "label": "Timeout (s)",
+      "value": 120,
+      "min": 30,
+      "max": 900,
+      "step": 30
+    },
+    {
+      "name": "accent",
+      "kind": "colour",
+      "label": "Accent",
+      "value": "#7aa2f7"
+    },
+    {
+      "name": "notes",
+      "kind": "text",
+      "label": "Notes",
+      "value": "",
+      "maxLength": 200
+    },
+    {
+      "name": "hint",
+      "kind": "note",
+      "text": "Locked and beta builds still ask for a version. Esc cancels and returns no values."
+    }
+  ]
+}
