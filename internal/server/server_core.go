@@ -640,6 +640,12 @@ type server struct {
 	// hint. Memory only: a restart drops the waiters and the caller retries.
 	askWaiters map[*askWaiter]bool
 
+	// formWaiters holds the form-await calls blocked right now, the same shape
+	// as askWaiters and woken by the same two events: an answer and a close. A
+	// waiter re-checks under s.mu, so the wakeup is a hint. Memory only: a
+	// restart drops the waiters and the caller retries.
+	formWaiters map[*formWaiter]bool
+
 	// watches is the presence registry: the live reads, keyed by pane and
 	// filter. It is memory only. A restart forgets it and the next reads
 	// rebuild it, so it never reaches state.json.

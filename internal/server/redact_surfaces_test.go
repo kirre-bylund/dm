@@ -148,11 +148,8 @@ func TestAskStoreRedactsALiveValue(t *testing.T) {
 
 // TestFormStoreRedactsALiveValue proves a value carried by a title, a field
 // label, a note, an option label or a declared default never enters the store:
-// not the state file, not the list, not a snapshot.
-//
-// The answer half of the ask test has no form twin yet: settle is form-answer,
-// and internal/form carries no code for an answered form or a missing one, so
-// the store refuses a second answer with nothing to name.
+// not the state file, not the list, not a snapshot. It also proves the reader's
+// own value is scrubbed on the answer.
 func TestFormStoreRedactsALiveValue(t *testing.T) {
 	t.Parallel()
 	const value = "poc-form-9f2c-secret"
@@ -186,4 +183,17 @@ func TestFormStoreRedactsALiveValue(t *testing.T) {
 	}
 	noValue(t, "the form list", string(list.Res), value)
 	noValue(t, "the snapshot after the open", snapshotText(t, s), value)
+
+	answer := fmt.Sprintf(`{"values":{"project":"typed %s"}}`, value)
+	settle := wire.Msg{Type: "req", Action: "form-answer", Target: opened.ID, Res: json.RawMessage(answer)}
+	if rep := rpcCall(t, s, cl, conn, settle); !rep.OK {
+		t.Fatalf("form-answer: %s", rep.Error)
+	}
+	noValue(t, "state.json after the answer", stateText(t, s), value)
+	list = rpcCall(t, s, cl, conn, wire.Msg{Type: "req", Action: "form-list"})
+	if !list.OK {
+		t.Fatalf("form-list: %s", list.Error)
+	}
+	noValue(t, "the form list after the answer", string(list.Res), value)
+	noValue(t, "the snapshot after the answer", snapshotText(t, s), value)
 }

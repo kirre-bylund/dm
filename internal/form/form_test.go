@@ -54,6 +54,28 @@ func TestRefusalCarriesTheCode(t *testing.T) {
 	}
 }
 
+// TestStoreCodesAreSpelledForABridge proves the two codes the store's actions
+// answer with are lowercase like the rest of the set and read back through
+// CodeOf, so a bridge splits them off with no table of its own.
+func TestStoreCodesAreSpelledForABridge(t *testing.T) {
+	cases := []struct{ code, want string }{
+		{CodeExists, "exists"},
+		{CodeNotFound, "not_found"},
+	}
+	for _, c := range cases {
+		if c.code != c.want {
+			t.Errorf("code = %q, want %q", c.code, c.want)
+		}
+		err := Refuse(c.code, "nothing here")
+		if got := CodeOf(err); got != c.code {
+			t.Errorf("CodeOf(Refuse(%q)) = %q, want %q", c.code, got, c.code)
+		}
+		if !strings.HasPrefix(err.Error(), "form: "+c.code+": ") {
+			t.Errorf("Error() = %q, want the code after the prefix", err.Error())
+		}
+	}
+}
+
 // TestCodeOfIsEmptyForAPlainError proves a non-refusal carries no code, so a
 // caller can tell a refusal from an I/O failure.
 func TestCodeOfIsEmptyForAPlainError(t *testing.T) {

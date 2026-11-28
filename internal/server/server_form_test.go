@@ -1,9 +1,7 @@
 package server
 
-// The form store's daemon actions: the open, close and list that reach it, and
-// the snapshot that carries the list. The await and answer actions are not
-// here: internal/form carries neither a not_found code nor an exists code, so
-// their refusals have no code to name yet.
+// The form store's daemon actions: the five that open, await, answer and close
+// one form, and the snapshot that carries the list.
 
 import (
 	"bytes"
@@ -37,6 +35,10 @@ const formOpenBody = `{"title":"Project colour","askedBy":"pi","fields":[
 	{"name":"mode","kind":"choice","label":"Mode","options":["solo","team"],"value":"solo"},
 	{"name":"notes","kind":"note","text":"Applies to every workspace."}
 ]}`
+
+// formGoodAnswer answers formOpenBody: the required text and the choice. The
+// note carries no value.
+const formGoodAnswer = `{"values":{"project":"next","mode":"team"}}`
 
 // formCall sends one form action and returns its reply.
 func formCall(t *testing.T, s *server, cl *client, conn net.Conn, action, target, res string) wire.Msg {
@@ -361,5 +363,226 @@ func TestFormOpenRefusesOverBudgetForm(t *testing.T) {
 	}
 	if len(st.Form) != 1 || st.Form[0].ID != kept {
 		t.Fatalf("state file after the refusal = %+v", st.Form)
+	}
+}
+
+// TestFormAwaitReturnsPendingOnAnOpenForm proves a wait nobody answers answers
+// pending, not an error, so a bridge can loop on it.
+func TestFormAwaitReturnsPendingOnAnOpenForm(t *testing.T) {
+	t.Parallel()
+	s, pane := formServer(t)
+	id := formOpen(t, s, pane)
+	m := formCall(t, s, nil, nil, "form-await", id, `{"timeoutMs":20}`)
+	if !m.OK {
+		t.Fatalf("form-await: %s", m.Error)
+	}
+	var rep form.AwaitReply
+	if err := json.Unmarshal(m.Res, &rep); err != nil {
+		t.Fatalf("form-await reply: %v", err)
+	}
+	if !rep.Pending || rep.Answer != nil {
+		t.Fatalf("form-await reply = %+v, want pending", rep)
+	}
+}
+
+// TestFormAwaitReturnsTheAnswerOnceSettled proves an await parks until the
+// answer lands, then returns the values the reader gave.
+func TestFormAwaitReturnsTheAnswerOnceSettled(t *testing.T) {
+	t.Parallel()
+	s, pane := formServer(t)
+	id := formOpen(t, s, pane)
+
+	got := make(chan wire.Msg, 1)
+	cl, conn := boxConn(t)
+	go func() { got <- formCall(t, s, cl, conn, "form-await", id, `{"timeoutMs":5000}`) }()
+	// Give the await a moment to park before the answer lands.
+	waitFor(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.formWaiters) == 1
+	})
+
+	if m := formCall(t, s, nil, nil, "form-answer", id, formGoodAnswer); !m.OK {
+		t.Fatalf("form-answer: %s", m.Error)
+	}
+	m := <-got
+	if !m.OK {
+		t.Fatalf("form-await: %s", m.Error)
+	}
+	var rep form.AwaitReply
+	if err := json.Unmarshal(m.Res, &rep); err != nil {
+		t.Fatalf("form-await reply: %v", err)
+	}
+	if rep.Pending || rep.Answer == nil {
+		t.Fatalf("form-await reply = %+v", rep)
+	}
+	if rep.Answer.Cancel || rep.Answer.Values["project"] != "next" || rep.Answer.Values["mode"] != "team" {
+		t.Errorf("answer = %+v", rep.Answer)
+	}
+	if rep.Answer.At.IsZero() {
+		t.Error("the answer carries no time")
+	}
+}
+
+// TestFormAwaitAnswersASettledFormAtOnce proves a settled form needs no park.
+func TestFormAwaitAnswersASettledFormAtOnce(t *testing.T) {
+	t.Parallel()
+	s, pane := formServer(t)
+	id := formOpen(t, s, pane)
+	if m := formCall(t, s, nil, nil, "form-answer", id, `{"cancel":true}`); !m.OK {
+		t.Fatalf("form-answer: %s", m.Error)
+	}
+	m := formCall(t, s, nil, nil, "form-await", id, `{"timeoutMs":5000}`)
+	if !m.OK {
+		t.Fatalf("form-await: %s", m.Error)
+	}
+	var rep form.AwaitReply
+	if err := json.Unmarshal(m.Res, &rep); err != nil {
+		t.Fatalf("form-await reply: %v", err)
+	}
+	if rep.Answer == nil || rep.Pending {
+		t.Fatalf("form-await reply = %+v", rep)
+	}
+	if !rep.Answer.Cancel || len(rep.Answer.Values) != 0 {
+		t.Errorf("a cancelled answer = %+v, want cancel and no values", rep.Answer)
+	}
+}
+
+// TestFormAwaitRefusesAnUnknownID proves a missing form is not_found.
+func TestFormAwaitRefusesAnUnknownID(t *testing.T) {
+	t.Parallel()
+	s, _ := formServer(t)
+	m := formCall(t, s, nil, nil, "form-await", "f9", `{}`)
+	if m.OK || formCode(m.Error) != form.CodeNotFound {
+		t.Fatalf("unknown id: ok=%v err=%q, want %s", m.OK, m.Error, form.CodeNotFound)
+	}
+}
+
+// TestFormAwaitStopsWhenTheFormCloses proves a close releases the waiter with
+// not_found, so nothing parks on a form the caller dropped.
+func TestFormAwaitStopsWhenTheFormCloses(t *testing.T) {
+	t.Parallel()
+	s, pane := formServer(t)
+	id := formOpen(t, s, pane)
+	got := make(chan wire.Msg, 1)
+	cl, conn := boxConn(t)
+	go func() { got <- formCall(t, s, cl, conn, "form-await", id, `{"timeoutMs":5000}`) }()
+	waitFor(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.formWaiters) == 1
+	})
+	formCall(t, s, nil, nil, "form-close", id, `{}`)
+	m := <-got
+	if m.OK || formCode(m.Error) != form.CodeNotFound {
+		t.Fatalf("await after close: ok=%v err=%q, want %s", m.OK, m.Error, form.CodeNotFound)
+	}
+}
+
+// TestFormAnswerRefusesAnUnknownID proves an answer to an id the store never
+// gave is not_found.
+func TestFormAnswerRefusesAnUnknownID(t *testing.T) {
+	t.Parallel()
+	s, _ := formServer(t)
+	m := formCall(t, s, nil, nil, "form-answer", "f9", formGoodAnswer)
+	if m.OK || formCode(m.Error) != form.CodeNotFound {
+		t.Fatalf("unknown id: ok=%v err=%q, want %s", m.OK, m.Error, form.CodeNotFound)
+	}
+}
+
+// TestFormAnswerRefusesABreakingAnswer proves the field rules refuse an answer
+// with their own code and store nothing: the form stays open and unanswered.
+func TestFormAnswerRefusesABreakingAnswer(t *testing.T) {
+	t.Parallel()
+	s, pane := formServer(t)
+	id := formOpen(t, s, pane)
+	before, err := os.ReadFile(s.st.StatePath())
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	cases := []struct {
+		name string
+		body string
+		code string
+	}{
+		{"unknown field", `{"values":{"colour":"#fff"}}`, form.CodeUnknownField},
+		{"label the field does not offer", `{"values":{"project":"next","mode":"pair"}}`, form.CodeBadValue},
+		{"wrong type", `{"values":{"project":7,"mode":"team"}}`, form.CodeBadType},
+		{"missing required", `{"values":{"mode":"team"}}`, form.CodeBadValue},
+		{"blank required", `{"values":{"project":" ","mode":"team"}}`, form.CodeBadValue},
+		{"note answered", `{"values":{"project":"next","mode":"team","notes":"a note"}}`, form.CodeBadType},
+		{"cancel with values", `{"cancel":true,"values":{"project":"next"}}`, form.CodeBadValue},
+		{"not an object", `[]`, form.CodeInvalidPayload},
+		{"unknown field of the body", `{"values":{},"colour":"red"}`, form.CodeInvalidPayload},
+	}
+	for _, c := range cases {
+		m := formCall(t, s, nil, nil, "form-answer", id, c.body)
+		if m.OK {
+			t.Errorf("%s: accepted", c.name)
+			continue
+		}
+		if got := formCode(m.Error); got != c.code {
+			t.Errorf("%s: code = %q, want %q (%s)", c.name, got, c.code, m.Error)
+		}
+	}
+	s.mu.Lock()
+	open := s.st.Form[0].Answer == nil
+	s.mu.Unlock()
+	if !open {
+		t.Fatal("a refused answer settled the form")
+	}
+	after, err := os.ReadFile(s.st.StatePath())
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("a refused answer rewrote the state file")
+	}
+}
+
+// TestFormAnswerRefusesASecondAnswer proves a settled form keeps the outcome it
+// has: a second answer is refused as exists and the first one stands.
+func TestFormAnswerRefusesASecondAnswer(t *testing.T) {
+	t.Parallel()
+	s, pane := formServer(t)
+	id := formOpen(t, s, pane)
+	if m := formCall(t, s, nil, nil, "form-answer", id, formGoodAnswer); !m.OK {
+		t.Fatalf("form-answer: %s", m.Error)
+	}
+	m := formCall(t, s, nil, nil, "form-answer", id, `{"values":{"project":"other","mode":"solo"}}`)
+	if m.OK || formCode(m.Error) != form.CodeExists {
+		t.Fatalf("second answer: ok=%v err=%q, want %s", m.OK, m.Error, form.CodeExists)
+	}
+	list := s.formList()
+	if len(list) != 1 || list[0].Answer == nil || list[0].Answer.Values["project"] != "next" {
+		t.Fatalf("store after the refusal = %+v", list)
+	}
+}
+
+// TestFormAnAnsweredFormStaysListedWithItsAnswer proves the outcome reaches
+// every client's snapshot at once, and that a client that attaches after the
+// submit paints it instead of asking again. The close then removes it.
+func TestFormAnAnsweredFormStaysListedWithItsAnswer(t *testing.T) {
+	t.Parallel()
+	s, pane := formServer(t)
+	id := formOpen(t, s, pane)
+	if m := formCall(t, s, nil, nil, "form-answer", id, formGoodAnswer); !m.OK {
+		t.Fatalf("form-answer: %s", m.Error)
+	}
+	snap := snapshot(s)
+	if len(snap.Form) != 1 || snap.Form[0].Answer == nil {
+		t.Fatalf("snapshot = %+v, want the settled form with its answer", snap.Form)
+	}
+	if got := snap.Form[0].Answer.Values["mode"]; got != "team" {
+		t.Errorf("snapshot answer mode = %v, want team", got)
+	}
+	if len(snap.Form[0].Fields) != 3 {
+		t.Errorf("a settled form lost its fields: %+v", snap.Form[0].Fields)
+	}
+	if m := formCall(t, s, nil, nil, "form-close", id, `{}`); !m.OK {
+		t.Fatalf("form-close: %s", m.Error)
+	}
+	if snap := snapshot(s); len(snap.Form) != 0 {
+		t.Fatalf("snapshot carries %d forms, want none", len(snap.Form))
 	}
 }

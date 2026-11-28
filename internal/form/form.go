@@ -210,6 +210,13 @@ const (
 	// CodeFormFull is an open the store has no room for: too many fields, too
 	// many options, or a listed store past its count or byte cap.
 	CodeFormFull = "form_full"
+	// CodeExists is a form that is already settled or already listed: a second
+	// answer would overwrite the outcome a late client still reads, and an open
+	// that duplicates one the store holds replaces nothing.
+	CodeExists = "exists"
+	// CodeNotFound is an id that names no listed form. The store owns the ids,
+	// so a caller that sends one it was never given is answered, not ignored.
+	CodeNotFound = "not_found"
 )
 
 // Caps. They bound one form and the state file it lands in, so a runaway caller

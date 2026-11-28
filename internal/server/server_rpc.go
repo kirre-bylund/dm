@@ -817,6 +817,28 @@ func (s *server) handleReq(cl *client, m wire.Msg) {
 		id, err := s.formStore(m.Target, req)
 		s.reply(cl, m, form.OpenReply{ID: id}, err)
 
+	case "form-await":
+		req, err := form.ParseAwait(m.Res)
+		if err != nil {
+			s.reply(cl, m, nil, err)
+			return
+		}
+		rep, err := s.formAwait(cl, m.Target, req.Wait())
+		if errors.Is(err, errFormGone) {
+			// The connection went, so there is no one to reply to.
+			return
+		}
+		s.reply(cl, m, rep, err)
+
+	case "form-answer":
+		req, err := form.ParseAnswer(m.Res)
+		if err != nil {
+			s.reply(cl, m, nil, err)
+			return
+		}
+		answer, err := s.formAnswer(m.Target, req)
+		s.reply(cl, m, answer, err)
+
 	case "form-close":
 		closed, err := s.formClose(m.Target)
 		s.reply(cl, m, form.ClosedReply{Closed: closed}, err)
