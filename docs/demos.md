@@ -58,5 +58,6 @@ The square under **Accent** is a colour field: `h`/`l` move its hue by a cell an
 `j`/`k` its lightness, and a click lands on the exact cell under the pointer.
 
 When the float closes the shell has the keys back, and `dm form await` prints the
-answer. The whole flow is one file: `examples/form/kitchen-sink.json` carries a
-field of every kind, and `examples/form/README.md` is the contract around it.
+answer. [Forms](forms.md) is the contract: the open body, what each of the eight
+kinds answers with, the JSON every verb prints and the refusal codes.
+`examples/form/kitchen-sink.json` carries a field of every kind.
