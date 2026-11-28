@@ -4,7 +4,7 @@
 the file to copy. It is a release form: a version, a channel, platforms, a dry run
 flag, a job count, a timeout, an accent colour and a note.
 
-The contract is [docs/forms.md](../../docs/forms.md): the open body, what each of
+The contract is [docs/guide/forms.md](../../docs/guide/forms.md): the open body, what each of
 the eight kinds answers with, the JSON every verb prints and the thirteen refusal
 codes.
 

@@ -1,10 +1,11 @@
 # How dm is built
 
-This tree explains how dm is built, not how to use it. [The repository
-README](../../README.md) owns usage, flags, keys and examples. Each page here
-answers one question about the code, names the files that answer it, and says
-where the next change goes. Start on this page, pick a stop from the reading
-order, and follow the links at the foot of each page.
+This tree explains how dm is built, not how to use it. [The guide](../guide/README.md)
+owns usage, flags, keys and examples, and [the repository README](../../README.md)
+is the landing page. Each page here answers one question about the code, names
+the files that answer it, and says where the next change goes. Start on this
+page, pick a stop from the reading order, and follow the links at the foot of
+each page.
 
 ## What this covers
 
@@ -29,7 +30,7 @@ destroys: `kill`, `reset`, `purge` and `reap`.
 
 The audience is a Go developer who has never seen this repo. Every page cites
 the file and the declaration behind each claim, so you can check the claim
-against the tree. The tree does not restate README.md, does not document a
+against the tree. The tree does not restate the guide, does not document a
 generated snapshot by hand, and does not claim behaviour that no source
 supports.
 
@@ -193,7 +194,7 @@ that message. Do not edit a snapshot by hand.
 
 ## See also
 
-- [The repository README](../../README.md) for usage, flags, keys and examples.
+- [The guide](../guide/README.md) for usage, flags, keys and examples.
 - [The plugin contract](../../PLUGINS.md) for the program side of a pane.
 - [Layers](11-layers.md) for the model that links this tree to the layer test.
 - [The generated package graph](generated/package-graph.md) for the current edges.

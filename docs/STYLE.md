@@ -10,6 +10,8 @@ Each page has one reader. Write for that reader and for nobody else.
 | page | reader | question it answers |
 | --- | --- | --- |
 | `README.md` | the operator who installs and drives dm | how do I do this now |
+| `docs/guide/` | the operator learning one feature | what does this feature do, and what do I type |
+| `docs/demos.md` | the operator choosing what to watch | which recording shows this surface |
 | `PLUGINS.md` | a program author | how does my program talk to dm |
 | `docs/internals/` | a Go contributor who has never seen this repo | where does this live, and where does my change go |
 | `docs/releases/` | a reader asking what a version shipped | what changed, frozen at the tag |
@@ -21,6 +23,12 @@ The README is the operator's page. Every sentence must let the operator do
 something at the terminal. A package name, a paint order or a byte count
 belongs in `docs/internals`, not here.
 
+The guide is the operator's second page. It carries one feature per page, and
+every page answers what the feature does and what the reader types.
+
+`docs/demos.md` is the page for a recording. Each row names a cast and the
+guide page that plays it.
+
 `docs/internals` is the contributor's page. Every claim names the file and the
 declaration behind it, and each page ends by naming where the next change
 goes. [docs/internals/README.md](docs/internals/README.md) holds the citation
@@ -31,6 +39,19 @@ with no memory of the last one. Every step names a command it can run.
 
 `docs/releases` is history. The page records what a tag shipped. Do not edit it
 when a later version fixes the claim. Write the next page instead.
+
+## Guide page contract
+
+A guide page holds to five rules.
+
+- It opens with its purpose, one sentence, per rule 14.
+- It lists keys, states and actions as tables, per rule 13.
+- It plays its cast where a recording exists. Point `data-cast` at the file.
+- It never restates what `dm man` prints. Name the verb and point at it.
+- It ends with a `Where the rest is` list of links to the pages beside it.
+
+A deleted README section is the source a guide page is written from. Read it
+back with `git show main:README.md`.
 
 ## The rules
 
@@ -181,7 +202,9 @@ Write: "`internal/wire/wire.go#wire.MaxFrame` sets the bound at 16 MiB." Run
 ### 12. Short headings
 
 A heading is two to four words and names the thing a reader looks for. No
-sentence headings, and no heading that carries a claim the prose repeats.
+sentence headings, and no heading that carries a claim the prose repeats. A page
+title is exempt: a page is named by its feature, in one or two words, and that
+title is the nav label.
 
 Bad, `docs/internals/01-entry-point.md`: "# Entry point: one binary, four
 processes". The page then lists five processes. Bad,
@@ -230,7 +253,7 @@ then define it in one sentence at first use.
 | float | floating pane | `float-open`, `float-close`, the `float` config key, the `floats` keymap mode |
 | grip | drag handle | none |
 | caret | cursor | none |
-| fold | collapsed group | none |
+| fold | collapsed group | `default-fold`, `"fold"`/`"unfold"`, `Fold/unfold` |
 | accent | group colour | `accents` |
 | band | screen strip | none |
 | scrub | redact | none |
@@ -323,7 +346,7 @@ Run every line against the page before you approve it.
 9. Does any sentence hedge, or start with a filler word? Cut the word or say the fact.
 10. Does the page hold an em dash or an exclamation mark? Remove it.
 11. Does every command, flag, key, path, action name and state name match the code byte for byte? Run `go test ./internal/clidoc/...`.
-12. Is every heading two to four words, and a noun phrase?
+12. Is every section heading two to four words, and a noun phrase? The page title is exempt, per rule 12.
 13. Is every list of keys, flags, states or actions a table?
 14. Does the page repeat a table, a flag list or a sample? `dm man`, `dm llms` and `dm html` already print those. Keep one copy and point at the command.
 15. Does `docs/internals` carry a citation for every claim, and pass `go test ./internal/archdoc/...`?

@@ -1,0 +1,159 @@
+# Web
+
+`dm web` serves a running session to a browser, so a phone on your tailnet can
+watch and drive it. Read this page to open the page, keep its link alive across
+restarts, and get push notifications.
+
+The page is a view of the socket contract, not a terminal. It reads panes
+through the actions the CLI sends, so it owns no state and never resizes a pane.
+The session needs no attached client, so a phone can watch a screen nobody sits
+at.
+
+## Three ways to start
+
+```sh
+dm web                                        # loopback only
+dm web --addr you.ts.net:8099                 # your own host, reachable from the phone
+dm web --addr you.ts.net:8099 --read-only     # no input, no compose, no actions
+```
+
+| start | who owns the listener | what you get |
+| --- | --- | --- |
+| `dm web` | this process | loopback on `127.0.0.1:8099`, or the `web-addr` the config names |
+| `dm web --addr host:port` | this process | the address you name, and a QR code when it is not loopback |
+| `web-auto true` in `config.kdl` | the session daemon | the page is live from the first attach, with no `dm web` in a pane |
+
+A bare `dm web` asks the session daemon first. When the daemon owns the
+listener, the command prints that URL and binds nothing. An explicit `--addr` or
+`--token` binds a listener. With no daemon, `dm web` binds one too.
+
+The daemon binds `web-addr` when the server starts. The token comes from
+`web-token`, or from the session's `web.token`. A failed bind leaves the
+session running and holds the error. Fix `web-addr`, or run `dm web` by hand. A
+`reload` neither starts nor stops the listener, because the server fixes both
+at start. Set the node before the session. The daemon's listener always takes
+input, so run `dm web --read-only` when the page must not.
+
+The `U` key, the `web-url` action, opens a floating pane with the URL and its QR
+code. The key reads the daemon, not the config, so the floating pane shows what
+answers. `esc`, `q` or `U` closes it.
+
+## The token
+
+The token is the whole access model. A tailnet is shared, and a port is
+reachable by everything on it. `dm web` prints the URL with the token in `?t=`.
+The page trades it for a cookie on the first load. The cookie lasts 400 days, so
+bookmark the bare address. A script sends `Authorization: Bearer <token>`
+instead.
+
+| place | what it does |
+| --- | --- |
+| `--token t` | overrides both, and the run keeps it in `web.token` |
+| `web-token` in `config.kdl` | pins it, so a bookmark and an installed app survive a restart, a new session directory and a moved state tree |
+| `sessions/<name>/web.token` | keeps the generated token between runs; a new session directory starts a new one |
+
+A token that rotated locks the page out. The next `GET /` answers with a field
+for the current token, so the phone recovers without the old URL. Every other
+request gets a plain refusal, and the daemon logs it.
+
+## The page
+
+| part | what it holds |
+| --- | --- |
+| pane list | every pane with its agent status, message, branch and folder; the panes that want a decision come first |
+| message log | the newest entries, and a compose row that posts a key, a state and a message through `msg-post` |
+| pane views | one pane in three views, a tap apart |
+| action sheet | one large row per command, with a target picker for panes, windows, workspaces, split sites and layout presets |
+| screen grid | the active window's panes painted as blocks |
+
+The page keeps one look: one mono face, square corners, bracketed headers, and a
+state word in capitals. It has no second skin.
+
+| view | what it draws | offered when |
+| --- | --- | --- |
+| transcript | the agent's session file, reshaped as turns | the pane reported a session |
+| activity | the same steps, one row each | the pane reported a session |
+| screen | the screen the pane printed | always |
+
+A pane that reported no session, a shell for example, opens on the screen and
+offers no other view. Agent prose is markdown. Every view keeps the input row
+that types into the pane. A `pic` button uploads a photo to the session's
+`uploads/` folder and types its path. One row carries new window, rename and
+close pane. While the pane is working or blocked, the header carries `stop`. It
+sends Escape through `/api/keys` and declines a waiting question. A pane whose
+agent asked a question draws the ask form above its view.
+
+A command that fails paints the daemon's message in the banner. The foot
+carries one row that reloads the page. An installed app has no reload button,
+and the server sends the page and its script with no cache. That tap is the
+whole way a new build arrives. A tile in the grid is a link only when every tile
+is at least 44 points each way. A grid too dense for that is a screen snapshot,
+and the pane list below it stays the way in.
+
+## Read only mode
+
+`dm web --read-only` refuses every write: pane input, the message log compose
+and every action. The daemon answers 403 for each write too, so a control the
+page leaves visible cannot act.
+
+| the page hides | the page keeps |
+| --- | --- |
+| the action sheet | the pane list |
+| the pane action row | the message log |
+| the send row | the three pane views |
+| the compose | the collapse button |
+| the `stop` button | the screen grid |
+
+## Push to a phone
+
+Push is a second renderer of the `notify/` entry, beside the desktop pop. The
+daemon owns the decision.
+
+| the entry | reaches the phone |
+| --- | --- |
+| state `blocked` or `error` | yes |
+| state `done`, `working` or `note` | no |
+| the pane an attached client is looking at | no |
+
+The daemon does the sending, so `dm web` has to be running when a pane changes
+state.
+
+The title is the pane and the state. A tap opens the page on that pane. Each
+urgent entry costs one request per subscribed device, at most eight, under a 15
+second bound. A push service that answers `410 Gone` prunes that subscription.
+
+A browser subscribes only from a secure context, so the page must answer on an
+https name. `tailscale serve` terminates that name in front of the loopback
+listener, and the tailnet certificate is enough. A plain `http://` tailnet
+address cannot subscribe.
+
+iOS ships push only to a home-screen web app, from 16.4 on. Install it once:
+
+1. Delete the old icon. It opens a Safari tab and cannot subscribe.
+2. Open the `dm web` URL in Safari, then tap Share and Add to Home Screen.
+3. Open dm from the new icon, which runs standalone and may notify.
+4. Tap `notify` in the page header and allow notifications.
+
+| the button reads | what it means |
+| --- | --- |
+| `on` | the device holds a stored subscription; a tap turns it off |
+| `off` | the device holds no subscription; a tap turns it on |
+| `denied` | permission was refused in the browser's site settings; re-enable it there |
+| `unsupported` | the browser has no push at all |
+
+## The two files
+
+| file | what it holds |
+| --- | --- |
+| `sessions/<name>/webpush.json` | the subscriptions, one entry per device |
+| `sessions/<name>/webpush.key` | the VAPID key pair, mode 0600 |
+
+`webpush.key` signs every push. Deleting it revokes every device at once, so tap
+`notify` on each device again afterwards.
+
+## Where the rest is
+
+- [Message log](message-log.md) explains the `notify/` entries. [Config](config.md)
+  carries `web-addr`, `web-token` and `web-auto`.
+- [Asks](asks.md) explains the ask form, and [Status](status.md) the push state.
+- `dm man` carries the `dm web` flags, and `dm llms` carries the same page.

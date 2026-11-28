@@ -369,4 +369,4 @@ A new frame row or screen strip: write a draw function that uses absolute cursor
 
 - [Entry point and lifecycle](02-lifecycle.md), [The protocol](03-protocol.md), [The server](04-server.md), [The pane](05-pane.md)
 - [Layout](07-layout.md), [The message log and the notify bus](08-surfaces.md), [Secrets](09-secrets.md), [Config and keymap](10-config.md), [Layers](11-layers.md)
-- [Asks](../../README.md#asks) for the feature from the operator's side: the three surfaces and the pi setup.
+- [Asks](../guide/asks.md) for the feature from the operator's side: the three surfaces and the pi setup.

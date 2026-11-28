@@ -122,30 +122,30 @@ func TestFormPageRenders(t *testing.T) {
 	}
 }
 
-// TestFormsPageNamesEveryKindAndCode: docs/forms.md is the page a caller reads
+// TestFormsPageNamesEveryKindAndCode: docs/guide/forms.md is the page a caller reads
 // before writing a document, so it cannot rot behind the package either. The
 // page is prose, not a table, but the same rule holds: a kind or a code that
 // lands undocumented is a finding.
 func TestFormsPageNamesEveryKindAndCode(t *testing.T) {
 	t.Parallel()
-	page, err := os.ReadFile("../../docs/forms.md")
+	page, err := os.ReadFile("../../docs/guide/forms.md")
 	if err != nil {
-		t.Fatalf("read docs/forms.md: %v", err)
+		t.Fatalf("read docs/guide/forms.md: %v", err)
 	}
 	text := string(page)
 	for _, k := range formKinds {
 		if !strings.Contains(text, "`"+k.kind+"`") {
-			t.Errorf("docs/forms.md does not name kind %q", k.kind)
+			t.Errorf("docs/guide/forms.md does not name kind %q", k.kind)
 		}
 	}
 	for _, c := range formCodes {
 		if !strings.Contains(text, "`"+c.code+"`") {
-			t.Errorf("docs/forms.md does not name form code %q", c.code)
+			t.Errorf("docs/guide/forms.md does not name form code %q", c.code)
 		}
 	}
 	for _, j := range formJSONs {
 		if !strings.Contains(text, j.verb) {
-			t.Errorf("docs/forms.md does not name %q", j.verb)
+			t.Errorf("docs/guide/forms.md does not name %q", j.verb)
 		}
 	}
 }

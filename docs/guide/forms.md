@@ -1,8 +1,8 @@
 # Forms
 
 `dm form` asks the reader for input and gives the answer back as JSON. You send a
-document, dm paints it in a float with its own components, and you read the
-answer. You never draw anything.
+document, dm paints it in a floating pane with its own components, and you read
+the answer. You never draw anything.
 
 That last part is the point. A form can only name fields from a closed
 vocabulary, so it cannot forge a prompt, an escape sequence or a glyph run. A
@@ -12,9 +12,16 @@ whatever it likes.
 `askedBy` is required and painted in the border, so the reader always knows what
 is asking.
 
+<div data-cast="docs/casts/form.cast" data-poster="npt:0:08"></div>
+
+The recording opens `examples/form/kitchen-sink.json` on a pane. `tab` walks the
+fields, `space` flips the toggle, and `l` and `j` move the colour. `enter`
+submits from the last field and the floating pane closes. `dm form await` prints
+the answer's values.
+
 ## Ask for one
 
-The session needs a pane to hang the float on. `dm list` prints them.
+The session needs a pane to hang the floating pane on. `dm list` prints them.
 
 ```sh
 id=$(dm form open --pane w1p1 --spec - < form.json)
@@ -219,13 +226,17 @@ the runs, each with a name and a flag" is not this shape yet.
 The draft does not survive a detach, and the store is bounded: sixty-four listed
 forms, one hundred kilobytes of field text.
 
-A form is a float, not a pane program. That matters for the pointer: dm forwards
-a click to a pane app and never a drag, so a picker in a pane can only be
-clicked. The float gets every event.
+A form is a floating pane, not a pane program. That matters for the pointer: dm
+forwards a click to a pane app and never a drag, so a picker in a pane can only
+be clicked. The floating pane gets every event.
 
 ## Where the rest is
 
+- [Asks](asks.md) explains the other way a program asks, for a choice rather
+  than a value.
+- PLUGINS.md carries the contract a program that asks follows, and the session
+  it runs in.
 - `examples/form/kitchen-sink.json` carries a field of every kind.
-- The [demos page](demos.md) plays a recorded session of the whole flow.
+- The [demos page](../demos.md) plays a recorded session of the whole flow.
 - `dm man` and `dm llms` carry the same contract beside the verbs, and `dm html`
   renders it as a page.

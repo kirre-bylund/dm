@@ -208,4 +208,4 @@ Three consequences follow. Sizing arrives as `cols` and `rows`, never as a recta
 - [Layout](07-layout.md) for the rectangles a pane is sized to.
 - [The client](06-client.md) for the client's own scrollback and its sidebar.
 - [Secrets](09-secrets.md) for the redaction stage this daemon runs.
-- [README](../../README.md) for the OSC 7501 protocol as a program author writes it.
+- [Status](../guide/status.md) for the OSC 7501 protocol as a program author writes it.

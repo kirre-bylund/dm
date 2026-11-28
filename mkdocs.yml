@@ -86,9 +86,30 @@ plugins:
 
 nav:
   - Home: README.md
+  - Guide:
+      - docs/guide/README.md
+      - Sessions: docs/guide/sessions.md
+      - Panes: docs/guide/panes.md
+      - Windows: docs/guide/windows.md
+      - Sidebar: docs/guide/sidebar.md
+      - Scrollback: docs/guide/scrollback.md
+      - Copy: docs/guide/copy.md
+      - Layouts: docs/guide/layouts.md
+      - Dashboard: docs/guide/dashboard.md
+      - Shelf: docs/guide/shelf.md
+      - Palette: docs/guide/palette.md
+      - Message log: docs/guide/message-log.md
+      - Asks: docs/guide/asks.md
+      - Status: docs/guide/status.md
+      - Keybindings: docs/guide/keybindings.md
+      - Config: docs/guide/config.md
+      - Themes: docs/guide/themes.md
+      - Web: docs/guide/web.md
+      - Scripting: docs/guide/scripting.md
+      - Durability: docs/guide/durability.md
+      - Forms: docs/guide/forms.md
   - Plugin protocol: PLUGINS.md
   - Demos: docs/demos.md
-  - Forms: docs/forms.md
   - Internals:
       - docs/internals/README.md
       - Entry point: docs/internals/01-entry-point.md

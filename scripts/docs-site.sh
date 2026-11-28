@@ -14,8 +14,12 @@
 # because a cast is named in an attribute rather than in a link.
 #
 # The staging tree mirrors the repo layout, which is what keeps the relative
-# links between pages working unchanged. Only tracked files are read, so an
-# ignored scratch file cannot appear either.
+# links between pages working unchanged.
+#
+# The page list is every markdown file git can see, tracked or not, minus what
+# .gitignore names. A page a lane has written but not yet committed still
+# stages, so the strict build finds the nav entry that names it. A scratch note
+# stays out by being ignored.
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
@@ -28,7 +32,7 @@ mkdir -p "$stage"
 staged=0
 while IFS= read -r -d '' file; do
 	case "$file" in
-	README.md | PLUGINS.md | docs/demos.md | docs/forms.md | docs/internals/* | docs/releases/*)
+	README.md | PLUGINS.md | docs/demos.md | docs/guide/* | docs/internals/* | docs/releases/*)
 		install -D -m 0644 "$file" "$stage/$file"
 		staged=$((staged + 1))
 		;;
@@ -47,7 +51,7 @@ while IFS= read -r -d '' file; do
 		staged=$((staged + 1))
 		;;
 	esac
-done < <(git ls-files -z -- '*.md')
+done < <(git ls-files -z --cached --others --exclude-standard -- '*.md')
 
 staged_assets=0
 while IFS= read -r -d '' file; do
