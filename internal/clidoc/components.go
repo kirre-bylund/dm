@@ -121,6 +121,72 @@ s.Next()`,
 	focus:   "None. The molecule draws nothing and holds no focus. The view owns the caret, the selection and the viewport.",
 	compose: "The atom is ui.Input. The view supplies the predicate, draws the rows and owns the viewport.",
 }, {
+	id:    "colour",
+	pkg:   "internal/ui",
+	name:  "Colour",
+	level: "molecule",
+	draw:  "Draw",
+	summary: "Colour is one colour field's value: the square's cursor cell, the " +
+		"saturation the whole square is pinned to, and the colour those three " +
+		"produce. It composes the theme's glyphs and the half-block geometry and " +
+		"owns no border, no label and no key. The form client owns the rows, the " +
+		"label, the focus and the keymap; Draw writes the cells of the two rects " +
+		"it is handed and nothing else. A square field is twice as wide as it is " +
+		"tall: a cell is 2:1 and an upper half block makes square subpixels, so w " +
+		"cells by h rows paint w by 2h square pixels. Every field of the value is " +
+		"unexported, so the methods are the only way in.",
+	usage: `c, err := ui.NewColour("#7aa2f7")  // the field's declared #rrggbb
+c.Fit(sqW, sqH)            // the caller's square: w cells by h rows
+c.Right()                  // one hue cell, clamped at the edge
+c.SetSaturation(0.8)       // pins the whole square and takes the colour
+
+c.Draw(buf, th, ui.ColourProps{
+    Rect:   sq,                   // w cells by h rows, w by 2h pixels
+    Bar:    bar,                  // one row under the square
+    Ground: th.Palette.RailBG,
+    Dim:    th.Palette.RailDim,
+    Text:   th.Palette.RailText,
+    Handle: th.Palette.BarAccent,
+    Active: true,
+})
+
+_ = c.Hex()                // #rrggbb, the value the form carries`,
+	props: []componentField{
+		{"Rect", "layout.Rect", "zero", "The square: w cells by h rows paint w by 2h square pixels, so a square field is twice as wide as it is tall. A zero size paints no square."},
+		{"Bar", "layout.Rect", "zero", "The saturation bar under the square. A zero size paints no bar."},
+		{"Ground", "theme.RGB", "", "The bar's ground. The square fills its own cells."},
+		{"Dim", "theme.RGB", "", "The bar's empty track, painted in the shadow glyph. It never paints the cursor."},
+		{"Text", "theme.RGB", "", "The cursor cell and the bar's handle while the field is not Active."},
+		{"Handle", "theme.RGB", "", "The cursor and the bar's handle while Active. The cursor is one solid cell: a gradient neighbour is too close in colour to read as a marker."},
+		{"Active", "bool", "false", "Whether the handles wear Handle. Focus is this prop and nothing else."},
+	},
+	keys: []componentKey{
+		{"read the colour", "Hex", "The colour as #rrggbb, the string a form carries."},
+		{"size the square", "Fit", "The square becomes w cells by h rows, never less than one of each. The first call projects the cursor onto the square and reads the colour's hue and lightness back; a later call keeps the cursor clamped and takes the colour of the cell it lands on. Every move does nothing until Fit has sized the square."},
+		{"move left", "Left", "The cursor moves one hue cell towards the left edge and stops on it."},
+		{"move right", "Right", "The cursor moves one hue cell towards the right edge and stops on it."},
+		{"move up", "Up", "The cursor moves one lightness cell towards the top edge and stops on it."},
+		{"move down", "Down", "The cursor moves one lightness cell towards the bottom edge and stops on it."},
+		{"page left", "PageLeft", "The cursor moves eight hue cells towards the left edge, clamped to it."},
+		{"page right", "PageRight", "The cursor moves eight hue cells towards the right edge, clamped to it."},
+		{"page up", "PageUp", "The cursor moves eight lightness cells towards the top edge, clamped to it."},
+		{"page down", "PageDown", "The cursor moves eight lightness cells towards the bottom edge, clamped to it."},
+		{"pick a cell", "SetAt", "The cursor lands on the cell a press named, clamped to the square, and the colour becomes that cell's. A square Fit has not sized is left alone."},
+		{"pin the saturation", "SetSaturation", "The whole square is pinned to f, clamped to 0..1, and the colour becomes the cursor cell's at that saturation."},
+	},
+	focus: "None. The molecule holds no focus. The caller sets Active from its own, so a field " +
+		"that does not hold the focus paints its cursor and the bar's handle in Text, and the bar's " +
+		"track in Dim.",
+	compose: "The square is one upper half block per cell, so it paints w by 2h square pixels and " +
+		"no move can leave it. The bar is the dim track in the shadow glyph, the colour itself up to " +
+		"the handle, and the handle one cell wide. The cursor is a solid cell and not the pixel " +
+		"under it: a gradient neighbour is too close in colour to read as a marker, so the marker " +
+		"wins. The caller owns the label, the hex row, the rects and the keymap: the form client " +
+		"sizes the square to its interior, sends the arrows to Left, Right, Up and Down, a press to " +
+		"SetAt and a bar press to SetSaturation, and reads Hex back for the wire. The paging methods " +
+		"are for a caller that binds paging keys. Related: ui.Input paints the form's text fields, " +
+		"and like this unit it owns no border.",
+}, {
 	level: "component",
 	draw:  "Draw",
 	id:    "box",
