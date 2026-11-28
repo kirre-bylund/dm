@@ -475,12 +475,250 @@ func TestCheckRoom(t *testing.T) {
 	}
 }
 
+// TestRequestCarriesWhoAsked proves the stored request paints the border: title
+// and askedBy round-trip through the state file under the open body's names, so
+// a client that attaches mid-form knows what asked.
+func TestRequestCarriesWhoAsked(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	req := Request{
+		ID: "f1", Pane: "w1p1", Title: "Project colour", AskedBy: "pi", At: at,
+		Fields: []Field{{Name: "project", Kind: KindText}},
+	}
+	b, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["title"] != "Project colour" {
+		t.Errorf("title = %v", got["title"])
+	}
+	if got["askedBy"] != "pi" {
+		t.Errorf("askedBy = %v", got["askedBy"])
+	}
+	back := Request{}
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.Title != req.Title || back.AskedBy != req.AskedBy || back.Pane != req.Pane || !back.At.Equal(at) {
+		t.Fatalf("round trip = %+v", back)
+	}
+	if len(back.Fields) != 1 || back.Fields[0].Name != "project" {
+		t.Fatalf("round trip lost the fields: %+v", back)
+	}
+	if err := back.Validate(); err != nil {
+		t.Fatalf("Validate of the round-tripped request: %v", err)
+	}
+}
+
+// TestRequestValidate proves a stored request is checked the way a loader needs:
+// the id, the pane, who asked, the fields and a stored answer all pass their
+// rules, and a request that breaks one is dropped rather than trusted.
+func TestRequestValidate(t *testing.T) {
+	good := func() *Request {
+		return &Request{
+			ID: "f1", Pane: "w1p1", Title: "t", AskedBy: "pi",
+			Fields: []Field{{Name: "project", Kind: KindText, Required: true}},
+		}
+	}
+	if err := good().Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	answered := good()
+	answered.Answer = &Answer{Values: Values{"project": "dm"}}
+	if err := answered.Validate(); err != nil {
+		t.Fatalf("Validate of an answered request: %v", err)
+	}
+	cases := map[string]struct {
+		req  func() *Request
+		want string
+	}{
+		"empty id":                    {func() *Request { r := good(); r.ID = ""; return r }, CodeInvalidPayload},
+		"id with a space":             {func() *Request { r := good(); r.ID = "f 1"; return r }, CodeInvalidPayload},
+		"id with a control character": {func() *Request { r := good(); r.ID = "f\n1"; return r }, CodeInvalidPayload},
+		"id past the cap": {func() *Request {
+			r := good()
+			r.ID = strings.Repeat("f", MaxID+1)
+			return r
+		}, CodeInvalidPayload},
+		"no pane":         {func() *Request { r := good(); r.Pane = ""; return r }, CodeInvalidPayload},
+		"no askedBy":      {func() *Request { r := good(); r.AskedBy = ""; return r }, CodeNoAskedBy},
+		"no fields":       {func() *Request { r := good(); r.Fields = nil; return r }, CodeInvalidPayload},
+		"unknown kind":    {func() *Request { r := good(); r.Fields[0].Kind = "textarea"; return r }, CodeUnknownKind},
+		"duplicate field": {func() *Request { r := good(); r.Fields = append(r.Fields, r.Fields[0]); return r }, CodeDuplicateField},
+		"answer names an unknown field": {func() *Request {
+			r := good()
+			r.Answer = &Answer{Values: Values{"shade": "#fff"}}
+			return r
+		}, CodeUnknownField},
+		"answer leaves required out": {func() *Request {
+			r := good()
+			r.Answer = &Answer{Values: Values{}}
+			return r
+		}, CodeBadValue},
+		"cancel carries values": {func() *Request {
+			r := good()
+			r.Answer = &Answer{Cancel: true, Values: Values{"project": "dm"}}
+			return r
+		}, CodeBadValue},
+	}
+	for name, c := range cases {
+		if err := c.req().Validate(); !CodeIs(err, c.want) {
+			t.Errorf("%s: err = %v, want code %s", name, err, c.want)
+		}
+	}
+}
+
+// TestParseOpen proves the form-open decoder is strict and applies the open
+// rules: the spec body parses, an unknown field anywhere, trailing data and a
+// non-object body all fail.
+func TestParseOpen(t *testing.T) {
+	req, err := ParseOpen(json.RawMessage(specOpen))
+	if err != nil {
+		t.Fatalf("ParseOpen of the spec body: %v", err)
+	}
+	if req.AskedBy != "pi" || len(req.Fields) != 4 {
+		t.Fatalf("parsed %+v", req)
+	}
+	cases := map[string]struct {
+		body string
+		want string
+	}{
+		"array":                         {`[]`, CodeInvalidPayload},
+		"unknown field":                 {`{"askedBy":"pi","fields":[{"name":"p","kind":"text"}],"extra":1}`, CodeInvalidPayload},
+		"unknown field in a form field": {`{"askedBy":"pi","fields":[{"name":"p","kind":"text","placeholder":"x"}]}`, CodeInvalidPayload},
+		"option as an object":           {`{"askedBy":"pi","fields":[{"name":"c","kind":"choice","options":[{"label":"a"}],"text":"x"}]}`, CodeInvalidPayload},
+		"trailing data":                 {`{"askedBy":"pi","fields":[{"name":"p","kind":"text"}]} {}`, CodeInvalidPayload},
+		"blank body":                    {``, CodeNoAskedBy},
+		"no askedBy":                    {`{"fields":[{"name":"p","kind":"text"}]}`, CodeNoAskedBy},
+		"no fields":                     {`{"askedBy":"pi","fields":[]}`, CodeInvalidPayload},
+		"no fields key":                 {`{"askedBy":"pi"}`, CodeInvalidPayload},
+		"unknown kind":                  {`{"askedBy":"pi","fields":[{"name":"p","kind":"textarea"}]}`, CodeUnknownKind},
+	}
+	for name, c := range cases {
+		if _, err := ParseOpen(json.RawMessage(c.body)); !CodeIs(err, c.want) {
+			t.Errorf("%s: err = %v, want code %s", name, err, c.want)
+		}
+	}
+}
+
+// TestParseAnswer proves the form-answer decoder is strict: a body with an
+// unknown field, a trailing object or a non-object fails, and a well-formed body
+// decodes but is not yet graded against fields it has never seen.
+func TestParseAnswer(t *testing.T) {
+	req, err := ParseAnswer(json.RawMessage(`{"cancel":false,"values":{"project":"dm"}}`))
+	if err != nil {
+		t.Fatalf("ParseAnswer: %v", err)
+	}
+	if req.Cancel || req.Values["project"] != "dm" {
+		t.Fatalf("parsed %+v", req)
+	}
+	if req, err := ParseAnswer(json.RawMessage(`{}`)); err != nil || req.Values != nil {
+		t.Fatalf("empty body: %+v, %v", req, err)
+	}
+	cases := map[string]string{
+		"array":         `[]`,
+		"unknown field": `{"values":{},"extra":true}`,
+		"trailing":      `{"cancel":true} {}`,
+	}
+	for name, body := range cases {
+		if _, err := ParseAnswer(json.RawMessage(body)); !CodeIs(err, CodeInvalidPayload) {
+			t.Errorf("%s: err = %v, want code %s", name, err, CodeInvalidPayload)
+		}
+	}
+}
+
+// TestParseAwait proves the form-await decoder is strict, that an empty body is
+// the default wait, and that a negative timeout is refused.
+func TestParseAwait(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty":        ``,
+		"empty object": `{}`,
+		"zero":         `{"timeoutMs":0}`,
+	} {
+		req, err := ParseAwait(json.RawMessage(body))
+		if err != nil {
+			t.Errorf("%s: ParseAwait: %v", name, err)
+			continue
+		}
+		if req.TimeoutMs != 0 {
+			t.Errorf("%s: TimeoutMs = %d", name, req.TimeoutMs)
+		}
+	}
+	req, err := ParseAwait(json.RawMessage(`{"timeoutMs":250}`))
+	if err != nil {
+		t.Fatalf("ParseAwait: %v", err)
+	}
+	if got := req.Wait(); got != 250*time.Millisecond {
+		t.Errorf("Wait = %v", got)
+	}
+	for name, body := range map[string]string{
+		"negative":      `{"timeoutMs":-1}`,
+		"array":         `[]`,
+		"unknown field": `{"timeoutMs":10,"extra":1}`,
+		"trailing":      `{"timeoutMs":10} {}`,
+	} {
+		if _, err := ParseAwait(json.RawMessage(body)); !CodeIs(err, CodeInvalidPayload) {
+			t.Errorf("%s: err = %v, want code %s", name, err, CodeInvalidPayload)
+		}
+	}
+}
+
+// TestAwaitWaitClampsToDefault proves a request can shorten the wait but never
+// park past DefaultAwait, and that no body waits the default.
+func TestAwaitWaitClampsToDefault(t *testing.T) {
+	cases := []struct {
+		ms   int
+		want time.Duration
+	}{
+		{0, DefaultAwait},
+		{-1, DefaultAwait},
+		{1000, time.Second},
+		{int(DefaultAwait/time.Millisecond) - 1, DefaultAwait - time.Millisecond},
+		{int(DefaultAwait/time.Millisecond) + 1, DefaultAwait},
+		{3600000, DefaultAwait},
+	}
+	for _, c := range cases {
+		req := &AwaitReq{TimeoutMs: c.ms}
+		if got := req.Wait(); got != c.want {
+			t.Errorf("Wait(%d) = %v, want %v", c.ms, got, c.want)
+		}
+	}
+	var nilReq *AwaitReq
+	if got := nilReq.Wait(); got != DefaultAwait {
+		t.Errorf("Wait(nil) = %v, want %v", got, DefaultAwait)
+	}
+}
+
+// TestDuplicateOptionLabelRefused proves two identical labels are refused on a
+// choice and on a multi: the answer carries the label, so a collision leaves it
+// ambiguous. The same label on two different fields is legal.
+func TestDuplicateOptionLabelRefused(t *testing.T) {
+	for name, field := range map[string]Field{
+		"choice": {Name: "mode", Kind: KindChoice, Options: []Option{"solo", "solo"}},
+		"multi":  {Name: "tests", Kind: KindMulti, Options: []Option{"go", "ui", "go"}},
+	} {
+		if err := ValidateOpen(&OpenReq{AskedBy: "pi", Fields: []Field{field}}); !CodeIs(err, CodeInvalidPayload) {
+			t.Errorf("%s with a duplicate label: err = %v, want code %s", name, err, CodeInvalidPayload)
+		}
+	}
+	two := []Field{
+		{Name: "mode", Kind: KindChoice, Options: []Option{"solo", "team"}},
+		{Name: "other", Kind: KindChoice, Options: []Option{"solo", "team"}},
+	}
+	if err := ValidateOpen(&OpenReq{AskedBy: "pi", Fields: two}); err != nil {
+		t.Errorf("the same labels on two fields: %v", err)
+	}
+}
+
 // TestRequestFieldNames proves the published JSON names, because a client and
 // the bridge are coded against them.
 func TestRequestFieldNames(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	req := Request{
-		ID: "f1", Pane: "w1p1", At: at,
+		ID: "f1", Pane: "w1p1", Title: "Project colour", AskedBy: "pi", At: at,
 		Fields: []Field{{
 			Name: "mode", Kind: KindChoice, Label: "Mode", Value: "solo",
 			Required: true, MaxLength: intPtr(4), Min: intPtr(1), Max: intPtr(9), Step: intPtr(1),
@@ -496,7 +734,7 @@ func TestRequestFieldNames(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"id", "pane", "at", "fields", "answer"} {
+	for _, key := range []string{"id", "pane", "title", "askedBy", "at", "fields", "answer"} {
 		if _, ok := got[key]; !ok {
 			t.Errorf("Request has no %q", key)
 		}
@@ -576,6 +814,9 @@ func TestOptionalKeysAreAbsent(t *testing.T) {
 	}
 	if strings.Contains(string(b), `"answer"`) {
 		t.Errorf("an open form carries answer: %s", b)
+	}
+	if strings.Contains(string(b), `"title"`) {
+		t.Errorf("a request with no title carries one: %s", b)
 	}
 	b, err = json.Marshal(Answer{Cancel: true})
 	if err != nil {

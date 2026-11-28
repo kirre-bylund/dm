@@ -9,8 +9,11 @@
 package form
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"slices"
@@ -51,18 +54,24 @@ var kindList = strings.Join([]string{
 	KindText, KindNumber, KindToggle, KindChoice, KindMulti, KindRange, KindColour, KindNote,
 }, ", ")
 
-// Request is one form: the fields a caller declared on a pane, and the answer
-// once the reader gives one. Answer is nil while the form is open.
+// Request is one form: what asked, the fields it declared on a pane, and the
+// answer once the reader gives one. Answer is nil while the form is open.
+//
+// Title and AskedBy are here as well as on OpenReq because the stored request is
+// what a client paints: one that attaches mid-form reads the border from the
+// state file and never from the open body.
 //
 // The request lives in the session state, so a client that attaches mid-form
 // still paints it; the half-typed draft does not persist, so a detach loses the
 // typing and never the request.
 type Request struct {
-	ID     string    `json:"id"`
-	Pane   string    `json:"pane"`
-	At     time.Time `json:"at"`
-	Fields []Field   `json:"fields"`
-	Answer *Answer   `json:"answer,omitempty"`
+	ID      string    `json:"id"`
+	Pane    string    `json:"pane"`
+	Title   string    `json:"title,omitempty"`
+	AskedBy string    `json:"askedBy"`
+	At      time.Time `json:"at"`
+	Fields  []Field   `json:"fields"`
+	Answer  *Answer   `json:"answer,omitempty"`
 }
 
 // Field is one field of a form: the name its value is keyed by, the kind the
@@ -125,6 +134,20 @@ type AnswerReq struct {
 // never park past the form's own bound.
 type AwaitReq struct {
 	TimeoutMs int `json:"timeoutMs,omitempty"`
+}
+
+// Wait is how long a form-await parks: the request's timeout when it names one,
+// clamped to DefaultAwait, so a caller can shorten the wait but never park past
+// the form's own bound.
+func (r *AwaitReq) Wait() time.Duration {
+	if r == nil || r.TimeoutMs <= 0 {
+		return DefaultAwait
+	}
+	d := time.Duration(r.TimeoutMs) * time.Millisecond
+	if d > DefaultAwait {
+		return DefaultAwait
+	}
+	return d
 }
 
 // OpenReply carries the id the server gave the form.
@@ -207,6 +230,11 @@ const (
 	// MaxText is the cap on a note's prose, which is a block of rows.
 	MaxText = 16000
 )
+
+// DefaultAwait is how long form-await parks before it answers pending. It is
+// short enough that a bridge can loop on it without holding a tool call open for
+// minutes.
+const DefaultAwait = 25 * time.Second
 
 // The store caps. Every listed form rides in each snapshot and each save, so the
 // store as a whole needs a bound and not only one form. The byte cap is the same
@@ -317,6 +345,85 @@ func CodeOf(err error) string {
 
 // CodeIs reports whether err is a refusal carrying code.
 func CodeIs(err error, code string) bool { return CodeOf(err) == code }
+
+// ParseOpen decodes a form-open body strictly: an object, no unknown field, no
+// trailing data, and a payload that passes ValidateOpen.
+func ParseOpen(raw json.RawMessage) (*OpenReq, error) {
+	req := &OpenReq{}
+	if err := decode("form-open", raw, req); err != nil {
+		return nil, err
+	}
+	if err := ValidateOpen(req); err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
+// ParseAnswer decodes a form-answer body strictly. It checks the body alone,
+// because the rules that read the fields are ValidateAnswer's and the action
+// holds the form those rules are read against.
+func ParseAnswer(raw json.RawMessage) (*AnswerReq, error) {
+	req := &AnswerReq{}
+	if err := decode("form-answer", raw, req); err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
+// ParseAwait decodes a form-await body strictly. An empty body waits
+// DefaultAwait.
+func ParseAwait(raw json.RawMessage) (*AwaitReq, error) {
+	req := &AwaitReq{}
+	if err := decode("form-await", raw, req); err != nil {
+		return nil, err
+	}
+	if req.TimeoutMs < 0 {
+		return nil, Refuse(CodeInvalidPayload, "timeoutMs %d, want 0 or more", req.TimeoutMs)
+	}
+	return req, nil
+}
+
+// decode is the strict decoder every form request body goes through: an object,
+// no unknown field, no trailing data.
+func decode(action string, raw json.RawMessage, v any) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		trimmed = []byte("{}")
+	}
+	if trimmed[0] != '{' {
+		return Refuse(CodeInvalidPayload, "%s: request is not an object", action)
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return Refuse(CodeInvalidPayload, "%s: %v", action, err)
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		return Refuse(CodeInvalidPayload, "%s: trailing data after the request", action)
+	}
+	return nil
+}
+
+// Validate checks a stored request: its id, its pane, who asked, its fields and,
+// when it carries one, its answer. A loader drops a request that fails this
+// instead of failing the whole session, the way the box drops a bad entry.
+func (r *Request) Validate() error {
+	if err := CheckID(r.ID); err != nil {
+		return err
+	}
+	if r.Pane == "" {
+		return Refuse(CodeInvalidPayload, "pane is empty")
+	}
+	open := &OpenReq{Title: r.Title, AskedBy: r.AskedBy, Fields: r.Fields}
+	if err := ValidateOpen(open); err != nil {
+		return err
+	}
+	if r.Answer == nil {
+		return nil
+	}
+	return ValidateAnswer(r.Fields, &AnswerReq{Cancel: r.Answer.Cancel, Values: r.Answer.Values})
+}
 
 // ValidateOpen applies the open rules: who asked, at least one field, and a
 // field set a renderer can paint. A declared default is checked against its own
@@ -433,11 +540,17 @@ func checkFieldOptions(f *Field) error {
 	if len(f.Options) > MaxOptions {
 		return Refuse(CodeFormFull, "field %q offers %d options, cap is %d", f.Name, len(f.Options), MaxOptions)
 	}
+	seen := make(map[string]bool, len(f.Options))
 	for _, o := range f.Options {
-		if strings.TrimSpace(string(o)) == "" {
+		label := string(o)
+		if strings.TrimSpace(label) == "" {
 			return Refuse(CodeInvalidPayload, "field %q has a blank option", f.Name)
 		}
-		if err := checkLine(fmt.Sprintf("field %q option", f.Name), string(o), MaxLine); err != nil {
+		if seen[label] {
+			return Refuse(CodeInvalidPayload, "field %q offers %q twice, the answer carries the label", f.Name, label)
+		}
+		seen[label] = true
+		if err := checkLine(fmt.Sprintf("field %q option", f.Name), label, MaxLine); err != nil {
 			return err
 		}
 	}
@@ -656,21 +769,34 @@ func asStrings(v any) ([]string, bool) {
 	return nil, false
 }
 
+// CheckID applies the form id shape: a non-empty id with no space or control
+// character and under the id cap. The store owns the id, so this only keeps junk
+// out of a request that names one, and out of a state file that holds one.
+func CheckID(id string) error {
+	return checkKey("id", id, MaxID)
+}
+
 // checkName applies the field name rule: a name is the key an answer is written
-// under, so non-empty, under the cap and free of spaces and control characters.
+// under, so it is held to the same shape as an id.
 func checkName(name string) error {
-	if name == "" {
-		return Refuse(CodeInvalidPayload, "a field name is empty")
+	return checkKey("field name", name, MaxName)
+}
+
+// checkKey is the shape a key meets: non-empty, under the cap and made of
+// printable non-space characters, because a key is never a sentence.
+func checkKey(field, s string, max int) error {
+	if s == "" {
+		return Refuse(CodeInvalidPayload, "%s is empty", field)
 	}
-	if len(name) > MaxName {
-		return Refuse(CodeInvalidPayload, "field name %q is %d bytes, cap is %d", name, len(name), MaxName)
+	if len(s) > max {
+		return Refuse(CodeInvalidPayload, "%s %q is %d bytes, cap is %d", field, s, len(s), max)
 	}
-	if !utf8.ValidString(name) {
-		return Refuse(CodeInvalidPayload, "field name %q is not valid UTF-8", name)
+	if !utf8.ValidString(s) {
+		return Refuse(CodeInvalidPayload, "%s %q is not valid UTF-8", field, s)
 	}
-	for _, r := range name {
+	for _, r := range s {
 		if unicode.IsSpace(r) || unicode.IsControl(r) {
-			return Refuse(CodeInvalidPayload, "field name %q has a space or control character %q", name, r)
+			return Refuse(CodeInvalidPayload, "%s %q has a space or control character %q", field, s, r)
 		}
 	}
 	return nil
