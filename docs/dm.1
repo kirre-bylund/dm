@@ -404,6 +404,53 @@ drop an ask from the store, idempotently
 .br
 \fB--json\fP print JSON
 .TP
+\fBdm form list [--json]\fP
+print the forms the session lists, oldest first
+.br
+\fB--s name\fP session name
+.br
+\fB--json\fP print JSON
+.TP
+\fBdm form open --pane P --spec - [--json]\fP
+open a form on a pane and give it the focus, reading {askedBy,fields} on stdin
+.br
+\fB--s name\fP session name
+.br
+\fB--pane P\fP pane the form belongs to
+.br
+\fB--spec -\fP where the payload comes from; - is stdin
+.br
+\fB--json\fP print JSON
+.br
+Example: \fBecho '{"askedBy":"pi","fields":[{"name":"project","kind":"text","label":"Project"}]}' | dm form open --pane w1p1 --spec -\fP
+.TP
+\fBdm form await <id> [--timeout 25s] [--json]\fP
+block until the form is answered, or print pending
+.br
+\fB--s name\fP session name
+.br
+\fB--timeout D\fP wait timeout, capped at 25s
+.br
+\fB--json\fP print JSON
+.br
+Example: \fBdm form await f1 --json\fP
+.TP
+\fBdm form answer <id> [--json]\fP
+answer a form, reading {values,cancel} on stdin
+.br
+\fB--s name\fP session name
+.br
+\fB--json\fP print JSON
+.br
+Example: \fBecho '{"values":{"project":"dm"}}' | dm form answer f1\fP
+.TP
+\fBdm form close <id> [--json]\fP
+drop a form from the store, idempotently
+.br
+\fB--s name\fP session name
+.br
+\fB--json\fP print JSON
+.TP
 \fBdm secret register <name> --tool op --ref R [--upstream URL --header T] [--env K=V]...\fP
 register a secret: how to fetch it and where it rides
 .br
@@ -974,6 +1021,31 @@ The action field names one of these. Each example is one JSON object, carrying o
 \fBask-list\fP
 .nf
 {"action":"ask-list"}
+.fi
+.TP
+\fBform-open\fP
+.nf
+{"action":"form-open","target":"w1p1","res":{"title":"Project colour","askedBy":"pi","fields":[{"name":"project","kind":"text","label":"Project","value":"dm","required":true}]}}
+.fi
+.TP
+\fBform-await\fP
+.nf
+{"action":"form-await","target":"f1","res":{"timeoutMs":25000}}
+.fi
+.TP
+\fBform-answer\fP
+.nf
+{"action":"form-answer","target":"f1","res":{"values":{"project":"dm"}}}
+.fi
+.TP
+\fBform-close\fP
+.nf
+{"action":"form-close","target":"f1"}
+.fi
+.TP
+\fBform-list\fP
+.nf
+{"action":"form-list"}
 .fi
 .SH KEYS
 The default keymap. A key label is the key pressed after the prefix key.

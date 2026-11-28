@@ -63,6 +63,11 @@ A command is the first word after `dm`. With no command, `dm` attaches to a sess
 | `dm ask await` | `<id> [--timeout 25s] [--json]` | block until the ask is answered, or print pending | `dm ask await a1 --json` |
 | `dm ask answer` | `<id> [--json]` | answer an ask, reading {items,globalNote,cancel} on stdin | `echo '{"items":[{"questionIndex":0,"optionIndexes":[0]}]}' \| dm ask answer a1` |
 | `dm ask close` | `<id> [--json]` | drop an ask from the store, idempotently | `dm ask close <id> [--json]` |
+| `dm form list` | `[--json]` | print the forms the session lists, oldest first | `dm form list [--json]` |
+| `dm form open` | `--pane P --spec - [--json]` | open a form on a pane and give it the focus, reading {askedBy,fields} on stdin | `echo '{"askedBy":"pi","fields":[{"name":"project","kind":"text","label":"Project"}]}' \| dm form open --pane w1p1 --spec -` |
+| `dm form await` | `<id> [--timeout 25s] [--json]` | block until the form is answered, or print pending | `dm form await f1 --json` |
+| `dm form answer` | `<id> [--json]` | answer a form, reading {values,cancel} on stdin | `echo '{"values":{"project":"dm"}}' \| dm form answer f1` |
+| `dm form close` | `<id> [--json]` | drop a form from the store, idempotently | `dm form close <id> [--json]` |
 | `dm secret register` | `<name> --tool op --ref R [--upstream URL --header T] [--env K=V]...` | register a secret: how to fetch it and where it rides | `dm secret register gh-cli --tool op --ref 'op://Personal/github/token' --upstream https://api.github.com --header 'Authorization: Bearer {}'` |
 | `dm secret list` | `-` | print registered secret names and references only | `dm secret list` |
 | `dm secret revoke` | `<name>` | remove a secret and drop its value everywhere | `dm secret revoke <name>` |
@@ -161,6 +166,8 @@ The action field names one of these. Each example is one JSON object, carrying o
 | `secret-sync` | `{"action":"secret-sync","path":"/home/you/src/proj/.dm-secrets.kdl","trust":true}` |
 | `ask-open`, `ask-await` | `{"action":"ask-open","target":"w1p1","res":{"toolCallId":"toolu_1","questions":[{"question":"Which base?","header":"base","options":[{"label":"main"}]}]}}`, `{"action":"ask-await","target":"a1","res":{"timeoutMs":25000}}` |
 | `ask-answer`, `ask-close`, `ask-list` | `{"action":"ask-answer","target":"a1","res":{"items":[{"questionIndex":0,"optionIndexes":[0]}]}}`, `{"action":"ask-close","target":"a1"}`, `{"action":"ask-list"}` |
+| `form-open`, `form-await` | `{"action":"form-open","target":"w1p1","res":{"title":"Project colour","askedBy":"pi","fields":[{"name":"project","kind":"text","label":"Project","value":"dm","required":true}]}}`, `{"action":"form-await","target":"f1","res":{"timeoutMs":25000}}` |
+| `form-answer`, `form-close`, `form-list` | `{"action":"form-answer","target":"f1","res":{"values":{"project":"dm"}}}`, `{"action":"form-close","target":"f1"}`, `{"action":"form-list"}` |
 
 ## Keys
 

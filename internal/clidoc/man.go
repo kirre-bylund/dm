@@ -81,6 +81,7 @@ var manActionNames = []string{
 	"secret-use", "secret-hydrate", "secret-type",
 	"secret-sync",
 	"ask-open", "ask-await", "ask-answer", "ask-close", "ask-list",
+	"form-open", "form-await", "form-answer", "form-close", "form-list",
 }
 
 // roffEscape makes text safe for a roff line. A backslash becomes \e, and a

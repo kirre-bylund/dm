@@ -99,6 +99,12 @@ var actionExamples = []actionExample{
 	{"ask-answer", `{"action":"ask-answer","target":"a1","res":{"items":[{"questionIndex":0,"optionIndexes":[0]}]}}`},
 	{"ask-close", `{"action":"ask-close","target":"a1"}`},
 	{"ask-list", `{"action":"ask-list"}`},
+
+	{"form-open", `{"action":"form-open","target":"w1p1","res":{"title":"Project colour","askedBy":"pi","fields":[{"name":"project","kind":"text","label":"Project","value":"dm","required":true}]}}`},
+	{"form-await", `{"action":"form-await","target":"f1","res":{"timeoutMs":25000}}`},
+	{"form-answer", `{"action":"form-answer","target":"f1","res":{"values":{"project":"dm"}}}`},
+	{"form-close", `{"action":"form-close","target":"f1"}`},
+	{"form-list", `{"action":"form-list"}`},
 }
 
 // actionExampleOf returns the example body for an action name.
