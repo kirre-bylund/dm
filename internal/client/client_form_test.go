@@ -701,3 +701,45 @@ func TestFormColourRefusesABadDefault(t *testing.T) {
 		t.Fatalf("project = %#v, want dm", req.Values["project"])
 	}
 }
+
+// The rest of dm binds h, j, k and l for movement, so a field with nothing to
+// type moves on them too. A text field keeps every letter.
+func TestFormVimKeysMoveANonTextField(t *testing.T) {
+	t.Parallel()
+	tu, got := formTUI(t, []wire.FormField{
+		{Name: "name", Kind: form.KindText, Label: "Name", Value: "dm"},
+		{Name: "colour", Kind: form.KindColour, Label: "Colour", Value: "#bb9af7"},
+	})
+	_ = got
+	// Typing still reaches the text field the float opens on.
+	feed(tu, "l")
+	if s := tu.form.texts[0].String(); s != "dml" {
+		t.Fatalf("text field = %q, want dml", s)
+	}
+	feed(tu, "\t")
+	if tu.form.focus != 1 {
+		t.Fatalf("focus = %d, want the colour at 1", tu.form.focus)
+	}
+	sq, c := formColourRect(t, tu)
+	tu.formMouse(mouseEvent{btn: 0, x: sq.X + 6 + 1, y: sq.Y + 4 + 1})
+	start := c.Hex()
+	feed(tu, "l")
+	if cx, _ := formCursor(t, tu, sq); cx != 7 {
+		t.Fatalf("l left the cursor at %d, want 7", cx)
+	}
+	if c.Hex() == start {
+		t.Fatal("l did not move the colour")
+	}
+	feed(tu, "h")
+	if c.Hex() != start {
+		t.Fatalf("h did not return to %s", start)
+	}
+	feed(tu, "j")
+	if _, cy := formCursor(t, tu, sq); cy != 5 {
+		t.Fatalf("j left the cursor on row %d, want 5", cy)
+	}
+	feed(tu, "k")
+	if _, cy := formCursor(t, tu, sq); cy != 4 {
+		t.Fatalf("k left the cursor on row %d, want 4", cy)
+	}
+}

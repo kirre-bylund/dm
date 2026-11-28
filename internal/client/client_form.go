@@ -700,10 +700,36 @@ func (t *tui) formKey() bool {
 		} else {
 			v.pickRow()
 		}
+	} else if v.vimMove(r) {
+		// A field that is not text has nothing to type, so the keys the rest of
+		// dm binds for movement move it here too. The arrows above are the
+		// documented pair; these are the convention a dm hand already has.
 	} else {
 		v.typeRune(r)
 	}
 	t.formFit()
+	return true
+}
+
+// vimMove applies h, j, k and l on a field that has nothing to type, the way
+// the arrows move it. A text field keeps every letter, so h and l stay text
+// there. It reports whether the key moved something.
+func (v *formView) vimMove(r rune) bool {
+	if !v.focusable(v.focus) || v.form.Fields[v.focus].Kind == form.KindText {
+		return false
+	}
+	switch r {
+	case 'h':
+		v.arrow(0, -1)
+	case 'l':
+		v.arrow(0, 1)
+	case 'k':
+		v.arrow(-1, 0)
+	case 'j':
+		v.arrow(1, 0)
+	default:
+		return false
+	}
 	return true
 }
 
@@ -849,8 +875,8 @@ func (v *formView) hint() *hintbar.Bar {
 	hints := []hintbar.Hint{
 		{Keys: []string{"tab"}, Label: "field"},
 		{Keys: []string{"shift-tab"}, Label: "back"},
-		{Keys: []string{"↑/↓"}, Label: "move"},
-		{Keys: []string{"←/→"}, Label: "edit"},
+		{Keys: []string{"j/k"}, Label: "move"},
+		{Keys: []string{"h/l"}, Label: "edit"},
 		{Keys: []string{"space"}, Label: "pick"},
 	}
 	if v.readOnly {
