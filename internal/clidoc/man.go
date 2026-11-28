@@ -209,6 +209,7 @@ func ManPage() string {
 	b.WriteString(manPromptMarks())
 
 	b.WriteString(manLayouts())
+	b.WriteString(manForms())
 
 	b.WriteString(".SH FILES\n")
 	b.WriteString("Paths use $DM_STATE and $XDG_CONFIG_HOME as ENVIRONMENT describes.\n")
@@ -263,6 +264,58 @@ func manLayouts() string {
 	b.WriteString(roffEscape(LayoutsSample))
 	b.WriteString("\n")
 	b.WriteString(".fi\n")
+	return b.String()
+}
+
+// manForms renders the FORMS section: the two documents, the closed vocabulary,
+// the JSON each verb prints and the refusals.
+func manForms() string {
+	var b strings.Builder
+	b.WriteString(".SH FORMS\n")
+	for _, p := range []string{FormsIntro, FormsFlow, FormsPayload} {
+		b.WriteString(roffEscape(p))
+		b.WriteString("\n.PP\n")
+	}
+	b.WriteString("The kinds. Every field also takes the keys listed after them.\n")
+	for _, k := range formKinds {
+		b.WriteString(".TP\n")
+		b.WriteString(roffBold(k.kind))
+		b.WriteString("\n")
+		b.WriteString(roffEscape("value " + k.value + ", takes " + k.keys + ", answers with " + k.answer + "."))
+		b.WriteString("\n")
+	}
+	b.WriteString(".PP\n")
+	b.WriteString("Every kind also takes: ")
+	for i, f := range formFieldKeys {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(roffBold(f.name))
+		b.WriteString(" (")
+		b.WriteString(roffEscape(f.typ))
+		b.WriteString("), ")
+		b.WriteString(roffEscape(f.desc))
+	}
+	b.WriteString(".\n.PP\n")
+	b.WriteString("Under --json each verb prints one object:\n")
+	for _, j := range formJSONs {
+		b.WriteString(".TP\n")
+		b.WriteString(roffBold(j.verb))
+		b.WriteString("\n")
+		b.WriteString(".nf\n")
+		b.WriteString(roffEscape(j.shape))
+		b.WriteString("\n.fi\n")
+	}
+	b.WriteString(".PP\n")
+	b.WriteString(roffEscape(FormsCodes))
+	b.WriteString("\n")
+	for _, c := range formCodes {
+		b.WriteString(".TP\n")
+		b.WriteString(roffBold(c.code))
+		b.WriteString("\n")
+		b.WriteString(roffEscape(c.when))
+		b.WriteString("\n")
+	}
 	return b.String()
 }
 

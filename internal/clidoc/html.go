@@ -316,6 +316,7 @@ func HTMLPage() string {
 	b.WriteString(htmlEnvironment(ids))
 	b.WriteString(htmlFiles(ids))
 	b.WriteString(htmlActions(ids))
+	b.WriteString(htmlForms(ids))
 	b.WriteString(htmlComponents(ids))
 
 	b.WriteString(htmlPageScript)
@@ -563,6 +564,55 @@ func htmlFiles(ids *idGen) string {
 			htmlEscape(ids.id("file", f.Path)), htmlEscape(f.Path), htmlEscape(f.Desc), write)
 	}
 	b.WriteString("</tbody></table></section>")
+	return b.String()
+}
+
+// htmlForms renders the FORMS section: the two documents, the closed
+// vocabulary, the shapes each verb prints and the refusals.
+func htmlForms(ids *idGen) string {
+	var b strings.Builder
+	b.WriteString(`<section class="sec" id="sec-forms">`)
+	b.WriteString(`<h2 id="forms">Forms</h2>`)
+	for _, p := range []string{FormsIntro, FormsFlow, FormsPayload} {
+		fmt.Fprintf(&b, "<p>%s</p>", htmlEscape(p))
+	}
+	b.WriteString("<table><thead><tr><th>Kind</th><th>Value</th><th>Keys</th><th>Answer</th></tr></thead><tbody>")
+	for _, k := range formKinds {
+		fmt.Fprintf(&b, `<tr id="%s" data-row><td><code>%s</code></td><td>%s</td><td>%s</td><td>%s</td></tr>`,
+			htmlEscape(ids.id("form", "kind "+k.kind)),
+			htmlEscape(k.kind), htmlEscape(k.value), htmlEscape(k.keys), htmlEscape(k.answer))
+	}
+	b.WriteString("</tbody></table>")
+
+	b.WriteString(`<h3 id="sec-form-fields">Field keys</h3>`)
+	b.WriteString(`<p>Every kind takes these, whatever it is.</p>`)
+	b.WriteString("<table><thead><tr><th>Key</th><th>Type</th><th>Meaning</th></tr></thead><tbody>")
+	for _, f := range formFieldKeys {
+		fmt.Fprintf(&b, `<tr id="%s" data-row><td><code>%s</code></td><td>%s</td><td>%s</td></tr>`,
+			htmlEscape(ids.id("form", "field "+f.name)),
+			htmlEscape(f.name), htmlEscape(f.typ), htmlEscape(f.desc))
+	}
+	b.WriteString("</tbody></table>")
+
+	b.WriteString(`<h3 id="sec-form-json">JSON output</h3>`)
+	b.WriteString(`<p>Under <code>--json</code>, each verb prints one object.</p>`)
+	b.WriteString(`<dl class="clist">`)
+	for _, j := range formJSONs {
+		fmt.Fprintf(&b, `<div class="row" id="%s" data-row>`, htmlEscape(ids.id("form", "json "+j.verb)))
+		fmt.Fprintf(&b, "<dt><code>%s</code></dt>", htmlEscape(j.verb))
+		fmt.Fprintf(&b, "<dd><pre><code>%s</code></pre></dd></div>", htmlEscape(j.shape))
+	}
+	b.WriteString(`</dl>`)
+
+	b.WriteString(`<h3 id="sec-form-codes">Refusals</h3>`)
+	fmt.Fprintf(&b, "<p>%s</p>", htmlEscape(FormsCodes))
+	b.WriteString("<table><thead><tr><th>Code</th><th>When</th></tr></thead><tbody>")
+	for _, c := range formCodes {
+		fmt.Fprintf(&b, `<tr id="%s" data-row><td><code>%s</code></td><td>%s</td></tr>`,
+			htmlEscape(ids.id("form", "code "+c.code)), htmlEscape(c.code), htmlEscape(c.when))
+	}
+	b.WriteString("</tbody></table>")
+	b.WriteString("</section>")
 	return b.String()
 }
 

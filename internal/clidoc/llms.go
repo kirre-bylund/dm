@@ -235,6 +235,29 @@ func LLMsText() string {
 			llmsCell(r.line), llmsCell(args), llmsCell(r.summary), llmsCell(r.example))
 	}
 
+	// The form surface is one section: a caller reads it once and writes a
+	// document. The prose is two paragraphs, not four, so the one-pass page
+	// keeps its line budget; the refusal table lives in the man page and the
+	// HTML page, and llms.txt carries the codes as one line.
+	b.WriteString("\n## Forms\n\n")
+	b.WriteString(FormsIntro + " " + FormsFlow + "\n\n")
+	b.WriteString("| Kind | Value | Keys | Answer |\n")
+	b.WriteString("| --- | --- | --- | --- |\n")
+	for _, k := range formKinds {
+		fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", k.kind, k.value, k.keys, k.answer)
+	}
+	b.WriteString("\n")
+	b.WriteString(FormsPayload + "\n\n")
+	for i, j := range formJSONs {
+		if i == 0 {
+			b.WriteString("Under `--json`: ")
+		} else {
+			b.WriteString("; ")
+		}
+		b.WriteString("`" + j.verb + "` " + j.shape)
+	}
+	b.WriteString(". " + formCodesLine() + "\n")
+
 	b.WriteString("\n## Actions: `dm exec`\n\n")
 	b.WriteString("`dm exec` takes one JSON object. The fields are:\n\n")
 	b.WriteString("| Field | Meaning |\n")

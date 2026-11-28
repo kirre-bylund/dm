@@ -82,6 +82,25 @@ A command is the first word after `dm`. With no command, `dm` attaches to a sess
 | `dm html` | `[-o path]` | open this page as HTML in a browser, or write it to a file | `dm html -o dm.html` |
 | `dm provision` | `[--check \| --print \| --uninstall]` | link this checkout's extension and skill into the pi harness | `dm provision --check` |
 
+## Forms
+
+A form asks the reader for input and gives the answer back as JSON. The caller sends a document and never draws: dm paints it with its own components, so a form can ask for the wrong thing but cannot forge a prompt, an escape sequence or a glyph run. askedBy is required and painted in the border, so the reader always knows what asked. dm form open --pane P --spec - reads the document on stdin and prints the id. dm form await <id> blocks to its bound and prints pending rather than blocking past it, so a caller loops on it. dm form answer <id> settles one without a hand. dm form close <id> drops it, idempotently. dm form list shows what the session holds, answered forms included.
+
+| Kind | Value | Keys | Answer |
+| --- | --- | --- | --- |
+| `text` | string | maxLength | string |
+| `number` | integer | min, max | integer |
+| `range` | integer | min, max, step | integer |
+| `toggle` | boolean | none | boolean |
+| `choice` | string | options, two or more | the label |
+| `multi` | array of strings | options, one or more | the labels |
+| `colour` | #rrggbb | none | #rrggbb |
+| `note` | none | text | nothing, never focusable |
+
+The open body carries title, askedBy and fields. A field carries name, which is the answer's key and must be unique, kind, label, an optional value and whatever its kind takes. The answer carries values, one entry per field that carries one, and cancel when the reader declined. A note is never answered, an optional text or multi left blank is left out, and a colour always comes back.
+
+Under `--json`: `dm form open` {"id":"f1"}; `dm form list` {"forms":[{...}]}; `dm form await` {"pending":true} or {"answer":{"at":"...","values":{...}}}; `dm form answer` {"at":"...","values":{...}}; `dm form close` {"closed":true}. Refusal codes: `no_asked_by`, `invalid_payload`, `duplicate_field`, `unknown_kind`, `unexpected_options`, `missing_option`, `single_option`, `bad_type`, `bad_value`, `unknown_field`, `form_full`, `exists`, `not_found`.
+
 ## Actions: `dm exec`
 
 `dm exec` takes one JSON object. The fields are:

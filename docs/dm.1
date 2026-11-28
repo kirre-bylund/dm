@@ -1523,6 +1523,108 @@ One layout file:
   }
 }
 .fi
+.SH FORMS
+A form asks the reader for input and gives the answer back as JSON. The caller sends a document and never draws: dm paints it with its own components, so a form can ask for the wrong thing but cannot forge a prompt, an escape sequence or a glyph run. askedBy is required and painted in the border, so the reader always knows what asked.
+.PP
+dm form open --pane P --spec - reads the document on stdin and prints the id. dm form await <id> blocks to its bound and prints pending rather than blocking past it, so a caller loops on it. dm form answer <id> settles one without a hand. dm form close <id> drops it, idempotently. dm form list shows what the session holds, answered forms included.
+.PP
+The open body carries title, askedBy and fields. A field carries name, which is the answer's key and must be unique, kind, label, an optional value and whatever its kind takes. The answer carries values, one entry per field that carries one, and cancel when the reader declined. A note is never answered, an optional text or multi left blank is left out, and a colour always comes back.
+.PP
+The kinds. Every field also takes the keys listed after them.
+.TP
+\fBtext\fP
+value string, takes maxLength, answers with string.
+.TP
+\fBnumber\fP
+value integer, takes min, max, answers with integer.
+.TP
+\fBrange\fP
+value integer, takes min, max, step, answers with integer.
+.TP
+\fBtoggle\fP
+value boolean, takes none, answers with boolean.
+.TP
+\fBchoice\fP
+value string, takes options, two or more, answers with the label.
+.TP
+\fBmulti\fP
+value array of strings, takes options, one or more, answers with the labels.
+.TP
+\fBcolour\fP
+value #rrggbb, takes none, answers with #rrggbb.
+.TP
+\fBnote\fP
+value none, takes text, answers with nothing, never focusable.
+.PP
+Every kind also takes: \fBname\fP (string), the answer's key, unique in the form, \fBkind\fP (string), one of the eight, \fBlabel\fP (string), what the reader sees; the name is never painted, \fBvalue\fP (varies), the declared default, checked against its own kind, \fBrequired\fP (boolean), graded on the answer, not on the open.
+.PP
+Under --json each verb prints one object:
+.TP
+\fBdm form open\fP
+.nf
+{"id":"f1"}
+.fi
+.TP
+\fBdm form list\fP
+.nf
+{"forms":[{...}]}
+.fi
+.TP
+\fBdm form await\fP
+.nf
+{"pending":true} or {"answer":{"at":"...","values":{...}}}
+.fi
+.TP
+\fBdm form answer\fP
+.nf
+{"at":"...","values":{...}}
+.fi
+.TP
+\fBdm form close\fP
+.nf
+{"closed":true}
+.fi
+.PP
+A refusal is one line on stderr and exit 1, as dm: form: <code>: <message>. The codes are listed below, and the message names the field when it can.
+.TP
+\fBno_asked_by\fP
+askedBy is blank
+.TP
+\fBinvalid_payload\fP
+the body does not parse, or a field shape is wrong
+.TP
+\fBduplicate_field\fP
+two fields share a name
+.TP
+\fBunknown_kind\fP
+a kind outside the eight
+.TP
+\fBunexpected_options\fP
+options on a kind that takes none
+.TP
+\fBmissing_option\fP
+a choice or a multi with no options
+.TP
+\fBsingle_option\fP
+a choice with one label, which is a toggle
+.TP
+\fBbad_type\fP
+a value of the wrong type for its kind
+.TP
+\fBbad_value\fP
+required left empty, past a bound, or a label the field never offered
+.TP
+\fBunknown_field\fP
+an answer naming a field the form does not carry
+.TP
+\fBform_full\fP
+past the field, listed form or byte cap
+.TP
+\fBexists\fP
+a second answer to one form
+.TP
+\fBnot_found\fP
+an id the store does not hold
 .SH FILES
 Paths use $DM_STATE and $XDG_CONFIG_HOME as ENVIRONMENT describes.
 .TP
