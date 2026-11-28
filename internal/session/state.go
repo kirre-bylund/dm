@@ -11,6 +11,7 @@ import (
 
 	"dm/internal/ask"
 	"dm/internal/box"
+	"dm/internal/form"
 	"dm/internal/layout"
 	"dm/internal/paths"
 )
@@ -149,6 +150,15 @@ type State struct {
 	Ask    []ask.Request `json:"ask,omitempty"`
 	AskSeq int           `json:"askSeq,omitempty"`
 
+	// Form is the session's forms for the reader: the open ones and the
+	// answered ones not yet closed, oldest first. They live beside the asks,
+	// so a client that attaches mid-form sees the open ones. FormSeq is the
+	// last form id handed out; it only grows, so a closed form's id is never
+	// reused. A state file written before forms existed loads with both zero,
+	// an empty store.
+	Form    []form.Request `json:"form,omitempty"`
+	FormSeq int            `json:"formSeq,omitempty"`
+
 	// Shelf holds the panes set aside: each keeps its id, its PaneState and
 	// its PTY, but sits in no window's tree and has no rect. The slice order
 	// is the order the shelf shows them. ShelfActive indexes the member the
@@ -167,10 +177,28 @@ func (st *State) NewAskID() string {
 	return "a" + strconv.Itoa(st.AskSeq)
 }
 
+// NewFormID hands out the next form id: f1, f2, and so on. The counter only
+// moves forward, so a closed form's id is never handed out again.
+func (st *State) NewFormID() string {
+	st.FormSeq++
+	return "f" + strconv.Itoa(st.FormSeq)
+}
+
 // AskIndex is the index of the ask with this id, or -1 when the store has none.
 func (st *State) AskIndex(id string) int {
 	for i := range st.Ask {
 		if st.Ask[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// FormIndex is the index of the form with this id, or -1 when the store has
+// none.
+func (st *State) FormIndex(id string) int {
+	for i := range st.Form {
+		if st.Form[i].ID == id {
 			return i
 		}
 	}
@@ -460,6 +488,18 @@ func LoadStateAt(root, name string) (*State, error) {
 			changed = true
 		}
 	}
+	if n := st.dropBadForms(); n > 0 {
+		log.Printf("form: dropped %d invalid requests on load", n)
+		changed = true
+	}
+	// A hand-edited file can carry a form id the counter never reached. Bump
+	// the counter past it, so the next open cannot reuse a listed id.
+	for _, f := range st.Form {
+		if n, err := strconv.Atoi(strings.TrimPrefix(f.ID, "f")); err == nil && n > st.FormSeq {
+			st.FormSeq = n
+			changed = true
+		}
+	}
 	if n := st.dropBadSecrets(); n > 0 {
 		logDroppedSecrets(n)
 		changed = true
@@ -589,6 +629,27 @@ func (st *State) dropBadAsks() int {
 	st.Ask = kept
 	if len(st.Ask) == 0 {
 		st.Ask = nil
+	}
+	return bad
+}
+
+// dropBadForms removes requests that fail the form contract and reports how
+// many went, so LoadState can name them in one log line. A hand-edited or
+// truncated state file costs its bad requests, not the whole store.
+func (st *State) dropBadForms() int {
+	if len(st.Form) == 0 {
+		return 0
+	}
+	kept := st.Form[:0]
+	for i := range st.Form {
+		if st.Form[i].Validate() == nil {
+			kept = append(kept, st.Form[i])
+		}
+	}
+	bad := len(st.Form) - len(kept)
+	st.Form = kept
+	if len(st.Form) == 0 {
+		st.Form = nil
 	}
 	return bad
 }
