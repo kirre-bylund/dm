@@ -46,6 +46,7 @@ const (
 	groupObserve  = "observe"
 	groupBox      = "message box"
 	groupAsk      = "ask"
+	groupForm     = "form"
 	groupSecrets  = "secrets"
 	groupDocs     = "docs"
 )
@@ -63,6 +64,7 @@ var cliGroups = []struct {
 	{groupObserve, "Observe"},
 	{groupBox, "Message box"},
 	{groupAsk, "Ask"},
+	{groupForm, "Form"},
 	{groupSecrets, "Secrets"},
 	{groupDocs, "Docs"},
 }
@@ -551,6 +553,66 @@ var cliCommands = []cliCommand{
 		group: groupAsk,
 	},
 
+	// The form store, under dm form: a float the client paints from a JSON
+	// document, the ask store's sibling. The payload comes from stdin: a field
+	// set is too big for argv.
+	{
+		name:    "form list",
+		args:    "[--json]",
+		summary: "print the forms the session lists, oldest first",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"json", "", "print JSON"},
+		},
+		group: groupForm,
+	},
+	{
+		name:    "form open",
+		args:    "--pane P --spec - [--json]",
+		summary: "open a form on a pane and give it the focus, reading {askedBy,fields} on stdin",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"pane", "P", "pane the form belongs to"},
+			{"spec", "-", "where the payload comes from; - is stdin"},
+			{"json", "", "print JSON"},
+		},
+		example: `echo '{"askedBy":"pi","fields":[{"name":"project","kind":"text","label":"Project"}]}' | dm form open --pane w1p1 --spec -`,
+		group:   groupForm,
+	},
+	{
+		name:    "form await",
+		args:    "<id> [--timeout 25s] [--json]",
+		summary: "block until the form is answered, or print pending",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"timeout", "D", "wait timeout, capped at 25s"},
+			{"json", "", "print JSON"},
+		},
+		example: `dm form await f1 --json`,
+		group:   groupForm,
+	},
+	{
+		name:    "form answer",
+		args:    "<id> [--json]",
+		summary: "answer a form, reading {values,cancel} on stdin",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"json", "", "print JSON"},
+		},
+		example: `echo '{"values":{"project":"dm"}}' | dm form answer f1`,
+		group:   groupForm,
+	},
+	{
+		name:    "form close",
+		args:    "<id> [--json]",
+		summary: "drop a form from the store, idempotently",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"json", "", "print JSON"},
+		},
+		group: groupForm,
+	},
+
 	// Secrets: the registry, the proxy endpoint and the value's routes. A
 	// fetched value never reaches stdout, argv, a log or the state file.
 	{
@@ -871,6 +933,21 @@ func AskSubcommands() string {
 	}
 	writeRows(&b, rows)
 	b.WriteString("\n  run dm help for every command, or dm ask <verb> -h for one verb.\n")
+	return b.String()
+}
+
+// FormSubcommands is the bare form verb's help: one row per subverb.
+func FormSubcommands() string {
+	var b strings.Builder
+	b.WriteString("dm form\n")
+	var rows []usageRow
+	for _, c := range cliCommands {
+		if strings.HasPrefix(c.name, "form ") {
+			rows = append(rows, usageRow{c.line(), c.summary})
+		}
+	}
+	writeRows(&b, rows)
+	b.WriteString("\n  run dm help for every command, or dm form <verb> -h for one verb.\n")
 	return b.String()
 }
 

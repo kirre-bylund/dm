@@ -116,7 +116,7 @@ var flagDefaults = map[string]string{
 	"all": "false", "force": "false", "trust": "false", "action-json": "",
 	"argv": "", "split": "false", "window": "false", "target": "",
 	"addr": "127.0.0.1:8099", "token": "", "read-only": "false",
-	"pane": "", "tool-call": "",
+	"pane": "", "tool-call": "", "spec": "-",
 	"check": "false", "print": "false", "uninstall": "false",
 }
 
@@ -157,7 +157,7 @@ var fieldFlag = map[string]string{
 	"to": "to", "envs": "env",
 	"argv":        "argv",
 	"pluginSplit": "split", "pluginWindow": "window", "target": "target",
-	"pane": "pane", "toolCall": "tool-call",
+	"pane": "pane", "toolCall": "tool-call", "spec": "spec",
 	"addr": "addr", "token": "token", "readOnly": "read-only",
 	"check": "check", "print": "print", "uninstall": "uninstall",
 }
@@ -366,12 +366,12 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 				if skip[verb] {
 					continue // man, llms and html keep their own flag set
 				}
-				if verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" {
+				if verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" || verb == "form" {
 					// The grouped case dispatches on args[0], so each
 					// subverb is checked against its own row, and the case
 					// body itself against the union.
 					reads := map[string]bool{}
-					walk(cc, reads, map[string]bool{"Run": true, "runBox": true, "runSecret": true, "runPlugin": true, "runAsk": true})
+					walk(cc, reads, map[string]bool{"Run": true, "runBox": true, "runSecret": true, "runPlugin": true, "runAsk": true, "runForm": true})
 					for name := range reads {
 						if !declaredOf(verb)[name] {
 							t.Errorf("dm %s reads %q, which no %s row declares", verb, name, verb)
@@ -384,6 +384,8 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 						found += dispatch(readers["runSecret"], "secret ")
 					case "ask":
 						found += dispatch(readers["runAsk"], "ask ")
+					case "form":
+						found += dispatch(readers["runForm"], "form ")
 					default:
 						found += dispatch(readers["runPlugin"], "plugin ")
 					}

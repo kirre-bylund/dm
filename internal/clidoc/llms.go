@@ -203,6 +203,8 @@ var llmsActionGroups = [][]string{
 	{"secret-sync"},
 	{"ask-open", "ask-await"},
 	{"ask-answer", "ask-close", "ask-list"},
+	{"form-open", "form-await"},
+	{"form-answer", "form-close", "form-list"},
 }
 
 // LLMsText renders the whole page.
