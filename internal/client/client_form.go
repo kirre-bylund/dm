@@ -1,0 +1,1137 @@
+package client
+
+// The form float: a listed form drawn as one stacked screen over the desk. The
+// store is the daemon's (internal/form) and the list rides every snapshot, so
+// the client paints what session state already carries and writes nothing back
+// but the reader's answer.
+//
+// This is a sibling of the ask float and not a fork of it. A form is one screen:
+// one box, a title naming the form and what asked, one block per field in
+// declaration order and the keys as rows at the bottom. Tab and shift-tab move
+// the focus between the focusable fields, arrows move inside the focused field,
+// space or enter takes a pick, enter on the last field submits and esc cancels.
+// The ask renderer keeps its tabs, previews and per-question answers because a
+// form has none of those things.
+//
+// The float opens by itself on the focused pane's open form and closes when the
+// form is answered or gone. A pane that is not focused gets nothing: the rail
+// names the forms the session lists, and the desk never paints a form over a
+// window the reader is not in.
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"dm/internal/boxview"
+	"dm/internal/cells"
+	"dm/internal/form"
+	"dm/internal/hintbar"
+	"dm/internal/layout"
+	"dm/internal/panel"
+	"dm/internal/segment"
+	"dm/internal/theme"
+	"dm/internal/ui"
+	"dm/internal/wire"
+)
+
+// formFloatID is the float's id in the client's float stack. One form is up at
+// a time, the way one ask is.
+const formFloatID = "form"
+
+const (
+	// formCols is the widest the box stands. A form is prose, a list of labels
+	// and one row of text, so it needs less room than the ask's detail column
+	// and no split.
+	formCols = 76
+	// formMinRows is the shortest interior: at least one field row, the rule
+	// and the keys.
+	formMinRows = 3
+)
+
+// formEscapeSeqs are the escape sequences the float reads. A read that prefixes
+// one of them waits for the rest instead of being taken for a key.
+var formEscapeSeqs = []string{
+	"\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[Z",
+	"\x1b[3~", "\x1b[H", "\x1b[F", "\x1b[1~", "\x1b[4~",
+}
+
+// formView is the open form float: the listed form it shows, the draft for each
+// field and the float that draws them.
+type formView struct {
+	id   string
+	pane string
+	form wire.Form
+
+	// focus is the focused field's index in form.Fields, -1 when the form has
+	// no focusable field. texts carries the draft of a text field, on the toggle
+	// state, pick the chosen option of a choice (-1 while none is picked), multi
+	// the picks of a multi, sel the option cursor of a choice or multi and nums
+	// the value of a number or range.
+	focus int
+	texts []ui.Input
+	on    []bool
+	pick  []int
+	multi [][]bool
+	sel   []int
+	nums  []int
+
+	// top is the first content row on screen, note the status row: an answer in
+	// flight or a refusal's message. pending is true once an answer is on the
+	// wire and no snapshot has settled the form yet.
+	top     int
+	note    string
+	pending bool
+	// readOnly marks a client that may read the session and not answer the
+	// forms in it: the float offers no submit and no cancel.
+	readOnly bool
+	// float draws the view.
+	float *panel.FloatingPane
+}
+
+// formOnPane returns the form the snapshot lists on pane, nil when the pane has
+// none. The list is oldest first, so a pane with two forms shows the first.
+func formOnPane(snap *wire.Snapshot, pane string) *wire.Form {
+	if snap == nil || pane == "" {
+		return nil
+	}
+	for i := range snap.Form {
+		if snap.Form[i].Pane == pane {
+			return &snap.Form[i]
+		}
+	}
+	return nil
+}
+
+// syncForm opens the float on the focused pane's form, refreshes the one it
+// shows, and closes it when the form is answered, gone or no longer focused. It
+// defers while another overlay owns the keyboard, so a form never yanks the desk
+// out from under the reader.
+func (t *tui) syncForm() {
+	if t.snap == nil {
+		return
+	}
+	f := formOnPane(t.snap, t.snap.Focus)
+	if f != nil && !onScreen(t.snap, f.Pane) {
+		f = nil
+	}
+	if t.form == nil {
+		if f == nil || f.ID == t.formClosed {
+			t.formDeferred = false
+			return
+		}
+		if t.overlayBusy() {
+			t.formDeferred = true
+			return
+		}
+		t.formDeferred = false
+		t.openFormFloat(f)
+		return
+	}
+	if f == nil || f.ID != t.form.id || f.Answer != nil {
+		// Gone, replaced, or answered behind the float's back. An answered form
+		// stays listed until its owner closes it, so its id is remembered and
+		// the float cannot reopen on the next snapshot.
+		if f != nil && f.ID == t.form.id && f.Answer != nil {
+			t.formClosed = f.ID
+		}
+		t.closeFormFloat()
+		return
+	}
+	if t.form.pending {
+		// The answer is on the wire and the form is still listed: the daemon has
+		// not settled it yet. Leave the float, the status row and the draft as
+		// they are until the snapshot says otherwise.
+		return
+	}
+	t.form.form = *f
+	t.form.fit(t.snap, t.theme())
+	t.dirty = true
+}
+
+// openFormFloat puts the float on the desk and gives it the keyboard.
+func (t *tui) openFormFloat(f *wire.Form) {
+	v := &formView{id: f.ID, pane: f.Pane, form: *f, readOnly: t.readOnly}
+	v.reset()
+	v.float = &panel.FloatingPane{ID: formFloatID, Active: true}
+	v.float.Paint = func(b *bytes.Buffer, r layout.Rect) { v.paint(b, r, t.theme()) }
+	t.form = v
+	t.AddFloatingPane(v.float)
+	t.mode = "form"
+	t.armed = false
+	t.inbuf = nil
+	t.pending = false
+	v.fit(t.snap, t.theme())
+	t.dirty = true
+}
+
+// closeFormFloat takes the float down and gives the keyboard back to the panes.
+func (t *tui) closeFormFloat() {
+	t.RemoveFloatingPane(formFloatID)
+	t.form = nil
+	t.formDeferred = false
+	t.mode = ""
+	// The close key stays in the buffer while the pending timer waits. Drop the
+	// whole buffer, so a later keypress cannot forward a stray escape to a pane.
+	t.inbuf = nil
+	t.pending = false
+	t.dirty = true
+}
+
+// reset sizes the per-field draft to the form's fields and fills each one from
+// the declared value, so a form opened with defaults shows them and a fresh form
+// never inherits another form's draft.
+func (v *formView) reset() {
+	n := len(v.form.Fields)
+	v.texts = make([]ui.Input, n)
+	v.on = make([]bool, n)
+	v.pick = make([]int, n)
+	v.multi = make([][]bool, n)
+	v.sel = make([]int, n)
+	v.nums = make([]int, n)
+	for i := range v.form.Fields {
+		v.pick[i] = -1
+		f := v.form.Fields[i]
+		switch f.Kind {
+		case form.KindText:
+			if s, ok := f.Value.(string); ok {
+				v.texts[i].SetValue(s)
+			}
+		case form.KindToggle:
+			if b, ok := f.Value.(bool); ok {
+				v.on[i] = b
+			}
+		case form.KindChoice:
+			if s, ok := f.Value.(string); ok {
+				for j, o := range f.Options {
+					if string(o) == s {
+						v.pick[i] = j
+						v.sel[i] = j
+					}
+				}
+			}
+		case form.KindMulti:
+			v.multi[i] = make([]bool, len(f.Options))
+			for _, s := range formStrings(f.Value) {
+				for j, o := range f.Options {
+					if string(o) == s {
+						v.multi[i][j] = true
+						v.sel[i] = j
+					}
+				}
+			}
+		case form.KindNumber, form.KindRange:
+			v.nums[i] = formClampInt(formFieldInt(f), f)
+		}
+	}
+	v.focus = v.firstFocusable()
+	v.top = 0
+	v.note = ""
+	v.pending = false
+}
+
+// formStrings reads a multi field's declared value, which arrives as []string
+// from a hand-built snapshot and as []any from the wire.
+func formStrings(v any) []string {
+	switch ss := v.(type) {
+	case []string:
+		return ss
+	case []any:
+		out := make([]string, 0, len(ss))
+		for _, e := range ss {
+			if s, ok := e.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// formFieldInt is a number or range field's declared value. encoding/json
+// decodes every number into float64, so the two shapes are both read.
+func formFieldInt(f wire.FormField) int {
+	switch n := f.Value.(type) {
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	}
+	if f.Kind == form.KindRange && f.Min != nil {
+		return *f.Min
+	}
+	if f.Min != nil && *f.Min > 0 {
+		return *f.Min
+	}
+	return 0
+}
+
+// formClampInt holds a value inside the field's declared bounds.
+func formClampInt(n int, f wire.FormField) int {
+	if f.Min != nil && n < *f.Min {
+		n = *f.Min
+	}
+	if f.Max != nil && n > *f.Max {
+		n = *f.Max
+	}
+	return n
+}
+
+// focusable reports whether a field takes the focus. A note is prose and a
+// colour is not built yet, so neither does.
+func (v *formView) focusable(i int) bool {
+	if i < 0 || i >= len(v.form.Fields) {
+		return false
+	}
+	switch v.form.Fields[i].Kind {
+	case form.KindText, form.KindNumber, form.KindRange,
+		form.KindToggle, form.KindChoice, form.KindMulti:
+		return true
+	}
+	return false
+}
+
+// firstFocusable is the first field tab lands on, -1 when the form has none.
+func (v *formView) firstFocusable() int {
+	for i := range v.form.Fields {
+		if v.focusable(i) {
+			return i
+		}
+	}
+	return -1
+}
+
+// lastFocusable is the field enter submits from, -1 when the form has none.
+func (v *formView) lastFocusable() int {
+	for i := len(v.form.Fields) - 1; i >= 0; i-- {
+		if v.focusable(i) {
+			return i
+		}
+	}
+	return -1
+}
+
+// stepFocus moves the focus d focusable fields, wrapping the way tab does. The
+// notes between two fields are stepped over, because they take no focus.
+func (v *formView) stepFocus(d int) {
+	if v.focus < 0 || len(v.form.Fields) == 0 {
+		return
+	}
+	n := len(v.form.Fields)
+	for i := 1; i < n; i++ {
+		j := ((v.focus+d*i)%n + n) % n
+		if v.focusable(j) {
+			v.focus = j
+			v.note = ""
+			return
+		}
+	}
+}
+
+// arrow moves inside the focused field. Text moves the caret with left and
+// right; a number and a range step by the field's step, held inside its bounds;
+// a choice and a multi move the option cursor, which space or enter picks.
+func (v *formView) arrow(dy, dx int) {
+	if !v.focusable(v.focus) {
+		return
+	}
+	f := v.form.Fields[v.focus]
+	switch f.Kind {
+	case form.KindText:
+		switch {
+		case dx < 0:
+			v.texts[v.focus].Left()
+		case dx > 0:
+			v.texts[v.focus].Right()
+		}
+	case form.KindNumber, form.KindRange:
+		switch {
+		case dy < 0, dx < 0:
+			v.stepNumber(f, v.focus, -1)
+		case dy > 0, dx > 0:
+			v.stepNumber(f, v.focus, 1)
+		}
+	case form.KindChoice, form.KindMulti:
+		n := len(f.Options)
+		if n == 0 {
+			return
+		}
+		j := v.sel[v.focus] + dy
+		if j < 0 {
+			j = 0
+		}
+		if j >= n {
+			j = n - 1
+		}
+		v.sel[v.focus] = j
+	}
+}
+
+// stepNumber moves a number or range value by the field's step, one step at a
+// time, and stops on its bounds.
+func (v *formView) stepNumber(f wire.FormField, i, dir int) {
+	step := 1
+	if f.Step != nil && *f.Step > 0 {
+		step = *f.Step
+	}
+	v.nums[i] = formClampInt(v.nums[i]+dir*step, f)
+}
+
+// pickRow takes the pick inside the focused field: it flips a toggle, sets the
+// choice to the option under the cursor, or flips that option of a multi.
+func (v *formView) pickRow() {
+	if !v.focusable(v.focus) {
+		return
+	}
+	i := v.focus
+	f := v.form.Fields[i]
+	switch f.Kind {
+	case form.KindToggle:
+		v.on[i] = !v.on[i]
+		return
+	case form.KindChoice, form.KindMulti:
+		if len(f.Options) == 0 {
+			return
+		}
+		j := v.sel[i]
+		if j < 0 || j >= len(f.Options) {
+			j = 0
+			v.sel[i] = 0
+		}
+		if f.Kind == form.KindChoice {
+			v.pick[i] = j
+			return
+		}
+		v.multi[i][j] = !v.multi[i][j]
+	}
+}
+
+// typeRune appends a printable key to a text field. Only text takes typing: a
+// number and a range are moved with the arrows, so no draft can fail to parse
+// under the reader.
+func (v *formView) typeRune(r rune) {
+	if !v.focusable(v.focus) {
+		return
+	}
+	if v.form.Fields[v.focus].Kind != form.KindText {
+		return
+	}
+	v.texts[v.focus].InsertRune(r)
+}
+
+// deleteRune removes the rune at the caret of a text field.
+func (v *formView) deleteRune() {
+	if v.focusable(v.focus) && v.form.Fields[v.focus].Kind == form.KindText {
+		v.texts[v.focus].Delete()
+	}
+}
+
+// backspaceRune removes the rune before the caret of a text field.
+func (v *formView) backspaceRune() {
+	if v.focusable(v.focus) && v.form.Fields[v.focus].Kind == form.KindText {
+		v.texts[v.focus].Backspace()
+	}
+}
+
+// values is the answer the reader has given: one entry per field that carries
+// one. A note and the colour field carry none, so neither is sent; a blank
+// optional text and an empty optional multi are left out for the same reason,
+// and a required one the reader left blank is left out too so the daemon names
+// it in its refusal.
+func (v *formView) values() form.Values {
+	vals := form.Values{}
+	for i, f := range v.form.Fields {
+		switch f.Kind {
+		case form.KindText:
+			if s := v.texts[i].String(); strings.TrimSpace(s) != "" {
+				vals[f.Name] = s
+			}
+		case form.KindNumber, form.KindRange:
+			vals[f.Name] = v.nums[i]
+		case form.KindToggle:
+			vals[f.Name] = v.on[i]
+		case form.KindChoice:
+			if j := v.pick[i]; j >= 0 && j < len(f.Options) {
+				vals[f.Name] = string(f.Options[j])
+			}
+		case form.KindMulti:
+			picks := make([]string, 0, len(f.Options))
+			for j, on := range v.multi[i] {
+				if on && j < len(f.Options) {
+					picks = append(picks, string(f.Options[j]))
+				}
+			}
+			if len(picks) > 0 {
+				vals[f.Name] = picks
+			}
+		}
+	}
+	return vals
+}
+
+// focusFieldNamed moves the focus to the first focusable field the daemon's
+// message names between quotes. A refusal that names no field leaves the focus
+// where the reader left it.
+func (v *formView) focusFieldNamed(msg string) {
+	for i, f := range v.form.Fields {
+		if v.focusable(i) && strings.Contains(msg, `"`+f.Name+`"`) {
+			v.focus = i
+			return
+		}
+	}
+}
+
+// formSubmit sends the values and waits for the daemon's verdict. A refused
+// answer keeps the float open with the daemon's message on it; the daemon pushes
+// a snapshot on success and the next sync closes the float.
+func (t *tui) formSubmit() {
+	v := t.form
+	if v == nil || v.pending || v.readOnly {
+		return
+	}
+	t.sendFormAnswer(form.AnswerReq{Values: v.values()})
+}
+
+// formCancel answers the form with cancel.
+func (t *tui) formCancel() {
+	if t.form == nil || t.form.pending || t.form.readOnly {
+		return
+	}
+	t.sendFormAnswer(form.AnswerReq{Cancel: true})
+}
+
+// sendFormAnswer puts one answer on the wire and marks the float as waiting. A
+// session with no connection keeps the float and says so.
+func (t *tui) sendFormAnswer(req form.AnswerReq) {
+	v := t.form
+	if v == nil {
+		return
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		v.note = err.Error()
+		t.dirty = true
+		return
+	}
+	v.pending = true
+	v.note = "sending"
+	t.dirty = true
+	if t.conn == nil {
+		v.pending = false
+		v.note = "not connected"
+		return
+	}
+	t.formAnswerID++
+	_ = t.conn.Send(wire.Msg{
+		Type: "req", Action: "form-answer", Target: v.id,
+		ID: t.formAnswerID, Res: body,
+	})
+}
+
+// takeFormAnswer reads the answer's reply. A refusal keeps the float open, shows
+// the daemon's message and moves the focus to the field the message names; a
+// success leaves the closing to the snapshot the daemon pushes.
+func (t *tui) takeFormAnswer(m wire.Msg) {
+	v := t.form
+	if v == nil || m.ID != t.formAnswerID {
+		return
+	}
+	if m.OK {
+		return
+	}
+	// The form is settled or gone: there is nothing left to answer, so the float
+	// leaves instead of showing a message the reader cannot clear.
+	if strings.Contains(m.Error, form.CodeExists) || strings.Contains(m.Error, form.CodeNotFound) {
+		t.formClosed = v.id
+		t.closeFormFloat()
+		return
+	}
+	v.pending = false
+	v.note = m.Error
+	v.focusFieldNamed(m.Error)
+	if t.snap != nil {
+		v.fit(t.snap, t.theme())
+	}
+	t.dirty = true
+}
+
+// formKey consumes one read while the form float is up. Every key belongs to the
+// float: nothing reaches a pane. It returns false when it needs more bytes for
+// an escape sequence.
+func (t *tui) formKey() bool {
+	v := t.form
+	if v == nil || len(t.inbuf) == 0 {
+		return true
+	}
+	if t.inbuf[0] == 0x1b {
+		if len(t.inbuf) == 1 {
+			// A lone esc cancels the form at once.
+			t.inbuf = nil
+			t.pending = false
+			t.formCancel()
+			return true
+		}
+		if formEscapePending(t.inbuf) {
+			// An arrow, shift-tab or edit key is still arriving.
+			if !t.pending {
+				t.pending = true
+				t.escAt = time.Now()
+			}
+			return false
+		}
+		n := escapeRun(t.inbuf)
+		if n == 0 {
+			n = len(t.inbuf)
+		}
+		head := string(t.inbuf[:n])
+		t.inbuf = append([]byte(nil), t.inbuf[n:]...)
+		t.pending = false
+		switch head {
+		case "\x1b[A":
+			v.arrow(-1, 0)
+		case "\x1b[B":
+			v.arrow(1, 0)
+		case "\x1b[C":
+			v.arrow(0, 1)
+		case "\x1b[D":
+			v.arrow(0, -1)
+		case "\x1b[Z":
+			v.stepFocus(-1)
+		case "\x1b[3~":
+			v.deleteRune()
+		case "\x1b[H", "\x1b[1~":
+			if v.focusable(v.focus) && v.form.Fields[v.focus].Kind == form.KindText {
+				v.texts[v.focus].Home()
+			}
+		case "\x1b[F", "\x1b[4~":
+			if v.focusable(v.focus) && v.form.Fields[v.focus].Kind == form.KindText {
+				v.texts[v.focus].End()
+			}
+		}
+		t.formFit()
+		return true
+	}
+	if t.inbuf[0] == '\r' || t.inbuf[0] == '\n' {
+		// Enter takes the pick on a field it can pick, and submits from the last
+		// field: a form ends when the reader reaches its last question.
+		t.inbuf = t.inbuf[1:]
+		t.pending = false
+		t.formEnter()
+		return true
+	}
+	if t.inbuf[0] == '\t' {
+		// Tab is a control byte: it moves the focus to the next field.
+		t.inbuf = t.inbuf[1:]
+		t.pending = false
+		v.stepFocus(1)
+		t.formFit()
+		return true
+	}
+	if t.inbuf[0] == 0x7f || t.inbuf[0] == 0x08 {
+		t.inbuf = t.inbuf[1:]
+		t.pending = false
+		v.backspaceRune()
+		t.formFit()
+		return true
+	}
+	r, size, ok, wait := textRune(t.inbuf)
+	if wait {
+		if !t.pending {
+			t.pending = true
+			t.escAt = time.Now()
+		}
+		return false
+	}
+	t.inbuf = t.inbuf[size:]
+	t.pending = false
+	if !ok {
+		return true
+	}
+	if r == ' ' {
+		// Space is a pick on a field that takes one and text in a text field.
+		if !v.focusable(v.focus) || v.form.Fields[v.focus].Kind == form.KindText {
+			v.typeRune(r)
+		} else {
+			v.pickRow()
+		}
+	} else {
+		v.typeRune(r)
+	}
+	t.formFit()
+	return true
+}
+
+// formEscapePending reports whether buf is the head of an escape sequence the
+// float reads, so a split read waits for the tail instead of dropping the head.
+func formEscapePending(buf []byte) bool {
+	for _, seq := range formEscapeSeqs {
+		if len(buf) < len(seq) && bytes.HasPrefix([]byte(seq), buf) {
+			return true
+		}
+	}
+	return false
+}
+
+// formEnter is the enter key: it takes a pick on a field that takes one, and
+// submits from the last focusable field. A form with no focusable field
+// submits, so a note-only form still closes.
+func (t *tui) formEnter() {
+	v := t.form
+	if v == nil {
+		return
+	}
+	if v.focus >= 0 && v.focus != v.lastFocusable() {
+		switch v.form.Fields[v.focus].Kind {
+		case form.KindToggle, form.KindChoice, form.KindMulti:
+			v.pickRow()
+			t.formFit()
+			return
+		}
+	}
+	t.formSubmit()
+}
+
+// formFit refits the float to the drawn rows and repaints.
+func (t *tui) formFit() {
+	v := t.form
+	if v == nil {
+		return
+	}
+	if t.snap != nil {
+		v.fit(t.snap, t.theme())
+	}
+	t.dirty = true
+}
+
+// formMouse is the pointer while the form is up: a press focuses the field under
+// it and picks what it landed on. A release, a drag and the wheel belong to
+// nobody: a pane forwards a click and never a drag, so the float builds no drag
+// gesture.
+func (t *tui) formMouse(ev mouseEvent) {
+	v := t.form
+	if v == nil || ev.release || ev.btn&3 != 0 || ev.btn&32 != 0 || ev.btn&64 != 0 {
+		return
+	}
+	x, y := ev.x-1, ev.y-1
+	r := v.float.Rect
+	if x < r.X || x >= r.X+r.W || y < r.Y || y >= r.Y+r.H {
+		return
+	}
+	window := r.H - len(v.tailLines(t.theme(), r.W))
+	row := y - r.Y
+	if window < 0 || row < 0 || row >= window {
+		return
+	}
+	lines := v.lines(t.theme(), r.W)
+	at := v.top + row
+	if at < 0 || at >= len(lines) {
+		return
+	}
+	ln := lines[at]
+	if !v.focusable(ln.field) {
+		return
+	}
+	v.focus = ln.field
+	v.note = ""
+	switch {
+	case ln.option >= 0 && v.form.Fields[ln.field].Kind == form.KindChoice:
+		v.sel[ln.field] = ln.option
+		v.pick[ln.field] = ln.option
+	case ln.option >= 0 && v.form.Fields[ln.field].Kind == form.KindMulti:
+		v.sel[ln.field] = ln.option
+		if ln.option < len(v.multi[ln.field]) {
+			v.multi[ln.field][ln.option] = !v.multi[ln.field][ln.option]
+		}
+	case v.form.Fields[ln.field].Kind == form.KindToggle:
+		v.on[ln.field] = !v.on[ln.field]
+	}
+	t.dirty = true
+}
+
+// fit sizes the float to the drawn rows, capped by the screen. The content
+// decides the height, so a short form reads in a short box and a tall one is
+// clamped by the layout that draws it.
+func (v *formView) fit(snap *wire.Snapshot, th theme.Theme) {
+	cap := boxview.BoxSize{Cols: formCols}
+	roomy := boxview.BoxViewRectWith(snap, 1<<8, cap)
+	r := boxview.BoxViewRectWith(snap, v.needHeight(th, roomy.W), cap)
+	if r.W != roomy.W {
+		// A narrower box wraps more, so the height is recounted at the width the
+		// placement actually gives.
+		r = boxview.BoxViewRectWith(snap, v.needHeight(th, r.W), cap)
+	}
+	v.float.Rect = r
+	v.float.Title = v.title()
+}
+
+// needHeight is the interior the float asks for: the field rows and the tail,
+// never below the floor.
+func (v *formView) needHeight(th theme.Theme, width int) int {
+	n := len(v.lines(th, width)) + len(v.tailLines(th, width))
+	if n < formMinRows {
+		n = formMinRows
+	}
+	return n
+}
+
+// title is the top border: the form's title and what asked.
+func (v *formView) title() string {
+	title := strings.TrimSpace(v.form.Title)
+	if title == "" {
+		title = "form"
+	}
+	return fmt.Sprintf(" %s · %s ", title, v.form.AskedBy)
+}
+
+// hint is the keys the float takes. The rows are whole interior rows, so every
+// binding stays on screen at any width; send and cancel carry Keep, so the two
+// keys that end the form survive a narrow box.
+func (v *formView) hint() *hintbar.Bar {
+	hints := []hintbar.Hint{
+		{Keys: []string{"tab"}, Label: "field"},
+		{Keys: []string{"shift-tab"}, Label: "back"},
+		{Keys: []string{"↑/↓"}, Label: "move"},
+		{Keys: []string{"←/→"}, Label: "edit"},
+		{Keys: []string{"space"}, Label: "pick"},
+	}
+	if v.readOnly {
+		return &hintbar.Bar{Hints: hints}
+	}
+	return &hintbar.Bar{Hints: append(hints,
+		hintbar.Hint{Keys: []string{"enter"}, Label: "submit", Keep: true},
+		hintbar.Hint{Keys: []string{"esc"}, Label: "cancel", Keep: true},
+	)}
+}
+
+// formLine is one painted row: the field it belongs to (-1 for the rule and the
+// keys), the option row inside a choice or multi (-1 for the field's own row)
+// and the runs. input, when set, means the row is a ui.Input and the painter
+// draws it with DrawInput instead of the runs.
+type formLine struct {
+	segs   []segment.Seg
+	field  int
+	option int
+	input  *ui.Input
+	prompt string
+	bg     theme.RGB
+}
+
+// mark is the cell that opens a row: the theme's active mark on the focused
+// field, a space everywhere else. A selected field therefore carries the mark
+// even when it is a choice whose option rows sit under its header.
+func (v *formView) mark(th theme.Theme, field int) segment.Seg {
+	p := th.Palette
+	if field >= 0 && field == v.focus {
+		return segment.Seg{Text: th.Glyphs.ActiveMark, FG: p.BarAccent, BG: p.RailBG, Bold: true}
+	}
+	return segment.Seg{Text: " ", FG: p.RailBG, BG: p.RailBG}
+}
+
+// formLabel is a field's label, or its name when the caller declared none, so no
+// row goes unlabelled.
+func formLabel(f wire.FormField) string {
+	if strings.TrimSpace(f.Label) != "" {
+		return f.Label
+	}
+	return f.Name
+}
+
+// lines is every field row in declaration order, one block per field.
+func (v *formView) lines(th theme.Theme, width int) []formLine {
+	var out []formLine
+	for i := range v.form.Fields {
+		out = append(out, v.fieldLines(th, width, i)...)
+	}
+	return out
+}
+
+// fieldLines is one field's block. A text field is one ui.Input row, a number
+// and a range one row of label and value, a toggle one row, a choice and a multi
+// a label row and one row per option, a note its prose, and a colour the one row
+// that says it is not built yet.
+func (v *formView) fieldLines(th theme.Theme, width, i int) []formLine {
+	p := th.Palette
+	f := v.form.Fields[i]
+	label := formLabel(f)
+	switch f.Kind {
+	case form.KindText:
+		return []formLine{{
+			field: i, option: -1, input: &v.texts[i],
+			prompt: " " + label + "  ", bg: p.RailBG,
+		}}
+	case form.KindNumber, form.KindRange:
+		segs := []segment.Seg{
+			v.mark(th, i),
+			{Text: " " + label + "  ", FG: p.RailDim, BG: p.RailBG},
+		}
+		if f.Kind == form.KindRange {
+			segs = append(segs, segment.Seg{Text: "[", FG: p.RailDim, BG: p.RailBG})
+			segs = append(segs, formBar(th, f, v.nums[i], formBarCells(width, label))...)
+			segs = append(segs, segment.Seg{Text: "]", FG: p.RailDim, BG: p.RailBG})
+		}
+		segs = append(segs, segment.Seg{
+			Text: " " + strconv.Itoa(v.nums[i]), FG: p.RailText, BG: p.RailBG,
+		})
+		return []formLine{{segs: segs, field: i, option: -1, bg: p.RailBG}}
+	case form.KindToggle:
+		box, state := "[ ]", "off"
+		if v.on[i] {
+			box, state = "[x]", "on"
+		}
+		return []formLine{{
+			segs: []segment.Seg{
+				v.mark(th, i),
+				{Text: " " + box + " " + label + "  ", FG: p.RailText, BG: p.RailBG},
+				{Text: state, FG: p.RailDim, BG: p.RailBG},
+			},
+			field: i, option: -1, bg: p.RailBG,
+		}}
+	case form.KindChoice, form.KindMulti:
+		out := []formLine{{
+			segs: []segment.Seg{
+				v.mark(th, i),
+				{Text: " " + label, FG: p.RailHeader, BG: p.RailBG, Bold: true},
+			},
+			field: i, option: -1, bg: p.RailBG,
+		}}
+		for j, o := range f.Options {
+			cur := v.focus == i && v.sel[i] == j
+			box, picked := "( )", false
+			if f.Kind == form.KindMulti {
+				box = "[ ]"
+			}
+			if f.Kind == form.KindChoice && v.pick[i] == j {
+				box, picked = "(●)", true
+			}
+			if f.Kind == form.KindMulti && v.multi[i][j] {
+				box, picked = "[x]", true
+			}
+			pointer := " "
+			if cur {
+				pointer = "›"
+			}
+			fg := p.RailDim
+			if picked {
+				fg = p.RailDiffAdd
+			}
+			if cur {
+				fg = p.RailText
+			}
+			out = append(out, formLine{
+				segs: []segment.Seg{
+					{Text: "  " + pointer + " ", FG: p.RailDim, BG: p.RailBG},
+					{Text: box + " ", FG: p.RailDim, BG: p.RailBG},
+					{Text: string(o), FG: fg, BG: p.RailBG, Bold: cur},
+				},
+				field: i, option: j, bg: p.RailBG,
+			})
+		}
+		return out
+	case form.KindNote:
+		var out []formLine
+		for _, row := range askWrap(f.Text, width-3) {
+			out = append(out, formLine{
+				segs: []segment.Seg{
+					{Text: "   " + row, FG: p.RailDim, BG: p.RailBG},
+				},
+				field: i, option: -1, bg: p.RailBG,
+			})
+		}
+		return out
+	case form.KindColour:
+		return []formLine{{
+			segs: []segment.Seg{
+				v.mark(th, i),
+				{Text: " " + label + ": ", FG: p.RailHeader, BG: p.RailBG},
+				{Text: formColourRefusal, FG: p.RailWorking, BG: p.RailBG},
+			},
+			field: i, option: -1, bg: p.RailBG,
+		}}
+	}
+	return []formLine{{
+		segs: []segment.Seg{
+			v.mark(th, i),
+			{Text: " " + label + ": unsupported field kind " + f.Kind, FG: p.RailDiffDel, BG: p.RailBG},
+		},
+		field: i, option: -1, bg: p.RailBG,
+	}}
+}
+
+// formColourRefusal is the row a colour field wears until the picker is built.
+// The form stays open, and every other field still submits.
+const formColourRefusal = "the colour field is not built yet"
+
+// formBarCells is the room a range's bar has between its label and its value,
+// at most 24 cells and never fewer than four, so a bar is a bar and not a
+// paragraph.
+func formBarCells(width int, label string) int {
+	room := width - cells.Cells(label) - 10
+	if room > 24 {
+		room = 24
+	}
+	if room < 4 {
+		room = 4
+	}
+	return room
+}
+
+// formBar is a range's bar: the filled share of the run between min and max,
+// then the empty rest. The value is clamped to the bounds, so a bar is never
+// filled past its ends.
+func formBar(th theme.Theme, f wire.FormField, value, width int) []segment.Seg {
+	lo, hi := 0, 0
+	if f.Min != nil {
+		lo = *f.Min
+	}
+	if f.Max != nil {
+		hi = *f.Max
+	}
+	if hi <= lo || width < 1 {
+		return []segment.Seg{{Text: strings.Repeat("░", width), FG: th.Palette.RailDim, BG: th.Palette.RailBG}}
+	}
+	v := formClampInt(value, f)
+	filled := (v - lo) * width / (hi - lo)
+	if filled > width {
+		filled = width
+	}
+	if filled < 0 {
+		filled = 0
+	}
+	segs := make([]segment.Seg, 0, 2)
+	if filled > 0 {
+		segs = append(segs, segment.Seg{
+			Text: strings.Repeat("█", filled), FG: th.Palette.BarAccent, BG: th.Palette.RailBG,
+		})
+	}
+	if rest := width - filled; rest > 0 {
+		segs = append(segs, segment.Seg{
+			Text: strings.Repeat("░", rest), FG: th.Palette.RailDim, BG: th.Palette.RailBG,
+		})
+	}
+	return segs
+}
+
+// ruleLine is one hairline across the interior, above the keys.
+func (v *formView) ruleLine(th theme.Theme, width int) formLine {
+	p := th.Palette
+	n := width - 2
+	if n < 0 {
+		n = 0
+	}
+	return formLine{
+		segs: []segment.Seg{
+			{Text: " ", FG: p.RailBG, BG: p.RailBG},
+			{Text: strings.Repeat(th.Glyphs.BorderHorizontal, n), FG: p.RailDim, BG: p.RailBG},
+		},
+		field: -1, option: -1, bg: p.RailBG,
+	}
+}
+
+// tailLines is every row below the fields: the status row when a send is in
+// flight or a refusal landed, the rule and the keys as whole rows.
+func (v *formView) tailLines(th theme.Theme, width int) []formLine {
+	p := th.Palette
+	var out []formLine
+	if v.note != "" {
+		// The daemon's message and the send state own one row, clipped by the
+		// painter, so the field rows keep their height whatever it says.
+		out = append(out, formLine{
+			segs:   []segment.Seg{{Text: " " + v.note, FG: p.RailDiffDel, BG: p.RailBG}},
+			field:  -1,
+			option: -1,
+			bg:     p.RailBG,
+		})
+	}
+	out = append(out, v.ruleLine(th, width))
+	for _, row := range v.hint().Rows(width-2, th) {
+		segs := append([]segment.Seg{{Text: " ", FG: p.RailBG, BG: p.RailBG}}, row...)
+		out = append(out, formLine{segs: segs, field: -1, option: -1, bg: p.RailBG})
+	}
+	return out
+}
+
+// reveal keeps the focused field's first row inside a window of h rows.
+func (v *formView) reveal(lines []formLine, h int) {
+	if h <= 0 {
+		v.top = 0
+		return
+	}
+	for i, ln := range lines {
+		if ln.field == v.focus {
+			if i < v.top {
+				v.top = i
+			}
+			if i >= v.top+h {
+				v.top = i - h + 1
+			}
+			break
+		}
+	}
+	maxTop := len(lines) - h
+	if maxTop < 0 {
+		maxTop = 0
+	}
+	if v.top > maxTop {
+		v.top = maxTop
+	}
+	if v.top < 0 {
+		v.top = 0
+	}
+}
+
+// paint draws the field rows from the top and pins the tail to the bottom, so
+// the keys and the refusal stay on screen while the fields scroll under them.
+func (v *formView) paint(b *bytes.Buffer, r layout.Rect, th theme.Theme) {
+	if r.W < 1 || r.H < 1 {
+		return
+	}
+	lines := v.lines(th, r.W)
+	tail := v.tailLines(th, r.W)
+	window := r.H - len(tail)
+	if window < 0 {
+		window = 0
+	}
+	v.reveal(lines, window)
+	for i := 0; i < window && v.top+i < len(lines); i++ {
+		v.paintRow(b, lines[v.top+i], r.X, r.Y+i, r.W, th)
+	}
+	for i, ln := range tail {
+		if at := r.Y + window + i; at < r.Y+r.H {
+			paintLine(b, askLine{segs: ln.segs, choice: -1, bg: ln.bg}, r.X, at, r.W)
+		}
+	}
+}
+
+// paintRow writes one field row. A text field is a ui.Input, so its label, value
+// and caret come from the shared input painter; every other row is runs.
+func (v *formView) paintRow(b *bytes.Buffer, ln formLine, x, y, width int, th theme.Theme) {
+	p := th.Palette
+	if ln.input == nil {
+		paintLine(b, askLine{segs: ln.segs, choice: -1, bg: ln.bg}, x, y, width)
+		return
+	}
+	// The active mark owns the first cell and the input takes the rest, so a
+	// focused text field carries the same mark as every other focused field.
+	paintLine(b, askLine{
+		segs:   []segment.Seg{v.mark(th, ln.field)},
+		choice: -1,
+		bg:     p.RailBG,
+	}, x, y, width)
+	if width < 3 {
+		return
+	}
+	ui.DrawInput(b, th, ui.InputProps{
+		Rect:   layout.Rect{X: x + 2, Y: y, W: width - 2, H: 1},
+		Prompt: ln.prompt,
+		Ground: p.RailBG,
+		Dim:    p.RailDim,
+		Text:   p.RailText,
+		Caret:  p.BarAccent,
+		Active: ln.field == v.focus,
+	}, *ln.input)
+}

@@ -134,6 +134,16 @@ type tui struct {
 	// reader can scroll or reread the pane before answering, and the same key
 	// brings the form back.
 	askHidden string
+	// form is the form float, nil when closed. It owns mode "form": the focused
+	// pane's open form, drawn as one stacked screen. formDeferred holds a form
+	// that arrived while another overlay had the keyboard, formAnswerID numbers
+	// the answer request whose reply the float reads and formClosed is the id of
+	// a form this client is finished with, so an answered form that stays listed
+	// cannot reopen the float.
+	form         *formView
+	formDeferred bool
+	formAnswerID int
+	formClosed   string
 	// readOnly marks a client that may read the session and not answer the
 	// questions in it: the ask float offers no send and no decline.
 	readOnly bool
@@ -156,7 +166,7 @@ type tui struct {
 	// a copy rides OSC 52 or an external tool.
 	clipboard func(string) bool
 
-	mode     string // "" or "sessions" or "scroll" or "menu" or "rename" or "box" or "help" or "ask"
+	mode     string // "" or "sessions" or "scroll" or "menu" or "rename" or "box" or "help" or "ask" or "form"
 	sessions []transport.SessionInfo
 	sel      int
 	menu     *menu
@@ -775,7 +785,7 @@ func (t *tui) tick(now time.Time, pace *pacer, sink *frameSink) {
 	t.expirePrefix(now)
 	t.expireMode(now)
 	// An ask the overlay held back opens once the overlay is gone.
-	t.openDeferredAsk()
+	t.openDeferredFloats()
 	if t.flushIdle(now) {
 		t.dirty = true
 		pace.reset()
@@ -1197,6 +1207,11 @@ func (t *tui) apply(m wire.Msg) {
 		// every snapshot: it opens on the focused pane's ask and closes when
 		// the ask is answered or gone.
 		t.syncAsk()
+		// A form the session lists is session state too, so the float follows
+		// the same snapshot. It waits while the ask float owns the keys and opens
+		// once that float is gone.
+		t.syncForm()
+		t.openDeferredFloats()
 		t.dirty = true
 	case "sizer":
 		// The server says whether this client sizes the panes. A change to
@@ -1313,6 +1328,12 @@ func (t *tui) apply(m wire.Msg) {
 		// refusal keeps the float open with the code on it.
 		if m.Action == "ask-answer" && m.ID > 0 && m.ID == t.askAnswerID {
 			t.takeAskAnswer(m)
+			break
+		}
+		// The form answer's reply is the same verdict for the form float: a
+		// refusal keeps it open with the daemon's message on the status row.
+		if m.Action == "form-answer" && m.ID > 0 && m.ID == t.formAnswerID {
+			t.takeFormAnswer(m)
 			break
 		}
 		// A read reply carries the id its request named. Only the newest read

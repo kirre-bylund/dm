@@ -361,7 +361,7 @@ func (t *tui) closeMenu() {
 	}
 	t.inbuf = nil
 	t.dirty = true
-	t.openDeferredAsk()
+	t.openDeferredFloats()
 }
 
 // menuKey consumes one key while the menu is open. The menu's own bindings win

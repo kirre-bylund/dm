@@ -204,7 +204,7 @@ func (t *tui) closeShelfFloat() {
 	t.pending = false
 	t.dirty = true
 	t.dropShelfSelection(sv.active)
-	t.openDeferredAsk()
+	t.openDeferredFloats()
 }
 
 // dropShelfSelection drops a selection the shelf body held. The body is gone
