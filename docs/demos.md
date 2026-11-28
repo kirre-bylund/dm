@@ -46,3 +46,17 @@ filters, `s` reorders, and a digit jumps to that pane.
 `ctrl+b K` opens the command palette, and typing narrows every action to the few
 that match. `?` explains the selected action, and `enter` runs it: the layout
 palette opens over the panes.
+
+## Forms
+
+<div data-cast="docs/casts/form.cast" data-poster="npt:0:08"></div>
+
+`dm form open --pane w1p1 --spec - < form.json` asks the client for a form, and
+the client paints it with its own components: the caller sends JSON and never
+draws. `tab` walks the fields, `enter` submits, and `esc` cancels with no values.
+The square under **Accent** is a colour field: `h`/`l` move its hue by a cell and
+`j`/`k` its lightness, and a click lands on the exact cell under the pointer.
+
+When the float closes the shell has the keys back, and `dm form await` prints the
+answer. The whole flow is one file: `examples/form/kitchen-sink.json` carries a
+field of every kind, and `examples/form/README.md` is the contract around it.
