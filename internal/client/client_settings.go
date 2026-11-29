@@ -32,15 +32,25 @@ const settingsID = "settings"
 // the built-in theme is what a config without the node runs.
 const settingsBuiltinTheme = "built-in"
 
-// The field order the surface declares, so a submit reads one index per setting.
+// The field order the surface declares, so a submit reads one index per
+// setting. The fields sit in their sections: Display first, Layout second.
 const (
 	settingsTheme = iota
-	settingsLayout
-	settingsPeek
 	settingsGlyphs
-	settingsFold
 	settingsShadow
 	settingsPadding
+	settingsPreview
+	settingsLayout
+	settingsPeek
+	settingsFold
+	settingsPaletteRows
+)
+
+// The two tabs the surface draws. A tab is a section of the same form, so the
+// answer is still one flat object keyed by field name.
+const (
+	settingsDisplaySection = "Display"
+	settingsLayoutSection  = "Layout"
 )
 
 // openSettings puts the settings float on the focused pane. The client owns the
@@ -99,50 +109,71 @@ func (t *tui) settingsSaveReason() string {
 	return ""
 }
 
-// settingsFields is the form document: the seven nodes the surface writes, in
-// order, each opening on the value the running config holds. A save reason
-// rides under them as one note.
+// settingsFields is the form document: the nine nodes the surface writes, in
+// order across two sections, each opening on the value the running config
+// holds. A save reason rides under them as one note.
 func (t *tui) settingsFields(cfg *keymap.Config, reason string) []wire.FormField {
-	lo, hi := 0, 4
+	padLo, padHi := 0, 4
+	previewLo, previewHi := 0, 100
+	// palette-rows has no upper bound in the config, so the field carries none:
+	// a capped field would open on the cap, not the value in force, and one
+	// arrow would write a value the reader never asked for.
+	rowsLo := 1
 	fields := []wire.FormField{
 		{
-			Name: "theme", Kind: form.KindChoice, Label: "theme",
+			Name: "theme", Kind: form.KindChoice, Label: "theme", Section: settingsDisplaySection,
 			Options: settingsOptions(settingsThemeOptions(cfg)),
 			Value:   settingsThemeLabel(cfg),
 		},
 		{
-			Name: "dashboard-layout", Kind: form.KindChoice, Label: "dashboard-layout",
-			Options: []wire.FormOption{"float", "full"},
-			Value:   settingsLayoutLabel(cfg),
-		},
-		{
-			Name: "dashboard-peek", Kind: form.KindChoice, Label: "dashboard-peek",
-			Options: []wire.FormOption{"down", "right"},
-			Value:   settingsPeekLabel(cfg),
-		},
-		{
-			Name: "glyphs", Kind: form.KindChoice, Label: "glyphs",
+			Name: "glyphs", Kind: form.KindChoice, Label: "glyphs", Section: settingsDisplaySection,
 			Options: []wire.FormOption{"auto", "ascii", "unicode", "nerd"},
 			Value:   settingsGlyphLabel(cfg.GlyphSet()),
 		},
 		{
-			Name: "default-fold", Kind: form.KindChoice, Label: "default-fold",
-			Options: []wire.FormOption{"unfold", "fold"},
-			Value:   settingsFoldLabel(t.foldDefault(cfg)),
-		},
-		{
-			Name: "float-shadow", Kind: form.KindToggle, Label: "float-shadow",
+			Name: "float-shadow", Kind: form.KindToggle, Label: "float-shadow", Section: settingsDisplaySection,
 			Value: cfg.FloatShadow(),
 		},
 		{
 			// The server owns the layout padding, so the opening value is the
 			// one it laid the panes out with, not the client's file copy.
-			Name: "padding", Kind: form.KindNumber, Label: "padding",
-			Value: t.pad(), Min: &lo, Max: &hi,
+			Name: "padding", Kind: form.KindNumber, Label: "padding", Section: settingsDisplaySection,
+			Value: t.pad(), Min: &padLo, Max: &padHi,
+		},
+		{
+			Name: "dashboard-preview", Kind: form.KindNumber, Label: "dashboard-preview",
+			Section: settingsDisplaySection,
+			Value:   cfg.DashboardPreview(), Min: &previewLo, Max: &previewHi,
+		},
+		{
+			Name: "dashboard-layout", Kind: form.KindChoice, Label: "dashboard-layout",
+			Section: settingsLayoutSection,
+			Options: []wire.FormOption{"float", "full"},
+			Value:   settingsLayoutLabel(cfg),
+		},
+		{
+			Name: "dashboard-peek", Kind: form.KindChoice, Label: "dashboard-peek",
+			Section: settingsLayoutSection,
+			Options: []wire.FormOption{"down", "right"},
+			Value:   settingsPeekLabel(cfg),
+		},
+		{
+			Name: "default-fold", Kind: form.KindChoice, Label: "default-fold",
+			Section: settingsLayoutSection,
+			Options: []wire.FormOption{"unfold", "fold"},
+			Value:   settingsFoldLabel(t.foldDefault(cfg)),
+		},
+		{
+			Name: "palette-rows", Kind: form.KindNumber, Label: "palette-rows",
+			Section: settingsLayoutSection,
+			Value:   cfg.PaletteRows(), Min: &rowsLo,
 		},
 	}
 	if reason != "" {
-		fields = append(fields, wire.FormField{Name: "note", Kind: form.KindNote, Text: reason})
+		fields = append(fields, wire.FormField{
+			Name: "note", Kind: form.KindNote, Text: reason,
+			Section: settingsLayoutSection,
+		})
 	}
 	return fields
 }
@@ -295,6 +326,12 @@ func settingsChanges(v *formView) []configwrite.Change {
 	}
 	if got, was := settingsValueInt(draft, "padding"), settingsValueInt(v.opened, "padding"); got != was {
 		out = append(out, configwrite.Change{Node: "padding", Value: strconv.Itoa(got)})
+	}
+	if got, was := settingsValueInt(draft, "dashboard-preview"), settingsValueInt(v.opened, "dashboard-preview"); got != was {
+		out = append(out, configwrite.Change{Node: "dashboard-preview", Value: strconv.Itoa(got)})
+	}
+	if got, was := settingsValueInt(draft, "palette-rows"), settingsValueInt(v.opened, "palette-rows"); got != was {
+		out = append(out, configwrite.Change{Node: "palette-rows", Value: strconv.Itoa(got)})
 	}
 	return out
 }

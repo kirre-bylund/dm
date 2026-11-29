@@ -93,6 +93,11 @@ type Field struct {
 	Step      *int     `json:"step,omitempty"`
 	Options   []Option `json:"options,omitempty"`
 	Text      string   `json:"text,omitempty"`
+	// Section is the tab the field sits under. A form names it on every field
+	// or on none: the renderer groups the fields in declaration order and
+	// paints one tab per section. It never reaches the answer, which stays one
+	// flat object keyed by field name.
+	Section string `json:"section,omitempty"`
 }
 
 // Option is one label a choice or multi field offers. It is a bare string in the
@@ -191,6 +196,14 @@ const (
 	CodeDuplicateField = "duplicate_field"
 	// CodeUnknownKind is a kind outside the closed vocabulary.
 	CodeUnknownKind = "unknown_kind"
+	// CodeMissingSection is a form that names a section on some fields and
+	// leaves others without one. A tab strip with a nameless tab reads as a
+	// mistake, so the form is refused until every field names its section.
+	CodeMissingSection = "missing_section"
+	// CodeBadSection is a section name that breaks its shape, or one whose
+	// fields do not sit together in declaration order. A tab names one run of
+	// fields, so a name that comes back after another section is refused.
+	CodeBadSection = "bad_section"
 	// CodeUnexpectedOptions is an option list on a kind that takes none.
 	CodeUnexpectedOptions = "unexpected_options"
 	// CodeMissingOption is a choice or a multi with no option to pick.
@@ -231,6 +244,11 @@ const (
 	MaxOptions = 64
 	// MaxName is the cap on a field name, which is a key and never a sentence.
 	MaxName = 64
+	// MaxSection is the cap on a section name, which is a tab and never a
+	// sentence.
+	MaxSection = 32
+	// MaxSections is how many tabs one form draws.
+	MaxSections = 8
 	// MaxLine is the cap on one drawn row: an askedBy, a title, a label, an
 	// option, a text or colour value, and the ceiling for a declared maxLength.
 	MaxLine = 1000
@@ -271,7 +289,7 @@ func knownKind(kind string) bool {
 func FieldCost(fields []Field) int {
 	n := 0
 	for _, f := range fields {
-		n += len(f.Name) + len(f.Label) + len(f.Text)
+		n += len(f.Name) + len(f.Label) + len(f.Text) + len(f.Section)
 		for _, o := range f.Options {
 			n += len(o)
 		}
@@ -494,6 +512,66 @@ func validateFields(fields []Field) error {
 			if err := checkValue(*f, f.Value); err != nil {
 				return err
 			}
+		}
+	}
+	return validateSections(fields)
+}
+
+// validateSections applies the section rules: every field names one or none
+// does, every name is a trimmed tab label, one section's fields sit together in
+// declaration order, and one form draws at most MaxSections tabs.
+func validateSections(fields []Field) error {
+	named := 0
+	for i := range fields {
+		if fields[i].Section != "" {
+			named++
+		}
+	}
+	if named == 0 {
+		return nil
+	}
+	if named != len(fields) {
+		return Refuse(CodeMissingSection, "%d of %d fields name a section, every field must", named, len(fields))
+	}
+	seen := make(map[string]bool, MaxSections)
+	prev := ""
+	got := 0
+	for i := range fields {
+		name := strings.TrimSpace(fields[i].Section)
+		if err := checkSectionName(name); err != nil {
+			return err
+		}
+		if name == prev {
+			continue
+		}
+		if seen[name] {
+			return Refuse(CodeBadSection, "section %q comes back after another section, its fields must sit together", name)
+		}
+		got++
+		if got > MaxSections {
+			return Refuse(CodeFormFull, "the form carries %d sections, cap is %d", got, MaxSections)
+		}
+		seen[name] = true
+		prev = name
+	}
+	return nil
+}
+
+// checkSectionName applies the tab label shape: trimmed, 1 to MaxSection bytes
+// and no control character, because a tab is one row of text.
+func checkSectionName(name string) error {
+	if name == "" {
+		return Refuse(CodeBadSection, "a section name is blank")
+	}
+	if len(name) > MaxSection {
+		return Refuse(CodeBadSection, "section %q is %d bytes, cap is %d", name, len(name), MaxSection)
+	}
+	if !utf8.ValidString(name) {
+		return Refuse(CodeBadSection, "section %q is not valid UTF-8", name)
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return Refuse(CodeBadSection, "section %q has a control character %q", name, r)
 		}
 	}
 	return nil

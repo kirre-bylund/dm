@@ -1528,7 +1528,7 @@ A form asks the reader for input and gives the answer back as JSON. The caller s
 .PP
 dm form open --pane P --spec - reads the document on stdin and prints the id. dm form await <id> blocks to its bound and prints pending rather than blocking past it, so a caller loops on it. dm form answer <id> settles one without a hand. dm form close <id> drops it, idempotently. dm form list shows what the session holds, answered forms included.
 .PP
-The open body carries title, askedBy and fields. A field carries name, which is the answer's key and must be unique, kind, label, an optional value and whatever its kind takes. The answer carries values, one entry per field that carries one, and cancel when the reader declined. A note is never answered, an optional text or multi left blank is left out, and a colour always comes back.
+The open body carries title, askedBy and fields. A field carries name, which is the answer's key and must be unique, kind, label, an optional value, an optional section and whatever its kind takes. A section groups fields under a tab: name it on every field or on none, keep one section's fields together and draw eight sections at most. The answer stays one flat object keyed by field name, so a section never changes it. The answer carries values, one entry per field that carries one, and cancel when the reader declined. A note is never answered, an optional text or multi left blank is left out, and a colour always comes back.
 .PP
 The kinds. Every field also takes the keys listed after them.
 .TP
@@ -1556,7 +1556,7 @@ value #rrggbb, takes none, answers with #rrggbb.
 \fBnote\fP
 value none, takes text, answers with nothing, never focusable.
 .PP
-Every kind also takes: \fBname\fP (string), the answer's key, unique in the form, \fBkind\fP (string), one of the eight, \fBlabel\fP (string), what the reader sees; the name is never painted, \fBvalue\fP (varies), the declared default, checked against its own kind, \fBrequired\fP (boolean), graded on the answer, not on the open.
+Every kind also takes: \fBname\fP (string), the answer's key, unique in the form, \fBkind\fP (string), one of the eight, \fBlabel\fP (string), what the reader sees; the name is never painted, \fBvalue\fP (varies), the declared default, checked against its own kind, \fBrequired\fP (boolean), graded on the answer, not on the open, \fBsection\fP (string), the tab the field sits under; every field names one or none does.
 .PP
 Under --json each verb prints one object:
 .TP
@@ -1598,6 +1598,12 @@ two fields share a name
 .TP
 \fBunknown_kind\fP
 a kind outside the eight
+.TP
+\fBmissing_section\fP
+some fields name a section and others do not
+.TP
+\fBbad_section\fP
+a section name that breaks its shape, or one whose fields do not sit together
 .TP
 \fBunexpected_options\fP
 options on a kind that takes none

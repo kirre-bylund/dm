@@ -382,6 +382,9 @@ type FormField struct {
 	Step      *int         `json:"step,omitempty"`
 	Options   []FormOption `json:"options,omitempty"`
 	Text      string       `json:"text,omitempty"`
+	// Section is the tab the field sits under, empty when the form draws no
+	// tabs. It never reaches the answer.
+	Section string `json:"section,omitempty"`
 }
 
 // FormOption is one label a choice or a multi field offers. It is a bare

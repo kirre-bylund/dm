@@ -57,6 +57,7 @@ const (
 var formEscapeSeqs = []string{
 	"\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[Z",
 	"\x1b[3~", "\x1b[H", "\x1b[F", "\x1b[1~", "\x1b[4~",
+	"\x1b[5~", "\x1b[6~",
 }
 
 // formView is the open form float: the listed form it shows, the draft for each
@@ -81,6 +82,16 @@ type formView struct {
 	nums       []int
 	colours    []ui.Colour
 	colourNote []string
+
+	// secNames is one name per section in declaration order, one empty name
+	// when the form draws no strip. fieldSec is the section of every field and
+	// sec the one on screen. secFocus and secTop carry the focus and the scroll
+	// top each section had, so leaving one and coming back keeps its place.
+	secNames []string
+	fieldSec []int
+	sec      int
+	secFocus []int
+	secTop   []int
 
 	// top is the first content row on screen, note the status row: an answer in
 	// flight or a refusal's message. pending is true once an answer is on the
@@ -218,6 +229,7 @@ func (t *tui) closeFormFloat() {
 // refused here, as a note on the field, and the field starts from the first
 // theme accent: one bad default never fails the whole form.
 func (v *formView) reset(th theme.Theme) {
+	v.buildSections()
 	n := len(v.form.Fields)
 	v.texts = make([]ui.Input, n)
 	v.on = make([]bool, n)
@@ -264,10 +276,19 @@ func (v *formView) reset(th theme.Theme) {
 			v.colours[i], v.colourNote[i] = formColour(f, th)
 		}
 	}
-	v.focus = v.firstFocusable()
+	v.sec = 0
+	v.secFocus = make([]int, len(v.secNames))
+	for i := range v.secFocus {
+		v.secFocus[i] = -1
+	}
+	v.secTop = make([]int, len(v.secNames))
+	// The opening focus belongs to the section on screen. A section that
+	// holds only prose carries none, and its keys are the strip's.
+	v.focus = v.firstFocusableIn(v.sec)
 	v.top = 0
 	v.note = ""
 	v.pending = false
+	v.secFocus[v.sec] = v.focus
 }
 
 // formColour is one colour field's starting value: the declared #rrggbb, or the
@@ -336,6 +357,172 @@ func formClampInt(n int, f wire.FormField) int {
 	return n
 }
 
+// buildSections names the tabs in declaration order and maps every field to its
+// section. A form that names no section gets one empty name, so the rest of the
+// float walks and submits the way it always did and the painter draws no strip.
+// A hand-built snapshot that breaks the contiguity rule groups a repeated name
+// under its first tab; the store refuses such a form before it is listed.
+func (v *formView) buildSections() {
+	v.secNames = nil
+	v.fieldSec = make([]int, len(v.form.Fields))
+	for i, f := range v.form.Fields {
+		name := strings.TrimSpace(f.Section)
+		if name == "" {
+			if len(v.secNames) == 0 {
+				v.secNames = []string{""}
+			}
+			v.fieldSec[i] = 0
+			continue
+		}
+		at := -1
+		for j, n := range v.secNames {
+			if n == name {
+				at = j
+				break
+			}
+		}
+		if at < 0 {
+			v.secNames = append(v.secNames, name)
+			at = len(v.secNames) - 1
+		}
+		v.fieldSec[i] = at
+	}
+	if len(v.secNames) == 0 {
+		v.secNames = []string{""}
+	}
+}
+
+// hasStrip reports whether the form draws a tab strip. One section or none
+// paints no strip and takes no row.
+func (v *formView) hasStrip() bool { return len(v.secNames) > 1 }
+
+// stripRows is how many interior rows the strip takes above the fields.
+func (v *formView) stripRows() int {
+	if v.hasStrip() {
+		return 1
+	}
+	return 0
+}
+
+// strip is the painted tab strip and the cell span of every tab.
+func (v *formView) strip(th theme.Theme, width int) ([]segment.Seg, []stripSpan) {
+	tabs := make([]stripTab, len(v.secNames))
+	for i, name := range v.secNames {
+		tabs[i] = stripTab{label: name, active: i == v.sec}
+	}
+	return stripRow(th, width, tabs, stripOpts{count: stripCount(v.sec, len(tabs))})
+}
+
+// sectionBounds is the half-open field range of one section.
+func (v *formView) sectionBounds(s int) (int, int) {
+	start := -1
+	for i := range v.form.Fields {
+		if v.fieldSec[i] == s {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			return start, i
+		}
+	}
+	if start < 0 {
+		return 0, 0
+	}
+	return start, len(v.form.Fields)
+}
+
+// firstFocusableIn is the first field tab lands on inside one section, -1 when
+// the section has none.
+func (v *formView) firstFocusableIn(s int) int {
+	start, end := v.sectionBounds(s)
+	for i := start; i < end; i++ {
+		if v.focusable(i) {
+			return i
+		}
+	}
+	return -1
+}
+
+// lastFocusableIn is the field enter moves on from inside one section, -1 when
+// the section has none.
+func (v *formView) lastFocusableIn(s int) int {
+	start, end := v.sectionBounds(s)
+	for i := end - 1; i >= start; i-- {
+		if v.focusable(i) {
+			return i
+		}
+	}
+	return -1
+}
+
+// goSection puts one section on screen and restores its focus and scroll top.
+// A section with no focusable field carries no focus, so the reader sees its
+// prose and moves on with the strip.
+func (v *formView) goSection(s int) {
+	if s < 0 || s >= len(v.secNames) || s == v.sec {
+		return
+	}
+	v.secFocus[v.sec] = v.focus
+	v.secTop[v.sec] = v.top
+	v.sec = s
+	v.focus = v.secFocus[s]
+	if v.focus < 0 {
+		v.focus = v.firstFocusableIn(s)
+	}
+	v.top = v.secTop[s]
+	v.secFocus[s] = v.focus
+}
+
+// switchSection moves d sections and wraps, so pgup and pgdn walk the strip.
+func (v *formView) switchSection(d int) {
+	n := len(v.secNames)
+	if n < 2 {
+		return
+	}
+	v.goSection(((v.sec+d)%n + n) % n)
+}
+
+// nextSectionWithFocus is the next section enter may land on: the next one that
+// has a field to fill, -1 when none is left.
+func (v *formView) nextSectionWithFocus(s int) int {
+	for i := s + 1; i < len(v.secNames); i++ {
+		if v.firstFocusableIn(i) >= 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+// sectionWithFocus is the section tab lands on from s: the next one in the
+// direction d that has a field, wrapping the strip, -1 when the form holds no
+// field at all. It is how tab leaves a section that carries only prose.
+func (v *formView) sectionWithFocus(s, d int) int {
+	n := len(v.secNames)
+	if n < 2 || d == 0 {
+		return -1
+	}
+	for i := 1; i < n; i++ {
+		j := ((s+d*i)%n + n) % n
+		if v.firstFocusableIn(j) >= 0 {
+			return j
+		}
+	}
+	return -1
+}
+
+// focusAt puts the focus on one field and takes its section on screen, so a
+// refusal lands on the tab that carries the field.
+func (v *formView) focusAt(i int) {
+	if i < 0 || i >= len(v.form.Fields) {
+		return
+	}
+	v.goSection(v.fieldSec[i])
+	v.focus = i
+	v.secFocus[v.sec] = i
+}
+
 // focusable reports whether a field takes the focus. A note is prose, so it does
 // not.
 func (v *formView) focusable(i int) bool {
@@ -350,16 +537,6 @@ func (v *formView) focusable(i int) bool {
 	return false
 }
 
-// firstFocusable is the first field tab lands on, -1 when the form has none.
-func (v *formView) firstFocusable() int {
-	for i := range v.form.Fields {
-		if v.focusable(i) {
-			return i
-		}
-	}
-	return -1
-}
-
 // lastFocusable is the field enter submits from, -1 when the form has none.
 func (v *formView) lastFocusable() int {
 	for i := len(v.form.Fields) - 1; i >= 0; i-- {
@@ -370,17 +547,32 @@ func (v *formView) lastFocusable() int {
 	return -1
 }
 
-// stepFocus moves the focus d focusable fields, wrapping the way tab does. The
-// notes between two fields are stepped over, because they take no focus.
+// stepFocus moves the focus d focusable fields inside the section on screen,
+// wrapping the way tab does. The notes between two fields are stepped over,
+// because they take no focus.
 func (v *formView) stepFocus(d int) {
-	if v.focus < 0 || len(v.form.Fields) == 0 {
+	if len(v.form.Fields) == 0 {
 		return
 	}
-	n := len(v.form.Fields)
+	start, end := v.sectionBounds(v.sec)
+	if v.focus < 0 || v.focus < start || v.focus >= end {
+		// A section with no field to fill takes no keystroke of its own, so
+		// tab carries the reader to the next section that has one, wrapping
+		// the strip.
+		if s := v.sectionWithFocus(v.sec, d); s >= 0 {
+			v.goSection(s)
+		}
+		return
+	}
+	n := end - start
+	if n <= 0 {
+		return
+	}
 	for i := 1; i < n; i++ {
-		j := ((v.focus+d*i)%n + n) % n
+		j := start + (((v.focus-start)+d*i)%n+n)%n
 		if v.focusable(j) {
 			v.focus = j
+			v.secFocus[v.sec] = j
 			v.note = ""
 			return
 		}
@@ -549,7 +741,7 @@ func (v *formView) values() form.Values {
 func (v *formView) focusFieldNamed(msg string) {
 	for i, f := range v.form.Fields {
 		if v.focusable(i) && strings.Contains(msg, `"`+f.Name+`"`) {
-			v.focus = i
+			v.focusAt(i)
 			return
 		}
 	}
@@ -691,6 +883,10 @@ func (t *tui) formKey() bool {
 			v.arrow(0, -1)
 		case "\x1b[Z":
 			v.stepFocus(-1)
+		case "\x1b[5~":
+			v.switchSection(-1)
+		case "\x1b[6~":
+			v.switchSection(1)
 		case "\x1b[3~":
 			v.deleteRune()
 		case "\x1b[H", "\x1b[1~":
@@ -741,6 +937,8 @@ func (t *tui) formKey() bool {
 	if !ok {
 		return true
 	}
+	// Every printable rune belongs to the field, so a text answer holds a
+	// bracket like any other character. The strip moves on pgup and pgdn.
 	if r == ' ' {
 		// Space is a pick on a field that takes one and text in a text field.
 		if !v.focusable(v.focus) || v.form.Fields[v.focus].Kind == form.KindText {
@@ -793,17 +991,41 @@ func formEscapePending(buf []byte) bool {
 }
 
 // formEnter is the enter key: it takes a pick on a field that takes one, and
-// submits from the last focusable field. A form with no focusable field
-// submits, so a note-only form still closes.
+// submits from the last focusable field. In a form with a strip, enter on the
+// last field of a section moves to the next section that has a field, and enter
+// on the last field of the last section submits. A section that carries only
+// prose moves on with enter instead of submitting, unless it is the last one, so
+// the reader always reaches submit. A form with no focusable field submits, so a
+// note-only form still closes.
 func (t *tui) formEnter() {
 	v := t.form
 	if v == nil {
 		return
 	}
-	if v.focus >= 0 && v.focus != v.lastFocusable() {
+	if v.hasStrip() && !v.focusable(v.focus) {
+		// The section on screen carries no field to fill, so enter moves to the
+		// next section rather than submitting. On the last section, and only
+		// there, it submits.
+		if v.sec+1 < len(v.secNames) {
+			v.goSection(v.sec + 1)
+			t.formFit()
+			return
+		}
+		t.formSubmit()
+		return
+	}
+	last := v.lastFocusableIn(v.sec)
+	if v.focus >= 0 && v.focus != last {
 		switch v.form.Fields[v.focus].Kind {
 		case form.KindToggle, form.KindChoice, form.KindMulti:
 			v.pickRow()
+			t.formFit()
+			return
+		}
+	}
+	if v.focus >= 0 && v.focus == last {
+		if s := v.nextSectionWithFocus(v.sec); s >= 0 {
+			v.goSection(s)
 			t.formFit()
 			return
 		}
@@ -837,12 +1059,24 @@ func (t *tui) formMouse(ev mouseEvent) {
 	if x < r.X || x >= r.X+r.W || y < r.Y || y >= r.Y+r.H {
 		return
 	}
-	window := r.H - len(v.tailLines(t.theme(), r.W))
 	row := y - r.Y
+	if v.hasStrip() && row == 0 {
+		// A click on the strip lands on that section.
+		_, spans := v.strip(t.theme(), r.W)
+		if s := stripHit(spans, x-r.X); s >= 0 {
+			// The section on screen decides the height, so the click refits the
+			// box the way pgup, pgdn and enter do.
+			v.goSection(s)
+			t.formFit()
+		}
+		return
+	}
+	row -= v.stripRows()
+	window := r.H - len(v.tailLines(t.theme(), r.W)) - v.stripRows()
 	if window < 0 || row < 0 || row >= window {
 		return
 	}
-	lines := v.lines(t.theme(), r.W)
+	lines := v.sectionLines(t.theme(), r.W)
 	at := v.top + row
 	if at < 0 || at >= len(lines) {
 		return
@@ -851,7 +1085,7 @@ func (t *tui) formMouse(ev mouseEvent) {
 	if !v.focusable(ln.field) {
 		return
 	}
-	v.focus = ln.field
+	v.focusAt(ln.field)
 	v.note = ""
 	switch {
 	case ln.option >= 0 && v.form.Fields[ln.field].Kind == form.KindChoice:
@@ -900,7 +1134,7 @@ func (v *formView) fit(snap *wire.Snapshot, th theme.Theme) {
 // needHeight is the interior the float asks for: the field rows and the tail,
 // never below the floor.
 func (v *formView) needHeight(th theme.Theme, width int) int {
-	n := len(v.lines(th, width)) + len(v.tailLines(th, width))
+	n := len(v.sectionLines(th, width)) + len(v.tailLines(th, width)) + v.stripRows()
 	if n < formMinRows {
 		n = formMinRows
 	}
@@ -926,6 +1160,9 @@ func (v *formView) hint() *hintbar.Bar {
 		{Keys: []string{"j/k"}, Label: "move"},
 		{Keys: []string{"h/l"}, Label: "edit"},
 		{Keys: []string{"space"}, Label: "pick"},
+	}
+	if v.hasStrip() {
+		hints = append(hints, hintbar.Hint{Keys: []string{"pgup", "pgdn"}, Label: "section"})
 	}
 	if v.readOnly || v.noSubmit {
 		// A local form always closes on esc, so the only exit stays on the bar.
@@ -981,10 +1218,13 @@ func formLabel(f wire.FormField) string {
 	return f.Name
 }
 
-// lines is every field row in declaration order, one block per field.
-func (v *formView) lines(th theme.Theme, width int) []formLine {
+// sectionLines is every field row of the section on screen, in declaration
+// order, one block per field. The strip is tabs and not a focus jump, so a
+// section paints its own rows and never a neighbour's.
+func (v *formView) sectionLines(th theme.Theme, width int) []formLine {
+	start, end := v.sectionBounds(v.sec)
 	var out []formLine
-	for i := range v.form.Fields {
+	for i := start; i < end; i++ {
 		out = append(out, v.fieldLines(th, width, i)...)
 	}
 	return out
@@ -1258,9 +1498,15 @@ func (v *formView) paint(b *bytes.Buffer, r layout.Rect, th theme.Theme) {
 	if r.W < 1 || r.H < 1 {
 		return
 	}
-	lines := v.lines(th, r.W)
+	top := r.Y
+	if v.hasStrip() {
+		segs, _ := v.strip(th, r.W)
+		paintLine(b, askLine{segs: segs, choice: -1, bg: th.Palette.RailFocusBG}, r.X, r.Y, r.W)
+		top++
+	}
+	lines := v.sectionLines(th, r.W)
 	tail := v.tailLines(th, r.W)
-	window := r.H - len(tail)
+	window := r.H - len(tail) - v.stripRows()
 	if window < 0 {
 		window = 0
 	}
@@ -1269,7 +1515,7 @@ func (v *formView) paint(b *bytes.Buffer, r layout.Rect, th theme.Theme) {
 	for i := 0; i < window && v.top+i < len(lines); i++ {
 		ln := lines[v.top+i]
 		if ln.colour == nil {
-			v.paintRow(b, ln, r.X, r.Y+i, r.W, th)
+			v.paintRow(b, ln, r.X, top+i, r.W, th)
 			continue
 		}
 		// The block writes its own rows, so it is painted once, from its first
@@ -1278,10 +1524,10 @@ func (v *formView) paint(b *bytes.Buffer, r layout.Rect, th theme.Theme) {
 			continue
 		}
 		painted[ln.field] = true
-		v.paintColour(b, ln, r.X, r.Y+i-ln.colourRow, r.W, th)
+		v.paintColour(b, ln, r.X, top+i-ln.colourRow, r.W, th)
 	}
 	for i, ln := range tail {
-		if at := r.Y + window + i; at < r.Y+r.H {
+		if at := top + window + i; at < r.Y+r.H {
 			paintLine(b, askLine{segs: ln.segs, choice: -1, bg: ln.bg}, r.X, at, r.W)
 		}
 	}

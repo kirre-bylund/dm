@@ -218,8 +218,8 @@ func (s *server) pushFormLocked() {
 }
 
 // scrubFields returns a copy of fields with every operator-visible string
-// scrubbed: the label, the note text, each option label and the string content
-// of a declared default. The copy is what enters the store, so the request's own
+// scrubbed: the label, the section name, the note text, each option label and
+// the string content of a declared default. The copy is what enters the store, so the request's own
 // slices are never aliased into state. A nil option list stays nil; an empty
 // list stays empty. A field name is a key the answer is written under, the way
 // a tool call id is for ask, and is not text.
@@ -231,6 +231,7 @@ func scrubFields(fields []form.Field, needles [][]byte) []form.Field {
 	for i, f := range fields {
 		out[i] = f
 		out[i].Label = secrets.RedactText(f.Label, needles)
+		out[i].Section = secrets.RedactText(f.Section, needles)
 		out[i].Text = secrets.RedactText(f.Text, needles)
 		out[i].Value = scrubValue(f.Value, needles)
 		if f.Options == nil {
@@ -310,7 +311,7 @@ func wireFields(fields []form.Field) []wire.FormField {
 			Name: f.Name, Kind: f.Kind, Label: f.Label, Value: f.Value,
 			Required: f.Required, MaxLength: f.MaxLength, Min: f.Min,
 			Max: f.Max, Step: f.Step, Options: wireFormOptions(f.Options),
-			Text: f.Text,
+			Text: f.Text, Section: f.Section,
 		}
 	}
 	return out

@@ -97,9 +97,9 @@ A form asks the reader for input and gives the answer back as JSON. The caller s
 | `colour` | #rrggbb | none | #rrggbb |
 | `note` | none | text | nothing, never focusable |
 
-The open body carries title, askedBy and fields. A field carries name, which is the answer's key and must be unique, kind, label, an optional value and whatever its kind takes. The answer carries values, one entry per field that carries one, and cancel when the reader declined. A note is never answered, an optional text or multi left blank is left out, and a colour always comes back.
+The open body carries title, askedBy and fields. A field carries name, which is the answer's key and must be unique, kind, label, an optional value, an optional section and whatever its kind takes. A section groups fields under a tab: name it on every field or on none, keep one section's fields together and draw eight sections at most. The answer stays one flat object keyed by field name, so a section never changes it. The answer carries values, one entry per field that carries one, and cancel when the reader declined. A note is never answered, an optional text or multi left blank is left out, and a colour always comes back.
 
-Under `--json`: `dm form open` {"id":"f1"}; `dm form list` {"forms":[{...}]}; `dm form await` {"pending":true} or {"answer":{"at":"...","values":{...}}}; `dm form answer` {"at":"...","values":{...}}; `dm form close` {"closed":true}. Refusal codes: `no_asked_by`, `invalid_payload`, `duplicate_field`, `unknown_kind`, `unexpected_options`, `missing_option`, `single_option`, `bad_type`, `bad_value`, `unknown_field`, `form_full`, `exists`, `not_found`.
+Under `--json`: `dm form open` {"id":"f1"}; `dm form list` {"forms":[{...}]}; `dm form await` {"pending":true} or {"answer":{"at":"...","values":{...}}}; `dm form answer` {"at":"...","values":{...}}; `dm form close` {"closed":true}. Refusal codes: `no_asked_by`, `invalid_payload`, `duplicate_field`, `unknown_kind`, `missing_section`, `bad_section`, `unexpected_options`, `missing_option`, `single_option`, `bad_type`, `bad_value`, `unknown_field`, `form_full`, `exists`, `not_found`.
 
 ## Actions: `dm exec`
 

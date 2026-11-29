@@ -90,7 +90,7 @@ func formAnswerReq(t *testing.T, m wire.Msg) form.AnswerReq {
 func formRowOf(t *testing.T, tu *tui, field int) int {
 	t.Helper()
 	v := tu.form
-	for i, ln := range v.lines(theme.DefaultTheme(), v.float.Rect.W) {
+	for i, ln := range v.sectionLines(theme.DefaultTheme(), v.float.Rect.W) {
 		if ln.field == field {
 			return i
 		}
@@ -280,7 +280,7 @@ func TestFormMousePressPicks(t *testing.T) {
 		t.Helper()
 		v := tu.form
 		row := -1
-		for i, ln := range v.lines(theme.DefaultTheme(), v.float.Rect.W) {
+		for i, ln := range v.sectionLines(theme.DefaultTheme(), v.float.Rect.W) {
 			if ln.field == field && ln.option == option {
 				row = i
 				break
@@ -452,7 +452,7 @@ func formScreen(t *testing.T, tu *tui) *vt.Term {
 func formColourRect(t *testing.T, tu *tui) (layout.Rect, *ui.Colour) {
 	t.Helper()
 	v := tu.form
-	lines := v.lines(theme.DefaultTheme(), v.float.Rect.W)
+	lines := v.sectionLines(theme.DefaultTheme(), v.float.Rect.W)
 	for i, ln := range lines {
 		if ln.colour == nil || ln.colourRow != 1 {
 			continue

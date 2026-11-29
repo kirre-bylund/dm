@@ -54,9 +54,10 @@ func settingsFieldLabels(v *formView) []string {
 	return names
 }
 
-// TestSettingsFieldListAndOpeningValues proves the surface declares the seven
-// settings in order, that each opens on the value the running config holds, and
-// that the theme list is built-in then the theme files beside the config, sorted.
+// TestSettingsFieldListAndOpeningValues proves the surface declares the nine
+// settings in order across its two sections, that each opens on the value the
+// running config holds, and that the theme list is built-in then the theme files
+// beside the config, sorted.
 func TestSettingsFieldListAndOpeningValues(t *testing.T) {
 	path := settingsConfigPath(t, `prefix "ctrl+b"
 dashboard-layout "full"
@@ -88,8 +89,8 @@ padding 3
 		t.Fatal("the settings float did not open as a local form")
 	}
 	want := []string{
-		"theme", "dashboard-layout", "dashboard-peek", "glyphs",
-		"default-fold", "float-shadow", "padding",
+		"theme", "glyphs", "float-shadow", "padding", "dashboard-preview",
+		"dashboard-layout", "dashboard-peek", "default-fold", "palette-rows",
 	}
 	if got := settingsFieldLabels(v); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("fields = %v, want %v", got, want)
@@ -125,20 +126,81 @@ padding 3
 	if got := v.nums[settingsPadding]; got != 2 {
 		t.Errorf("padding opens on %d, want the snapshot's 2", got)
 	}
-	if len(v.form.Fields) != 7 {
-		t.Errorf("the form carries %d fields, want 7 and no save note", len(v.form.Fields))
+	if got := v.nums[settingsPreview]; got != cfg.DashboardPreview() {
+		t.Errorf("dashboard-preview opens on %d, want the config's %d", got, cfg.DashboardPreview())
+	}
+	if got := v.nums[settingsPaletteRows]; got != cfg.PaletteRows() {
+		t.Errorf("palette-rows opens on %d, want the config's %d", got, cfg.PaletteRows())
+	}
+	if len(v.form.Fields) != 9 {
+		t.Errorf("the form carries %d fields, want 9 and no save note", len(v.form.Fields))
+	}
+	// The surface splits into two tabs, and every field names one.
+	if !v.hasStrip() || len(v.secNames) != 2 {
+		t.Fatalf("sections = %v, want the Display and Layout tabs", v.secNames)
+	}
+	if got := []string{v.secNames[0], v.secNames[1]}; got[0] != "Display" || got[1] != "Layout" {
+		t.Errorf("sections = %v, want Display then Layout", got)
+	}
+	for i, f := range v.form.Fields {
+		if f.Section == "" {
+			t.Errorf("field %q names no section", f.Name)
+		}
+		if v.fieldSec[i] != 0 && v.fieldSec[i] != 1 {
+			t.Errorf("field %q landed in section %d", f.Name, v.fieldSec[i])
+		}
 	}
 	for _, want := range []string{"Settings", "dm"} {
 		if !strings.Contains(v.float.Title, want) {
 			t.Errorf("border = %q, want %q in it", v.float.Title, want)
 		}
 	}
+	// The float paints the section on screen and no other, so Display's fields
+	// stand alone until the reader moves the strip.
 	screen := formScreenText(t, tu)
-	for _, want := range []string{"theme", "dashboard-layout", "built-in", "padding"} {
+	for _, want := range []string{"Display", "Layout", "theme", "padding", "built-in"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("the painted float does not name %q:\n%s", want, screen)
 		}
 	}
+	for _, unwanted := range []string{"dashboard-layout", "palette-rows"} {
+		if strings.Contains(screen, unwanted) {
+			t.Errorf("the Display tab paints Layout's field %q:\n%s", unwanted, screen)
+		}
+	}
+	v.goSection(1)
+	layout := formScreenText(t, tu)
+	for _, want := range []string{"dashboard-layout", "palette-rows", "Layout"} {
+		if !strings.Contains(layout, want) {
+			t.Errorf("the Layout tab does not name %q:\n%s", want, layout)
+		}
+	}
+	if strings.Contains(layout, "float-shadow") {
+		t.Errorf("the Layout tab paints Display's field:\n%s", layout)
+	}
+}
+
+// TestSettingsPaletteRowsKeepsTheValueInForce proves the field carries no upper
+// bound of its own: the config node has none, so a config of 60 opens on 60 and
+// a submit that moved nothing leaves the file alone instead of writing a cap.
+func TestSettingsPaletteRowsKeepsTheValueInForce(t *testing.T) {
+	src := "prefix \"ctrl+b\"\npalette-rows 60\n"
+	path := settingsConfigPath(t, src)
+	tu, got := settingsTUI(t, path, 0)
+	v := tu.form
+	if got := v.nums[settingsPaletteRows]; got != 60 {
+		t.Fatalf("palette-rows opens on %d, want the config's 60", got)
+	}
+	v.focusAt(v.lastFocusable())
+	feed(tu, "\r")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != src {
+		t.Fatalf("an untouched submit rewrote config.kdl:\n%s", body)
+	}
+	testutil.NoMsg(t, got)
 }
 
 // TestSettingsSubmitWritesAndReloads proves enter on the last field patches
@@ -156,7 +218,7 @@ padding 0
 	v := tu.form
 	v.pick[settingsLayout] = 1 // full
 	v.nums[settingsPadding] = 2
-	v.focus = v.lastFocusable()
+	v.focusAt(v.lastFocusable())
 	feed(tu, "\r")
 
 	body, err := os.ReadFile(path)
@@ -203,7 +265,7 @@ func TestSettingsRefusalKeepsTheFloat(t *testing.T) {
 	tu, _ := settingsTUI(t, path, 0)
 	v := tu.form
 	v.nums[settingsPadding] = 2
-	v.focus = v.lastFocusable()
+	v.focusAt(v.lastFocusable())
 	feed(tu, "\r")
 
 	body, err := os.ReadFile(path)
@@ -423,7 +485,7 @@ func TestSettingsRefusesABrokenTheme(t *testing.T) {
 	v := tu.form
 	v.pick[settingsTheme] = 1 // broken
 	v.nums[settingsPadding] = 2
-	v.focus = v.lastFocusable()
+	v.focusAt(v.lastFocusable())
 	feed(tu, "\r")
 
 	body, err := os.ReadFile(path)
@@ -471,7 +533,7 @@ func TestSettingsUntouchedSubmitWritesNothing(t *testing.T) {
 	}
 	tu.snap.Pad = 4
 	tu.snap.FoldKnown, tu.snap.Fold = true, false
-	tu.form.focus = tu.form.lastFocusable()
+	tu.form.focusAt(tu.form.lastFocusable())
 	feed(tu, "\r")
 
 	body, err := os.ReadFile(path)
@@ -510,7 +572,7 @@ func TestSettingsSubmitWritesOnlyMovedFields(t *testing.T) {
 	tu.snap.FoldKnown, tu.snap.Fold = true, false
 	// The reader moves glyphs, nothing else.
 	tu.form.pick[settingsGlyphs] = 2 // unicode
-	tu.form.focus = tu.form.lastFocusable()
+	tu.form.focusAt(tu.form.lastFocusable())
 	feed(tu, "\r")
 
 	body, err := os.ReadFile(path)
@@ -543,5 +605,31 @@ func TestSettingsFloatRefitsOnASnapshot(t *testing.T) {
 	}
 	if got := settingsChoice(tu.form, settingsGlyphs, ""); got != "nerd" {
 		t.Fatalf("the draft moved to %q after a snapshot, want the reader's nerd", got)
+	}
+}
+
+// TestSettingsWritesAFieldFromTheSectionTheReaderLeft proves the submit reads
+// the whole form and not the tab on screen: a field moved on Display still
+// writes after the reader moves to Layout.
+func TestSettingsWritesAFieldFromTheSectionTheReaderLeft(t *testing.T) {
+	path := settingsConfigPath(t, "prefix \"ctrl+b\"\npadding 0\npalette-rows 10\n")
+	tu, _ := settingsTUI(t, path, 0)
+	v := tu.form
+	v.nums[settingsPadding] = 3 // Display
+	feed(tu, "\x1b[6~")
+	if v.sec != 1 {
+		t.Fatalf("section = %d, want the Layout tab", v.sec)
+	}
+	v.nums[settingsPaletteRows] = 20
+	v.focus = v.lastFocusableIn(v.sec)
+	feed(tu, "\r")
+
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "prefix \"ctrl+b\"\npadding 3\npalette-rows 20\n"
+	if string(body) != want {
+		t.Fatalf("config.kdl =\n%s\nwant\n%s", body, want)
 	}
 }

@@ -59,6 +59,7 @@ Every field takes these, whatever its kind.
 | `label` | string | what the reader sees; the name is never painted |
 | `value` | varies | the declared default, checked against its own kind |
 | `required` | boolean | graded on the answer, not on the open |
+| `section` | string | the tab the field sits under; every field names one or none does |
 
 ### `text`
 
@@ -152,6 +153,54 @@ Static prose. It carries no value, answers nothing and is never focusable.
  "text": "Locked and beta builds still ask for a version."}
 ```
 
+## Sections
+
+A `section` groups fields under a tab. The float paints one tab per section in
+declaration order and shows one section's fields at a time: the active section
+paints its own rows, its own height and its own scroll window, and never a
+neighbour's.
+
+- Name a section on every field or on none. A form that names some and not
+  others is refused as `missing_section`.
+- Keep one section's fields together in declaration order. A name that comes
+  back after another section is refused as `bad_section`.
+- A section name is trimmed, 1 to 32 bytes and free of control characters.
+- One form draws at most eight sections. A ninth is refused as `form_full`.
+
+```json
+{"name": "host", "kind": "text", "label": "Host",
+ "value": "staging.example.com", "section": "Server"}
+```
+
+The strip is up only when the form has two or more sections. One section or none
+paints the form with no strip and no extra row.
+
+The count keeps the right edge of the strip first. When the row is too short for
+every tab, the labels shrink with an ellipsis, and when even the shortest label
+does not fit, the strip paints a window of tabs around the active one with an
+edge mark on each side that has a hidden tab. A hidden tab is never silently
+unpainted, and a click lands on the tab it is painted over.
+
+Keys on a form with a strip:
+
+| key | what it does |
+| --- | --- |
+| `pgup` `pgdn` | the previous and next section, wrapping at either end |
+| `tab` `shift-tab` | the next and previous field inside the current section, wrapping inside it; from a section with no field, on to the next section that has one |
+| `enter` | on the last field of a section that is not the last, the next section; on a section with no field that is not the last, the next section; on the last section, submit |
+
+Every printable key belongs to the focused field, so a text answer may hold a
+bracket like any other character.
+
+A section that carries only a note is legal. It takes no focus, and it opens on
+its prose. A click on a tab lands on that section. A refusal that names a field
+switches to that field's section as well as focusing the field.
+
+A section never reaches the answer. `values` is still one flat object keyed by
+field name, so a form that gains tabs answers the way it did before.
+
+`examples/form/sections.json` carries two sections.
+
 ## The answer
 
 | key | type | what it is |
@@ -209,6 +258,8 @@ message names the field when it can.
 | `invalid_payload` | the body does not parse, or a field shape is wrong |
 | `duplicate_field` | two fields share a name |
 | `unknown_kind` | a kind outside the eight |
+| `missing_section` | some fields name a section and others do not |
+| `bad_section` | a section name that breaks its shape, or one whose fields do not sit together |
 | `unexpected_options` | options on a kind that takes none |
 | `missing_option` | a choice or a multi with no options |
 | `single_option` | a choice with one label, which is a toggle |
@@ -221,9 +272,10 @@ message names the field when it can.
 
 ## What it cannot do
 
-The vocabulary is flat. One block per field, sixty-four fields at most, no nested
-groups, no repeating rows and no cross-field rules. A form that needs "a list of
-the runs, each with a name and a flag" is not this shape yet.
+The vocabulary is flat. One block per field, sixty-four fields at most, eight
+sections, no nested groups, no repeating rows and no cross-field rules. A form
+that needs "a list of the runs, each with a name and a flag" is not this shape
+yet.
 
 The draft does not survive a detach, and the store is bounded: sixty-four listed
 forms, one hundred kilobytes of field text.
@@ -238,7 +290,8 @@ be clicked. The floating pane gets every event.
   than a value.
 - PLUGINS.md carries the contract a program that asks follows, and the session
   it runs in.
-- `examples/form/kitchen-sink.json` carries a field of every kind.
+- `examples/form/kitchen-sink.json` carries a field of every kind, and
+  `examples/form/sections.json` carries two sections.
 - The [demos page](../demos.md) plays a recorded session of the whole flow.
 - `dm man` and `dm llms` carry the same contract beside the verbs, and `dm html`
   renders it as a page.

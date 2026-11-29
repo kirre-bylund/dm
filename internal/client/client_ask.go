@@ -980,37 +980,25 @@ func (v *askView) headBand(header string, width int, th theme.Theme) []segment.S
 
 // tabRow is the tab strip: one tab per question, the active one pointed at and
 // an answered one filled, with the count at the right edge, so a form's
-// progress reads at a glance.
+// progress reads at a glance. The strip painter is shared with the form float.
 func (v *askView) tabRow(th theme.Theme, width int) []segment.Seg {
-	p := th.Palette
-	band := func(s string, fg theme.RGB, bold bool) segment.Seg {
-		return segment.Seg{Text: s, FG: fg, BG: p.RailFocusBG, Bold: bold}
-	}
-	segs := []segment.Seg{band(" ", p.RailBG, false)}
+	tabs := make([]stripTab, len(v.ask.Questions))
 	for i, q := range v.ask.Questions {
 		name := q.Header
 		if name == "" {
 			name = fmt.Sprintf("Q%d", i+1)
 		}
-		fg := p.RailDim
-		point, fill := " ", " "
-		if i == v.q {
-			fg, point = p.BarAccent, th.Glyphs.ActiveMark
+		tabs[i] = stripTab{
+			label:    fmt.Sprintf("%d %s", i+1, name),
+			active:   i == v.q,
+			answered: v.answered(i),
 		}
-		if v.answered(i) {
-			fill = th.Glyphs.Dirty
-		}
-		segs = append(segs,
-			band(point, fg, i == v.q),
-			band(fill, p.RailText, false),
-			band(fmt.Sprintf("%d %s  ", i+1, name), fg, i == v.q),
-		)
 	}
-	count := fmt.Sprintf("%d of %d", v.q+1, len(v.ask.Questions))
-	if pad := width - segment.SegCells(segs) - cells.Cells(count) - 1; pad > 0 {
-		segs = append(segs, band(strings.Repeat(" ", pad), p.RailBG, false))
-	}
-	return append(segs, band(count+" ", p.RailDim, false))
+	segs, _ := stripRow(th, width, tabs, stripOpts{
+		answered: true,
+		count:    stripCount(v.q, len(tabs)),
+	})
+	return segs
 }
 
 // ruleRow is one hairline across the interior, one cell clear of each border.

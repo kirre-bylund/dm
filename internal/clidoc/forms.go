@@ -24,7 +24,10 @@ const FormsFlow = "dm form open --pane P --spec - reads the document on stdin an
 // FormsPayload is the shape of the two documents.
 const FormsPayload = "The open body carries title, askedBy and fields. " +
 	"A field carries name, which is the answer's key and must be unique, kind, label, " +
-	"an optional value and whatever its kind takes. " +
+	"an optional value, an optional section and whatever its kind takes. " +
+	"A section groups fields under a tab: name it on every field or on none, keep one " +
+	"section's fields together and draw eight sections at most. The answer stays one " +
+	"flat object keyed by field name, so a section never changes it. " +
 	"The answer carries values, one entry per field that carries one, and cancel when the " +
 	"reader declined. A note is never answered, an optional text or multi left blank is left " +
 	"out, and a colour always comes back."
@@ -65,6 +68,7 @@ var formFieldKeys = []formField{
 	{"label", "string", "what the reader sees; the name is never painted"},
 	{"value", "varies", "the declared default, checked against its own kind"},
 	{"required", "boolean", "graded on the answer, not on the open"},
+	{"section", "string", "the tab the field sits under; every field names one or none does"},
 }
 
 // formJSON is one row of the shapes a verb prints under --json.
@@ -93,6 +97,8 @@ var formCodes = []formCode{
 	{form.CodeInvalidPayload, "the body does not parse, or a field shape is wrong"},
 	{form.CodeDuplicateField, "two fields share a name"},
 	{form.CodeUnknownKind, "a kind outside the eight"},
+	{form.CodeMissingSection, "some fields name a section and others do not"},
+	{form.CodeBadSection, "a section name that breaks its shape, or one whose fields do not sit together"},
 	{form.CodeUnexpectedOptions, "options on a kind that takes none"},
 	{form.CodeMissingOption, "a choice or a multi with no options"},
 	{form.CodeSingleOption, "a choice with one label, which is a toggle"},

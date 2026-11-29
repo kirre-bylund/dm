@@ -122,6 +122,93 @@ func TestFormPageRenders(t *testing.T) {
 	}
 }
 
+// formFieldKeyNames is the shared key list the pages must document. It is
+// written here, apart from the table the pages render, so a row deleted from the
+// table fails instead of leaving every check green.
+var formFieldKeyNames = []string{"name", "kind", "label", "value", "required", "section"}
+
+// TestFormPageNamesEveryFieldKey: every shared field key has a row and both
+// pages carry it, so a caller finds the key where it looks. The anchor is the
+// row's description and type, never the bare key name: the payload prose already
+// says "section", so a name alone leaves the test green with the row deleted.
+func TestFormPageNamesEveryFieldKey(t *testing.T) {
+	t.Parallel()
+	pages := map[string]struct {
+		page string
+		text func(string) string
+	}{
+		"the man page":  {ManPage(), roffEscape},
+		"the HTML page": {HTMLPage(), htmlEscape},
+	}
+	rows := make(map[string]formField, len(formFieldKeys))
+	for _, f := range formFieldKeys {
+		rows[f.name] = f
+	}
+	for _, want := range formFieldKeyNames {
+		f, ok := rows[want]
+		if !ok {
+			t.Errorf("the field key table has no row for %q", want)
+			continue
+		}
+		for name, p := range pages {
+			if !strings.Contains(p.page, p.text(f.desc)) {
+				t.Errorf("%s has no row for field key %q: %q is missing", name, f.name, f.desc)
+			}
+			if !strings.Contains(p.page, p.text(f.typ)) {
+				t.Errorf("%s has no type for field key %q: %q is missing", name, f.name, f.typ)
+			}
+		}
+	}
+}
+
+// TestFormFieldKeyDescriptionsStayDistinct proves the anchor above keeps its
+// grip: a description in the shared prose, or one row sharing another's
+// description, would let a missing row pass.
+func TestFormFieldKeyDescriptionsStayDistinct(t *testing.T) {
+	t.Parallel()
+	prose := FormsIntro + FormsFlow + FormsPayload
+	seen := map[string]string{}
+	for _, f := range formFieldKeys {
+		if strings.Contains(prose, f.desc) {
+			t.Errorf("the prose carries the row description %q, so it anchors nothing", f.desc)
+		}
+		if other, ok := seen[f.desc]; ok {
+			t.Errorf("field keys %q and %q share the description %q", other, f.name, f.desc)
+		}
+		seen[f.desc] = f.name
+	}
+}
+
+// TestFormSectionsExample: the example the page names parses, validates and
+// carries two sections, so a caller can copy a working document.
+func TestFormSectionsExample(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../examples/form/sections.json")
+	if err != nil {
+		t.Fatalf("read the sections example: %v", err)
+	}
+	req, err := form.ParseOpen(raw)
+	if err != nil {
+		t.Fatalf("ParseOpen: %v", err)
+	}
+	var names []string
+	for _, f := range req.Fields {
+		if len(names) == 0 || names[len(names)-1] != f.Section {
+			names = append(names, f.Section)
+		}
+	}
+	if len(names) != 2 || names[0] != "Server" || names[1] != "Job" {
+		t.Fatalf("the example carries sections %v, want Server then Job", names)
+	}
+	page, err := os.ReadFile("../../docs/guide/forms.md")
+	if err != nil {
+		t.Fatalf("read docs/guide/forms.md: %v", err)
+	}
+	if !strings.Contains(string(page), "examples/form/sections.json") {
+		t.Error("docs/guide/forms.md does not name the sections example")
+	}
+}
+
 // TestFormsPageNamesEveryKindAndCode: docs/guide/forms.md is the page a caller reads
 // before writing a document, so it cannot rot behind the package either. The
 // page is prose, not a table, but the same rule holds: a kind or a code that

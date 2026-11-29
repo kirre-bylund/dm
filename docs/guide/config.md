@@ -62,18 +62,26 @@ page.
 Press the prefix, then `,`. The settings form opens over the focused pane and
 shows the values the running config holds.
 
-| setting | values |
-| --- | --- |
-| `theme` | built-in, then every theme file beside the config; built-in removes the node |
-| `dashboard-layout` | `float`, `full` |
-| `dashboard-peek` | `down`, `right` |
-| `glyphs` | `auto`, `ascii`, `unicode`, `nerd` |
-| `default-fold` | `unfold`, `fold` |
-| `float-shadow` | off, on |
-| `padding` | 0 to 4 |
+The form has two tabs. A tab is a section of the same form, so the two tabs
+share one submit and one answer, and only the tab on screen paints its fields.
+`pgup` and `pgdn` move between the tabs, `tab` walks the fields of the tab on
+screen, and `enter` on the last field of Display moves to Layout.
 
-Enter on the last setting writes the nodes whose value changed, saves
-`config.kdl` and reloads it. Esc writes nothing. A read-only client, and a client
+| tab | setting | values |
+| --- | --- | --- |
+| Display | `theme` | built-in, then every theme file beside the config; built-in removes the node |
+| Display | `glyphs` | `auto`, `ascii`, `unicode`, `nerd` |
+| Display | `float-shadow` | off, on |
+| Display | `padding` | 0 to 4 |
+| Display | `dashboard-preview` | 0 to 100 |
+| Layout | `dashboard-layout` | `float`, `full` |
+| Layout | `dashboard-peek` | `down`, `right` |
+| Layout | `default-fold` | `unfold`, `fold` |
+| Layout | `palette-rows` | an integer of at least 1 |
+
+Enter on the last setting of Layout writes the nodes whose value changed, saves
+`config.kdl` and reloads it. A field moved on Display still writes after the
+reader moves to Layout. Esc writes nothing. A read-only client, and a client
 with no config file to write, shows the values and offers no submit.
 
 ## A command block

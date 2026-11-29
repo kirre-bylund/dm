@@ -1,0 +1,57 @@
+{
+  "title": "Deploy",
+  "askedBy": "deploy script",
+  "fields": [
+    {
+      "name": "host",
+      "kind": "text",
+      "label": "Host",
+      "value": "staging.example.com",
+      "required": true,
+      "maxLength": 120,
+      "section": "Server"
+    },
+    {
+      "name": "port",
+      "kind": "number",
+      "label": "Port",
+      "value": 443,
+      "min": 1,
+      "max": 65535,
+      "section": "Server"
+    },
+    {
+      "name": "tls",
+      "kind": "toggle",
+      "label": "TLS",
+      "value": true,
+      "section": "Server"
+    },
+    {
+      "name": "job",
+      "kind": "text",
+      "label": "Job",
+      "value": "build",
+      "required": true,
+      "maxLength": 32,
+      "section": "Job"
+    },
+    {
+      "name": "mode",
+      "kind": "choice",
+      "label": "Mode",
+      "options": ["build", "test", "deploy"],
+      "value": "build",
+      "section": "Job"
+    },
+    {
+      "name": "retries",
+      "kind": "number",
+      "label": "Retries",
+      "value": 2,
+      "min": 0,
+      "max": 10,
+      "section": "Job"
+    }
+  ]
+}
