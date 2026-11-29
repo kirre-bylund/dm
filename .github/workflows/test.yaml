@@ -1,0 +1,85 @@
+# Run the test suite on every push to main and every pull request.
+#
+# The suite is the gate: the release workflow only builds and stamps, so a
+# broken package reaches a tag unless this job runs first. The opt-in gates stay
+# out: DM_ESCTEST fetches esctest2 (GPL-2.0, minutes), DM_QRSCAN shells out to
+# zbarimg, and both are a local tool, not a build dependency.
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per ref. A new push cancels the run it supersedes, because a result
+# for an older tree says nothing about the branch.
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The tree is formatted or it is not. A diff here names the files, which
+      # is what a reader needs to fix it.
+      - name: gofmt
+        run: |
+          set -euo pipefail
+          out="$(gofmt -l . | grep -v '^out/' || true)"
+          if [ -n "$out" ]; then
+            echo "::error::gofmt would change:"
+            echo "$out"
+            exit 1
+          fi
+
+      - name: vet
+        run: go vet ./...
+
+      # -count=1 defeats a cached result, so the job proves the tree it just
+      # checked out. The suite builds its own dm binary and drives it over a
+      # pty, so it needs no install step.
+      - name: test
+        run: go test -count=1 ./...
+
+  # The release matrix cross-compiles four targets on a tag. This catches a
+  # build that only fails off the runner's own platform, before a tag does.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: go build ./...
