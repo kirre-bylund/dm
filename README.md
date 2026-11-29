@@ -1,5 +1,7 @@
 # dm
 
+[![test](https://github.com/ladydascalie/dm/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/ladydascalie/dm/actions/workflows/test.yaml)
+
 dm is a terminal multiplexer whose panes outlive the server. Read this page to
 install dm, drive a session, and find the command for each surface.
 
