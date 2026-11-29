@@ -311,7 +311,7 @@ A `close` frame whose `Msg` is `wire.CloseRestart` is the exception: the server 
 
 The alternate screen is not left across the exec: the terminal keeps its own saved screen, the resumed client clears the screen it inherits and draws on it (`RunResumed`, `internal/client/client_model.go#RunResumed`), and the exit that ends the session is the one that gives the screen back. That is what makes a restart invisible, and it is why the resumed start is its own word instead of a flag on `attach`: nothing persists it into a child's environment.
 
-The new client dials the successor, and `EnsureAt` waits for the departing server's flock to free before it spawns one, so the reconnect never races a locked session (`internal/transport/transport.go#waitUnlocked`). A harness has no binary to replace, so it treats the same frame as a detach.
+The new client dials the successor, and `EnsureAt` waits on the lock and the socket together, so a boot it meets mid-flight is joined rather than reported as a locked session (`internal/transport/transport.go#waitLiveOrUnlocked`). A harness has no binary to replace, so it treats the same frame as a detach.
 
 Panes keep running across a server restart. Re-attaching rebuilds the client from one snapshot and one screen per pane (`s.attach`, `internal/server/server_view.go#server.attach`). The one resync inside a connection is the server's: a client whose queue overflowed is rebuilt the same way (`resyncClient`, `internal/server/server_view.go#server.resyncClient`). The client handles it as an ordinary `snapshot` plus `screen` message pair.
 

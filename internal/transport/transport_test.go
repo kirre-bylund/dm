@@ -59,6 +59,17 @@ func TestMain(m *testing.M) {
 // process.
 var fakeLock *os.File
 
+// bootDelay is how long a spawned fake server holds the session lock before it
+// listens, the window a real server spends warming up. DM_TEST_BOOT_DELAY gates
+// it, so the delay reaches the child only.
+func bootDelay() time.Duration {
+	d, err := time.ParseDuration(os.Getenv("DM_TEST_BOOT_DELAY"))
+	if err != nil {
+		return 0
+	}
+	return d
+}
+
 // hasFlag reports whether name appears in args as a bare flag.
 func hasFlag(args []string, name string) bool {
 	for _, a := range args {
@@ -99,6 +110,12 @@ func fakeServer(name string) {
 		os.Exit(1)
 	}
 	fakeLock = lf
+	// A real server locks the session, then warms up before it listens. The
+	// delay is the boot window in which a second client sees a held lock and
+	// no socket to dial, and only the child reads it.
+	if d := bootDelay(); d > 0 {
+		time.Sleep(d)
+	}
 	sock := paths.ServerSock(name)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
@@ -335,6 +352,167 @@ func TestEnsureSpawnsAndReuses(t *testing.T) {
 		t.Fatalf("Ensure warm: %v", err)
 	}
 	defer func() { _ = c2.Close() }()
+}
+
+// TestEnsureAttachesToAServerThatFinishesBooting is the operator's report as a
+// unit: the lock is held and the socket appears a moment later, the shape of a
+// successor server while it warms up. Ensure must attach to that server instead
+// of paying the whole spawnWait and reporting a locked session.
+func TestEnsureAttachesToAServerThatFinishesBooting(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := paths.SessionDirAt(root, "booting")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The lock is held for the boot's whole life, exactly as a server holds it.
+	holdLockAt(t, dir)
+	ln := make(chan net.Listener, 1)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		l, err := net.Listen("unix", paths.ServerSockAt(root, "booting"))
+		if err != nil {
+			ln <- nil
+			return
+		}
+		ln <- l
+	}()
+	c, err := EnsureAt(root, "booting")
+	if l := <-ln; l != nil {
+		defer func() { _ = l.Close() }()
+	}
+	if err != nil {
+		t.Fatalf("EnsureAt against a server that finished booting: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+}
+
+// TestEnsureWaitsOutALockThatComesFree proves a lock held by a server that is
+// leaving is waited out, not reported: the holder lets go 150 ms after Ensure
+// starts waiting, and the spawn that follows is a clean start.
+func TestEnsureWaitsOutALockThatComesFree(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dropSessionAt(t, root, "leaving")
+	dir := paths.SessionDirAt(root, "leaving")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	holder := holdLockAt(t, dir)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		_ = holder.Close()
+	}()
+	c, err := EnsureAt(root, "leaving")
+	if err != nil {
+		t.Fatalf("EnsureAt after the lock came free: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+	if _, err := os.Stat(paths.ServerSockAt(root, "leaving")); err != nil {
+		t.Fatalf("the spawn after the wait left no socket: %v", err)
+	}
+}
+
+// TestLockTimeoutNamesTheHolder pins what a lock held past spawnWait reports: the
+// pid server.pid carries, whether that process is alive, and the tail of
+// server.log. A reader must not have to guess which process is stopping.
+func TestLockTimeoutNamesTheHolder(t *testing.T) {
+	// The bound is shortened so the proof costs a moment, not ten seconds. No
+	// parallel test reads it meanwhile: the package's parallel tests resume
+	// after this sequential one has restored it.
+	old := spawnWait
+	spawnWait = 150 * time.Millisecond
+	t.Cleanup(func() { spawnWait = old })
+
+	dead := exec.Command("sleep", "0")
+	if err := dead.Run(); err != nil {
+		t.Fatalf("run the process that has exited: %v", err)
+	}
+	alive := strconv.Itoa(os.Getpid())
+	gone := strconv.Itoa(dead.Process.Pid)
+
+	cases := []struct {
+		name string
+		pid  string // empty writes no pid file at all
+		want []string
+	}{
+		{name: "holder alive", pid: alive, want: []string{"server.pid names " + alive + ", which is alive"}},
+		{name: "holder exited", pid: gone, want: []string{"server.pid names " + gone + ", which has exited"}},
+		{name: "no pid file", want: []string{"server.pid names no process"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := paths.SessionDirAt(root, "stuck")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.pid != "" {
+				if err := os.WriteFile(filepath.Join(dir, "server.pid"), []byte(tc.pid+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			logPath := filepath.Join(dir, "server.log")
+			if err := os.WriteFile(logPath, []byte("booting\nreason: successor is warming up\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			holdLockAt(t, dir)
+
+			_, err := EnsureAt(root, "stuck")
+			if err == nil {
+				t.Fatal("EnsureAt against a lock that never came free: want a timeout")
+			}
+			want := append([]string{"is locked", "reason: successor is warming up"}, tc.want...)
+			for _, w := range want {
+				if !strings.Contains(err.Error(), w) {
+					t.Fatalf("error = %q, want it to carry %q", err, w)
+				}
+			}
+		})
+	}
+}
+
+// TestKillThenRestartComesUpClean is the operator's sequence against a scratch
+// state tree: kill the server, restart at once, five rounds. A real server locks
+// the session and listens only when it is warm, so a restart that lands in that
+// window used to wait out spawnWait and report a locked session while a healthy
+// successor answered on the socket. Two clients restart together, the shape of a
+// TUI reconnecting while the operator's restart runs.
+func TestKillThenRestartComesUpClean(t *testing.T) {
+	t.Setenv("DM_TEST_BOOT_DELAY", "250ms")
+	root := t.TempDir()
+	dropSessionAt(t, root, "scratch")
+	for round := 0; round < 5; round++ {
+		c, err := EnsureAt(root, "scratch")
+		if err != nil {
+			t.Fatalf("round %d: cold start: %v", round, err)
+		}
+		_ = c.Close()
+		if err := KillSessionAt(root, "scratch"); err != nil {
+			t.Fatalf("round %d: kill: %v", round, err)
+		}
+		// The restart: at once, from two clients. One spawns the successor and
+		// the other arrives inside its boot window.
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				c, err := EnsureAt(root, "scratch")
+				if err == nil {
+					_ = c.Close()
+				}
+				errs[i] = err
+			}(i)
+		}
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d: client %d: %v", round, i, err)
+			}
+		}
+	}
 }
 
 // TestEnsureCarriesLayoutOnlyWhenAsked proves the spawned server gets

@@ -85,9 +85,14 @@ func EnsureAtWithLayout(root, name, layoutPath string) (net.Conn, error) {
 	// and its socket is already gone. Spawning into that window starts a
 	// server that dies on the lock and reports a locked session instead of the
 	// server that is coming up, so wait for the lock to free first: this is the
-	// path a client takes when it reconnects across a restart.
-	if err := waitUnlocked(root, name, spawnWait); err != nil {
+	// path a client takes when it reconnects across a restart. The same wait
+	// catches the other direction, a server booting behind a held lock: it
+	// answers on its socket before it releases anything, and this attaches to
+	// it instead of waiting for a release that never comes.
+	if c, err := waitLiveOrUnlocked(root, name, spawnWait); err != nil {
 		return nil, err
+	} else if c != nil {
+		return c, nil
 	}
 	if err := os.MkdirAll(paths.SessionDirAt(root, name), 0o700); err != nil {
 		return nil, err
@@ -129,6 +134,14 @@ func EnsureAtWithLayout(root, name, layoutPath string) (net.Conn, error) {
 		}
 		select {
 		case err := <-exited:
+			// Our child is gone. When another process holds the lock, this child
+			// lost the spawn race to a server another client started, and that
+			// server is the one coming up: wait for its socket rather than
+			// report the loser's exit. When the lock is free, no server is
+			// coming and the exit is the whole story.
+			if c, werr := waitLiveOrUnlocked(root, name, spawnWait); c != nil || werr != nil {
+				return c, werr
+			}
 			return nil, fmt.Errorf("server for %q exited: %v%s", name, err, logTail(logPath))
 		default:
 		}
@@ -137,32 +150,66 @@ func EnsureAtWithLayout(root, name, layoutPath string) (net.Conn, error) {
 	return nil, fmt.Errorf("server for %q did not start%s", name, logTail(logPath))
 }
 
-// spawnWait bounds how long Ensure waits for a session lock to come free. It
-// covers a restart, where the successor and the client both race the server
-// that is leaving, and a boot in progress, which a second client sees as a lock
-// with no socket to dial. It matches the read deadline RPCAt gives a live but
-// silent server, so an Ensure never buys more patience than a request does.
-const spawnWait = 10 * time.Second
+// spawnWait bounds how long Ensure waits for a session lock to come free or for
+// the server behind it to answer. It covers a restart, where the successor and
+// the client both race the server that is leaving, and a boot in progress,
+// which a second client sees as a lock with no socket to dial. It matches the
+// read deadline RPCAt gives a live but silent server, so an Ensure never buys
+// more patience than a request does. It is a var so a test can shorten the bound
+// instead of paying it.
+var spawnWait = 10 * time.Second
 
-// waitUnlocked waits for the session lock to come free. A spawn that runs
-// while another process holds it starts a server that exits on the lock, and
-// the caller's error would name a locked session instead of the server that is
-// coming up.
-func waitUnlocked(root, name string, d time.Duration) error {
+// waitLiveOrUnlocked waits for the session to answer on its socket or for its
+// lock to come free. A live connection means a server that was booting finished
+// and the caller attaches to it. A nil connection with no error means the lock
+// is free and the caller spawns.
+//
+// The dial is what makes a boot waitable. A server takes its flock before it
+// listens and holds that lock for its whole life, so a client that watched only
+// the lock would report a locked session for the whole spawnWait while a
+// healthy server answered on the socket beside it. That is the error an
+// operator sees when a restart is asked for twice in quick succession: the
+// first client spawns the successor, the second finds the lock held and gives
+// up seconds later.
+func waitLiveOrUnlocked(root, name string, d time.Duration) (net.Conn, error) {
+	sock := paths.ServerSockAt(root, name)
 	deadline := time.Now().Add(d)
 	for {
 		held, err := paths.SessionLockHeld(root, name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !held {
-			return nil
+			return nil, nil
+		}
+		if c, err := net.DialTimeout("unix", sock, 100*time.Millisecond); err == nil {
+			return c, nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("session %q is locked: a server is starting or stopping", name)
+			return nil, lockHeldError(root, name)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
+}
+
+// lockHeldError reports a session lock that stayed held past spawnWait. It names
+// the holder as far as the session tree can: the pid server.pid carries, whether
+// that process is alive, and the tail of server.log. A bare "locked" leaves the
+// reader to guess which process is stopping.
+func lockHeldError(root, name string) error {
+	dir := paths.SessionDirAt(root, name)
+	var b strings.Builder
+	fmt.Fprintf(&b, "session %q is locked: a server is starting or stopping", name)
+	switch pid, ok := readPID(filepath.Join(dir, "server.pid")); {
+	case !ok:
+		b.WriteString("; server.pid names no process")
+	case processAlive(pid):
+		fmt.Fprintf(&b, "; server.pid names %d, which is alive", pid)
+	default:
+		fmt.Fprintf(&b, "; server.pid names %d, which has exited", pid)
+	}
+	b.WriteString(logTail(filepath.Join(dir, "server.log")))
+	return errors.New(b.String())
 }
 
 // logTail returns the last lines of the server log for an error message. A
