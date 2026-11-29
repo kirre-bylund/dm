@@ -11,6 +11,7 @@ import (
 
 	"dm/internal/form"
 	"dm/internal/testutil"
+	"dm/internal/theme"
 	"dm/internal/wire"
 )
 
@@ -284,5 +285,44 @@ func TestFormStripClickLandsOnTheSection(t *testing.T) {
 	feed(tu, "\x1b[<0;"+strconv.Itoa(x+1)+";"+strconv.Itoa(y+1)+"M")
 	if v.sec != 1 {
 		t.Fatalf("the strip click landed on section %d, want Job", v.sec)
+	}
+}
+
+// TestFormSectionRowsCarryTheBarAndBand: a form with a strip paints the bar and
+// the band on the focused row under the strip, keeps the other rows of the
+// section plain, and does the same after tab moves to the next section.
+func TestFormSectionRowsCarryTheBarAndBand(t *testing.T) {
+	t.Parallel()
+	th := theme.DefaultTheme()
+	band := vtGround(th.Palette.RailFocusBG)
+	plain := vtGround(th.Palette.RailBG)
+	tu, _ := formTUI(t, formSectionFields())
+	v := tu.form
+	v.focus = 0
+	screen, r := formDrawnAt(t, tu, 120, 40)
+	if v.stripRows() != 1 {
+		t.Fatalf("the sectioned form paints %d strip rows, want one", v.stripRows())
+	}
+	rowY := func(field int) int {
+		return r.Y + v.stripRows() + formRowOf(t, tu, field) - v.top
+	}
+	y := rowY(0)
+	if got := termCell(screen, r.X, y); got.Content != th.Glyphs.WorkspaceBar || got.BG != band {
+		t.Fatalf("the focused Server row = %q on %v, want the bar on the band", got.Content, got.BG)
+	}
+	if got := termCell(screen, r.X+r.W-1, y); got.BG != band {
+		t.Fatalf("the sectioned band stops at %v, want it across the row", got.BG)
+	}
+	if got := termCell(screen, r.X, rowY(1)); got.Content == th.Glyphs.WorkspaceBar || got.BG != plain {
+		t.Fatalf("the Server row off the cursor = %q on %v, want a plain row", got.Content, got.BG)
+	}
+	feed(tu, "\t")
+	if v.sec != 1 || v.focus != 3 {
+		t.Fatalf("tab landed on section %d focus %d, want the Job text field", v.sec, v.focus)
+	}
+	screen, r = formDrawnAt(t, tu, 120, 40)
+	y = rowY(3)
+	if got := termCell(screen, r.X, y); got.Content != th.Glyphs.WorkspaceBar || got.BG != band {
+		t.Fatalf("the focused Job row = %q on %v, want the bar on the band", got.Content, got.BG)
 	}
 }

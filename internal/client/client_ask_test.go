@@ -1499,3 +1499,28 @@ func TestAskFloatNoteRidesTheAnswer(t *testing.T) {
 		t.Fatalf("item = %+v, want the option beside the note", it)
 	}
 }
+
+// TestAskRowsKeepTheSharedBarAndBand: the ask's own rows keep the marks and the
+// band they had before the row painter was shared with the form.
+func TestAskRowsKeepTheSharedBarAndBand(t *testing.T) {
+	t.Parallel()
+	th := theme.DefaultTheme()
+	tui, _ := askTUI(t, askQuestions())
+	lines := tui.ask.listLines(th, 60, false)
+	if lines[0].bg != th.Palette.RailFocusBG || lines[0].segs[0].Text != th.Glyphs.WorkspaceBar {
+		t.Fatalf("the cursor row = %q on %v, want the bar on the band", lines[0].segs[0].Text, lines[0].bg)
+	}
+	if !strings.HasPrefix(lines[0].segs[1].Text, "[ ] ") || lines[0].segs[2].Text != "1  main" {
+		t.Fatalf("the cursor row lost its box and number: %q %q", lines[0].segs[1].Text, lines[0].segs[2].Text)
+	}
+	for _, ln := range lines {
+		if ln.choice != 1 {
+			continue
+		}
+		if ln.bg != th.Palette.RailBG || ln.segs[0].Text != " " {
+			t.Fatalf("the option off the cursor = %q on %v, want a plain row", ln.segs[0].Text, ln.bg)
+		}
+		return
+	}
+	t.Fatal("no row for the second option")
+}

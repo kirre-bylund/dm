@@ -707,6 +707,26 @@ func (v *formView) pickRow() {
 	}
 }
 
+// pickDigit takes the option the digit names on the focused choice or multi.
+// The choice sets its one pick; the multi flips that option alone, so a second
+// digit adds a pick instead of replacing the first.
+func (v *formView) pickDigit(n int) {
+	if !v.focusable(v.focus) {
+		return
+	}
+	i := v.focus
+	f := v.form.Fields[i]
+	if n < 0 || n >= len(f.Options) {
+		return
+	}
+	v.sel[i] = n
+	if f.Kind == form.KindChoice {
+		v.pick[i] = n
+		return
+	}
+	v.multi[i][n] = !v.multi[i][n]
+}
+
 // typeRune appends a printable key to a text field. Only text takes typing: a
 // number and a range are moved with the arrows, so no draft can fail to parse
 // under the reader.
@@ -1151,6 +1171,15 @@ func (t *tui) formKey() bool {
 		} else {
 			v.pickRow()
 		}
+	case r >= '1' && r <= '9':
+		// A digit takes the option it names on a choice or a multi, the way
+		// the ask box does. A multi flips only that option, so a number
+		// pressed twice leaves the pick it carried.
+		if v.focusKind(form.KindChoice) || v.focusKind(form.KindMulti) {
+			v.pickDigit(int(r - '1'))
+		} else {
+			v.typeRune(r)
+		}
 	case r == 'j' || r == 'k':
 		// A text row keeps its letters. A colour row needs j and k for its
 		// lightness, so the arrows are the way out. Every other row moves.
@@ -1435,15 +1464,12 @@ type formLine struct {
 	bg          theme.RGB
 }
 
-// mark is the cell that opens a row: the theme's active mark on the focused
-// field, a space everywhere else. A selected field therefore carries the mark
-// even when it is a choice whose option rows sit under its header.
-func (v *formView) mark(th theme.Theme, field int) segment.Seg {
-	p := th.Palette
-	if field >= 0 && field == v.focus {
-		return segment.Seg{Text: th.Glyphs.ActiveMark, FG: p.BarAccent, BG: p.RailBG, Bold: true}
-	}
-	return segment.Seg{Text: " ", FG: p.RailBG, BG: p.RailBG}
+// formRow paints one row in the float's row vocabulary: the cursor bar and the
+// band on the focused field, so a field row reads like an ask option. A form
+// row never belongs to one option, so the row's choice is left blank.
+func (v *formView) formRow(th theme.Theme, field int, segs []segment.Seg) formLine {
+	ln := rowLine(th, rowOpts{focus: field >= 0 && field == v.focus}, segs)
+	return formLine{segs: ln.segs, field: field, option: -1, bg: ln.bg}
 }
 
 // formLabel is a field's label, or its name when the caller declared none, so no
@@ -1477,13 +1503,12 @@ func (v *formView) fieldLines(th theme.Theme, width, i int) []formLine {
 	label := formLabel(f)
 	switch f.Kind {
 	case form.KindText:
-		return []formLine{{
-			field: i, option: -1, input: &v.texts[i],
-			prompt: " " + label + "  ", bg: p.RailBG,
-		}}
+		ln := v.formRow(th, i, nil)
+		ln.input = &v.texts[i]
+		ln.prompt = " " + label + "  "
+		return []formLine{ln}
 	case form.KindNumber, form.KindRange:
 		segs := []segment.Seg{
-			v.mark(th, i),
 			{Text: " " + label + "  ", FG: p.RailDim, BG: p.RailBG},
 		}
 		if f.Kind == form.KindRange {
@@ -1494,62 +1519,59 @@ func (v *formView) fieldLines(th theme.Theme, width, i int) []formLine {
 		segs = append(segs, segment.Seg{
 			Text: " " + strconv.Itoa(v.nums[i]), FG: p.RailText, BG: p.RailBG,
 		})
-		return []formLine{{segs: segs, field: i, option: -1, bg: p.RailBG}}
+		return []formLine{v.formRow(th, i, segs)}
 	case form.KindToggle:
-		box, state := "[ ]", "off"
+		// The box is the state: the ask's mark, green when on and dim when
+		// off, with no word after the label to say it twice.
+		box, fg := "[ ]", p.RailDim
 		if v.on[i] {
-			box, state = "[x]", "on"
+			box, fg = "[x]", p.RailDiffAdd
 		}
-		return []formLine{{
-			segs: []segment.Seg{
-				v.mark(th, i),
-				{Text: " " + box + " " + label + "  ", FG: p.RailText, BG: p.RailBG},
-				{Text: state, FG: p.RailDim, BG: p.RailBG},
-			},
-			field: i, option: -1, bg: p.RailBG,
-		}}
+		return []formLine{v.formRow(th, i, []segment.Seg{
+			{Text: " " + box + " " + label, FG: fg, BG: p.RailBG},
+		})}
 	case form.KindChoice, form.KindMulti:
-		out := []formLine{{
-			segs: []segment.Seg{
-				v.mark(th, i),
-				{Text: " " + label, FG: p.RailHeader, BG: p.RailBG, Bold: true},
-			},
-			field: i, option: -1, bg: p.RailBG,
-		}}
+		// The label row is a header, not a cursor row: it keeps the head run
+		// and the plain ground, and the bar and the band belong to the option
+		// the cursor stands on.
+		head := rowLine(th, rowOpts{}, []segment.Seg{
+			{Text: " " + label, FG: p.RailHeader, BG: p.RailBG, Bold: true},
+		})
+		out := []formLine{{segs: head.segs, field: i, option: -1, bg: head.bg}}
 		for j, o := range f.Options {
 			cur := v.focus == i && v.sel[i] == j
-			box, picked := "( )", false
-			if f.Kind == form.KindMulti {
-				box = "[ ]"
+			// The option rows carry the ask's mark: the box, the number, then
+			// the label. The pick stays green behind the cursor, so a choice
+			// left behind the reader still reads as one.
+			box, picked := "[ ] ", false
+			switch {
+			case f.Kind == form.KindMulti && v.multi[i][j]:
+				box, picked = "[x] ", true
+			case f.Kind == form.KindChoice && v.pick[i] == j:
+				box, picked = "[●] ", true
 			}
-			if f.Kind == form.KindChoice && v.pick[i] == j {
-				box, picked = "(●)", true
-			}
-			if f.Kind == form.KindMulti && v.multi[i][j] {
-				box, picked = "[x]", true
-			}
-			pointer := " "
-			if cur {
-				pointer = "›"
-			}
-			fg := p.RailDim
+			boxFG := p.RailDim
 			if picked {
-				fg = p.RailDiffAdd
+				boxFG = p.RailDiffAdd
 			}
-			if cur {
-				fg = p.RailText
+			lab := segment.Seg{Text: fmt.Sprintf("%d  %s", j+1, o), FG: p.RailDim, BG: p.RailBG}
+			switch {
+			case picked:
+				lab.FG, lab.Bold = p.RailDiffAdd, cur
+			case cur:
+				lab.FG, lab.Bold = p.RailText, true
 			}
+			ln := rowLine(th, rowOpts{focus: cur}, []segment.Seg{
+				{Text: box, FG: boxFG, BG: p.RailBG}, lab,
+			})
 			out = append(out, formLine{
-				segs: []segment.Seg{
-					{Text: "  " + pointer + " ", FG: p.RailDim, BG: p.RailBG},
-					{Text: box + " ", FG: p.RailDim, BG: p.RailBG},
-					{Text: string(o), FG: fg, BG: p.RailBG, Bold: cur},
-				},
-				field: i, option: j, bg: p.RailBG,
+				segs: ln.segs, field: i, option: j, bg: ln.bg,
 			})
 		}
 		return out
 	case form.KindNote:
+		// A note is prose under the field it explains, so it keeps its indent
+		// and its dim run and never carries the bar or the band.
 		var out []formLine
 		for _, row := range askWrap(f.Text, width-3) {
 			out = append(out, formLine{
@@ -1577,13 +1599,9 @@ func (v *formView) fieldLines(th theme.Theme, width, i int) []formLine {
 		}
 		return out
 	}
-	return []formLine{{
-		segs: []segment.Seg{
-			v.mark(th, i),
-			{Text: " " + label + ": unsupported field kind " + f.Kind, FG: p.RailDiffDel, BG: p.RailBG},
-		},
-		field: i, option: -1, bg: p.RailBG,
-	}}
+	return []formLine{v.formRow(th, i, []segment.Seg{
+		{Text: " " + label + ": unsupported field kind " + f.Kind, FG: p.RailDiffDel, BG: p.RailBG},
+	})}
 }
 
 // formColourMaxW is the widest square a form asks for. The square is twice as
@@ -1818,15 +1836,23 @@ func (v *formView) paint(b *bytes.Buffer, r layout.Rect, th theme.Theme) {
 
 // paintColour writes one colour block: the label and the colour's hex, the
 // square and the saturation bar under it, and, when the declared default was
-// refused, one row saying so.
+// refused, one row saying so. Every row of the block carries the bar, and a
+// focused block carries the band, so the square sits inside the decorated row.
 func (v *formView) paintColour(b *bytes.Buffer, ln formLine, x, y, width int, th theme.Theme) {
 	p := th.Palette
 	label := formLabel(v.form.Fields[ln.field])
-	paintLine(b, askLine{segs: []segment.Seg{
-		v.mark(th, ln.field),
+	focus := ln.field == v.focus
+	rows := 1 + ln.sqH + 1
+	if v.colourNote[ln.field] != "" {
+		rows++
+	}
+	for k := 0; k < rows; k++ {
+		paintLine(b, rowLine(th, rowOpts{focus: focus}, nil), x, y+k, width)
+	}
+	paintLine(b, rowLine(th, rowOpts{focus: focus}, []segment.Seg{
 		{Text: " " + label + "  ", FG: p.RailHeader, BG: p.RailBG},
 		{Text: ln.colour.Hex(), FG: p.RailText, BG: p.RailBG},
-	}, choice: -1, bg: p.RailBG}, x, y, width)
+	}), x, y, width)
 	sq := layout.Rect{X: x + 2, Y: y + 1, W: ln.sqW, H: ln.sqH}
 	bar := layout.Rect{X: x + 2, Y: y + 1 + ln.sqH, W: ln.sqW, H: 1}
 	ln.colour.Draw(b, th, ui.ColourProps{
@@ -1839,27 +1865,22 @@ func (v *formView) paintColour(b *bytes.Buffer, ln formLine, x, y, width int, th
 		Active: ln.field == v.focus,
 	})
 	if note := v.colourNote[ln.field]; note != "" {
-		paintLine(b, askLine{segs: []segment.Seg{
+		paintLine(b, rowLine(th, rowOpts{focus: focus}, []segment.Seg{
 			{Text: " " + note, FG: p.RailWorking, BG: p.RailBG},
-		}, choice: -1, bg: p.RailBG}, x, y+2+ln.sqH, width)
+		}), x, y+2+ln.sqH, width)
 	}
 }
 
 // paintRow writes one field row. A text field is a ui.Input, so its label, value
-// and caret come from the shared input painter; every other row is runs.
+// and caret come from the shared input painter; the bar and the band are
+// painted under it first, so a focused text row carries them too.
 func (v *formView) paintRow(b *bytes.Buffer, ln formLine, x, y, width int, th theme.Theme) {
 	p := th.Palette
 	if ln.input == nil {
 		paintLine(b, askLine{segs: ln.segs, choice: -1, bg: ln.bg}, x, y, width)
 		return
 	}
-	// The active mark owns the first cell and the input takes the rest, so a
-	// focused text field carries the same mark as every other focused field.
-	paintLine(b, askLine{
-		segs:   []segment.Seg{v.mark(th, ln.field)},
-		choice: -1,
-		bg:     p.RailBG,
-	}, x, y, width)
+	paintLine(b, askLine{segs: ln.segs, choice: -1, bg: ln.bg}, x, y, width)
 	if width < 3 {
 		return
 	}
@@ -1867,7 +1888,7 @@ func (v *formView) paintRow(b *bytes.Buffer, ln formLine, x, y, width int, th th
 		Rect:     layout.Rect{X: x + 2, Y: y, W: width - 2, H: 1},
 		Prompt:   ln.prompt,
 		Trailing: ln.trailing,
-		Ground:   p.RailBG,
+		Ground:   ln.bg,
 		Dim:      p.RailDim,
 		Text:     p.RailText,
 		Caret:    p.BarAccent,

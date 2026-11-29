@@ -164,6 +164,7 @@ One key table serves every form.
 | `tab` `shift-tab` | the next and previous section, wrapping. A form with no section or one moves to the next and previous row instead. |
 | `h` `l` `left` `right` | the row's value: a choice, a number, a range, a hue, and the caret of a text row. |
 | `space` | the pick on a pickable row, and a space in a text row. |
+| `1`-`9` | the option the digit names, on a choice or a multi. A multi flips only that option, so a second digit keeps the first pick. |
 | `enter` | the pick on a pickable row, wherever it sits; a row that takes no pick moves to the next section from the last row of a section, and submits from the last row of the last section. |
 | `ctrl+s` | submit from any row of any section. |
 | `ctrl+f` | the search row, from any row. |

@@ -38,6 +38,7 @@ func formFields() []wire.FormField {
 			Min: formIntPtr(1), Max: formIntPtr(16)},
 		{Name: "size", Kind: form.KindRange, Label: "Size", Value: float64(3),
 			Min: formIntPtr(1), Max: formIntPtr(10)},
+		{Name: "accent", Kind: form.KindColour, Label: "Accent", Value: "#d94f6a"},
 	}
 }
 
@@ -223,7 +224,7 @@ func TestFormFocusStepsOverNotes(t *testing.T) {
 	if tu.form.focus != 2 {
 		t.Fatalf("shift-tab focused %d, want the choice at 2", tu.form.focus)
 	}
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 7; i++ {
 		feed(tu, "\t")
 	}
 	if tu.form.focus != 2 {
@@ -258,9 +259,10 @@ func TestFormDrawsEachKind(t *testing.T) {
 		"Applies to every workspace.",
 		"Mode", "solo", "team",
 		"Tags", "fast", "safe",
-		"Cache", "on",
+		"[x] Cache",
 		"Workers", "4",
 		"Size", "[", "3",
+		"Accent", "#d94f6a",
 		"tab", "shift-tab", "space", "ctrl+s", "esc",
 	} {
 		if !strings.Contains(text, want) {
@@ -268,7 +270,7 @@ func TestFormDrawsEachKind(t *testing.T) {
 		}
 	}
 	// A multi is unpicked, so its boxes are empty and no other option is green.
-	if !strings.Contains(text, "[ ] fast") {
+	if !strings.Contains(text, "[ ] 1  fast") {
 		t.Fatalf("the multi row lost its empty box:\n%s", text)
 	}
 	// The range's bar is between its ends: at least one filled cell and one
@@ -371,11 +373,11 @@ func TestFormSubmitSendsTypedValues(t *testing.T) {
 		t.Fatalf("focus = %d, want the toggle at 4", tu.form.focus)
 	}
 	feed(tu, " ")
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 3; i++ {
 		feed(tu, "\t")
 	}
-	if tu.form.focus != 6 {
-		t.Fatalf("focus = %d, want the last field at 6", tu.form.focus)
+	if tu.form.focus != 7 {
+		t.Fatalf("focus = %d, want the last field at 7", tu.form.focus)
 	}
 	feed(tu, "\r")
 	m := nextBoxMsg(t, got)
@@ -400,6 +402,9 @@ func TestFormSubmitSendsTypedValues(t *testing.T) {
 	}
 	if req.Values["size"] != float64(3) {
 		t.Fatalf("size = %#v, want 3", req.Values["size"])
+	}
+	if req.Values["accent"] != "#d94f6a" {
+		t.Fatalf("accent = %#v, want the declared colour", req.Values["accent"])
 	}
 	if _, ok := req.Values["hint"]; ok {
 		t.Fatal("the answer carried the note")
@@ -848,5 +853,208 @@ func TestFormStatusRowElides(t *testing.T) {
 	}
 	if got := screen.Grid().Cell(r.X+r.W-1, y).Content; got != border {
 		t.Fatalf("the right border is not the last cell: %q in %q", got, row)
+	}
+}
+
+// formOptionRowOf is the interior row one option of a choice or a multi sits
+// on, -1 when the option has no row on screen.
+func formOptionRowOf(t *testing.T, tu *tui, field, option int) int {
+	t.Helper()
+	v := tu.form
+	for i, ln := range v.sectionLines(theme.DefaultTheme(), v.float.Rect.W) {
+		if ln.field == field && ln.option == option {
+			return i
+		}
+	}
+	t.Fatalf("no row for field %d option %d", field, option)
+	return -1
+}
+
+// vtGround is a theme colour as the cell ground a replayed screen reports.
+func vtGround(c theme.RGB) vt.Color {
+	return vt.RGBColor(uint8(c.R), uint8(c.G), uint8(c.B))
+}
+
+// TestFormFocusRowCarriesTheBarAndBand: every focusable kind paints the ask's
+// bar in the first cell and the band across the row the cursor stands on, and
+// a row the cursor is not on keeps the plain ground and no bar.
+func TestFormFocusRowCarriesTheBarAndBand(t *testing.T) {
+	t.Parallel()
+	th := theme.DefaultTheme()
+	band := vtGround(th.Palette.RailFocusBG)
+	plain := vtGround(th.Palette.RailBG)
+	fields := formFields()
+	for i, f := range fields {
+		if f.Kind == form.KindNote {
+			continue
+		}
+		t.Run(f.Name, func(t *testing.T) {
+			tu, _ := formTUI(t, fields)
+			tu.form.focus = i
+			screen, r := formDrawnAt(t, tu, 120, 40)
+			row := formRowOf(t, tu, i)
+			if f.Kind == form.KindChoice || f.Kind == form.KindMulti {
+				// The cursor stands on an option, not on the label header.
+				row = formOptionRowOf(t, tu, i, tu.form.sel[i])
+				hy := r.Y + formRowOf(t, tu, i) - tu.form.top
+				head := termCell(screen, r.X, hy)
+				if head.Content == th.Glyphs.WorkspaceBar || head.BG != plain {
+					t.Fatalf("the %s label row took the cursor's bar and band: %q on %v", f.Kind, head.Content, head.BG)
+				}
+				if head := termCell(screen, r.X+1, hy); head.FG != vtGround(th.Palette.RailHeader) || head.Style.Attrs&vt.Bold == 0 {
+					t.Fatalf("the %s label row lost its header run: %v bold=%v", f.Kind, head.FG, head.Style.Attrs&vt.Bold != 0)
+				}
+			}
+			y := r.Y + row - tu.form.top
+			got := termCell(screen, r.X, y)
+			if got.Content != th.Glyphs.WorkspaceBar || got.BG != band {
+				t.Fatalf("the focused %s row = %q on %v, want the bar on the band", f.Kind, got.Content, got.BG)
+			}
+			if got := termCell(screen, r.X+r.W-1, y); got.BG != band {
+				t.Fatalf("the focused %s row's band stops at %v, want it across the row", f.Kind, got.BG)
+			}
+			for j, other := range fields {
+				if j == i || other.Kind == form.KindNote {
+					continue
+				}
+				jy := r.Y + formRowOf(t, tu, j) - tu.form.top
+				if jy < r.Y || jy >= r.Y+r.H {
+					continue
+				}
+				if got := termCell(screen, r.X, jy); got.Content == th.Glyphs.WorkspaceBar || got.BG != plain {
+					t.Fatalf("the %s row carries the focus mark while %s holds it: %q on %v", other.Kind, f.Kind, got.Content, got.BG)
+				}
+				break
+			}
+		})
+	}
+}
+
+// TestFormToggleWearsTheAskBox: a toggle paints the ask's box, green when on
+// and dim when off, and never the word after the label.
+func TestFormToggleWearsTheAskBox(t *testing.T) {
+	t.Parallel()
+	th := theme.DefaultTheme()
+	const toggle = 4
+	tu, _ := formTUI(t, formFields())
+	tu.form.focus = toggle
+	screen, r := formDrawnAt(t, tu, 120, 40)
+	row := formRowOf(t, tu, toggle)
+	y := r.Y + row - tu.form.top
+	text := boxScreenRow(screen, y, r.X, r.W)
+	if !strings.Contains(text, "[x] Cache") {
+		t.Fatalf("the on toggle does not paint the ask's box:\n%s", text)
+	}
+	if strings.Contains(text, " on") {
+		t.Fatalf("the on toggle keeps a state word after the label:\n%s", text)
+	}
+	if got := termCell(screen, r.X+strings.Index(text, "Cache"), y); got.FG != vtGround(th.Palette.RailDiffAdd) {
+		t.Fatalf("the on toggle label is %v, want the settled green", got.FG)
+	}
+	feed(tu, " ")
+	screen, r = formDrawnAt(t, tu, 120, 40)
+	row = formRowOf(t, tu, toggle)
+	y = r.Y + row - tu.form.top
+	text = boxScreenRow(screen, y, r.X, r.W)
+	if !strings.Contains(text, "[ ] Cache") {
+		t.Fatalf("the off toggle does not paint an empty box:\n%s", text)
+	}
+	if strings.Contains(text, " off") {
+		t.Fatalf("the off toggle keeps a state word after the label:\n%s", text)
+	}
+	if got := termCell(screen, r.X+strings.Index(text, "Cache"), y); got.FG != vtGround(th.Palette.RailDim) {
+		t.Fatalf("the off toggle label is %v, want the dim ground", got.FG)
+	}
+}
+
+// TestFormPickGreenAndCursorBold: an option row paints the ask's number and
+// box, the pick wears the settled green, and the cursor is bold in the text
+// colour even when it has left the pick.
+func TestFormPickGreenAndCursorBold(t *testing.T) {
+	t.Parallel()
+	th := theme.DefaultTheme()
+	const choice = 2
+	tu, _ := formTUI(t, formFields())
+	tu.form.focus = choice
+	tu.form.pick[choice] = 0
+	tu.form.sel[choice] = 1
+	screen, r := formDrawnAt(t, tu, 120, 40)
+	check := func(option int) (text string, y int) {
+		t.Helper()
+		y = r.Y + formOptionRowOf(t, tu, choice, option) - tu.form.top
+		return boxScreenRow(screen, y, r.X, r.W), y
+	}
+	text, y := check(0)
+	if !strings.Contains(text, "[●] 1  solo") {
+		t.Fatalf("the pick row lost the ask's mark and number:\n%s", text)
+	}
+	if got := termCell(screen, r.X+strings.Index(text, "solo"), y); got.FG != vtGround(th.Palette.RailDiffAdd) || got.Style.Attrs&vt.Bold != 0 {
+		t.Fatalf("the pick is %v bold=%v, want the settled green without the cursor's weight", got.FG, got.Style.Attrs&vt.Bold != 0)
+	}
+	text, y = check(1)
+	if !strings.Contains(text, "[ ] 2  team") {
+		t.Fatalf("the cursor row lost the ask's empty box and number:\n%s", text)
+	}
+	got := termCell(screen, r.X+strings.Index(text, "team"), y)
+	if got.FG != vtGround(th.Palette.RailText) || got.Style.Attrs&vt.Bold == 0 {
+		t.Fatalf("the cursor row is %v bold=%v, want bold on the text colour", got.FG, got.Style.Attrs&vt.Bold != 0)
+	}
+	if got := termCell(screen, r.X, y); got.Content != th.Glyphs.WorkspaceBar || got.BG != vtGround(th.Palette.RailFocusBG) {
+		t.Fatalf("the cursor option row is %q on %v, want the bar on the band", got.Content, got.BG)
+	}
+}
+
+// TestFormDigitsPickAnOption: one to nine takes the option it names on a
+// focused choice or multi, and a multi keeps the first number as a second pick.
+func TestFormDigitsPickAnOption(t *testing.T) {
+	t.Parallel()
+	tu, _ := formTUI(t, formFields())
+	const choice, multi, text = 2, 3, 0
+	tu.form.focus = choice
+	feed(tu, "2")
+	if tu.form.sel[choice] != 1 || tu.form.pick[choice] != 1 {
+		t.Fatalf("digit 2 left the choice on cursor %d pick %d, want the second option", tu.form.sel[choice], tu.form.pick[choice])
+	}
+	tu.form.focus = multi
+	feed(tu, "1")
+	feed(tu, "2")
+	if !tu.form.multi[multi][0] || !tu.form.multi[multi][1] {
+		t.Fatalf("the digits left the multi %v, want both options picked", tu.form.multi[multi])
+	}
+	// A digit flips its option, so the same digit again takes that pick away
+	// and leaves the other pick standing. A set would keep both.
+	feed(tu, "1")
+	if tu.form.multi[multi][0] || !tu.form.multi[multi][1] {
+		t.Fatalf("the second press of 1 left the multi %v, want the first pick gone and the second kept", tu.form.multi[multi])
+	}
+	// A text row keeps its digits: they are text there, not a pick.
+	tu.form.focus = text
+	feed(tu, "5")
+	if got := tu.form.texts[text].String(); !strings.HasSuffix(got, "5") {
+		t.Fatalf("the text row holds %q, want the typed digit", got)
+	}
+}
+
+// TestFormNoteStaysPlain: a note row keeps its indent and its dim run and never
+// carries the bar or the band, whichever field holds the focus.
+func TestFormNoteStaysPlain(t *testing.T) {
+	t.Parallel()
+	th := theme.DefaultTheme()
+	const note, toggle = 1, 4
+	tu, _ := formTUI(t, formFields())
+	tu.form.focus = toggle
+	screen, r := formDrawnAt(t, tu, 120, 40)
+	y := r.Y + formRowOf(t, tu, note) - tu.form.top
+	if y < r.Y || y >= r.Y+r.H {
+		t.Fatalf("the note row is off screen at %d", y)
+	}
+	text := boxScreenRow(screen, y, r.X, r.W)
+	if !strings.HasPrefix(text, "   Applies to every workspace.") {
+		t.Fatalf("the note row lost its indent:\n%s", text)
+	}
+	for x := r.X; x < r.X+r.W; x++ {
+		if got := termCell(screen, x, y); got.BG != vtGround(th.Palette.RailBG) {
+			t.Fatalf("the note row carries a band at column %d: %v", x-r.X, got.BG)
+		}
 	}
 }

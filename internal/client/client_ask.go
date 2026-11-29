@@ -1053,39 +1053,14 @@ func (v *askView) listLines(th theme.Theme, width int, withDescription bool) []a
 	// row builds one option row: the accent bar's cell, then the runs, then the
 	// ground filled to the column width.
 	row := func(i int, segs []segment.Seg) askLine {
-		bg := p.RailBG
-		bar := segment.Seg{Text: " ", FG: p.RailBG, BG: p.RailBG}
-		if i == v.sel[v.q] {
-			bg = p.RailFocusBG
-			bar = segment.Seg{Text: th.Glyphs.WorkspaceBar, FG: p.BarAccent, BG: bg}
-		}
-		body := make([]segment.Seg, 0, len(segs)+1)
-		body = append(body, bar)
-		for _, s := range segs {
-			if s.BG == p.RailBG {
-				s.BG = bg
-			}
-			body = append(body, s)
-		}
-		return askLine{segs: body, choice: i, bg: bg}
+		ln := rowLine(th, rowOpts{focus: i == v.sel[v.q]}, segs)
+		ln.choice = i
+		return ln
 	}
 	// kid builds a row under the option at i: the bar's cell, the text at the
 	// given indent, dim.
 	kid := func(i, indent int, segs []segment.Seg) askLine {
-		bg := p.RailBG
-		bar := segment.Seg{Text: " ", FG: p.RailBG, BG: p.RailBG}
-		if i == v.sel[v.q] {
-			bg = p.RailFocusBG
-			bar = segment.Seg{Text: th.Glyphs.WorkspaceBar, FG: p.BarAccent, BG: bg}
-		}
-		body := []segment.Seg{bar, {Text: strings.Repeat(" ", indent), FG: p.RailBG, BG: bg}}
-		for _, s := range segs {
-			if s.BG == p.RailBG {
-				s.BG = bg
-			}
-			body = append(body, s)
-		}
-		return askLine{segs: body, choice: -1, bg: bg}
+		return rowLine(th, rowOpts{focus: i == v.sel[v.q], indent: indent}, segs)
 	}
 	for i, o := range q.Options {
 		cur := v.sel[v.q] == i
