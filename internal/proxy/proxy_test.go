@@ -328,11 +328,23 @@ func TestAuditRecords(t *testing.T) {
 	if len(audits) != 2 {
 		t.Fatalf("audits = %d, want 2", len(audits))
 	}
-	if audits[0].Secret != "tok" || audits[0].Method != http.MethodGet || audits[0].Path != pfx+"x" || audits[0].Status != http.StatusOK {
-		t.Fatalf("audit[0] = %+v", audits[0])
+	// The audit callback runs after each response leaves, so the two records
+	// may arrive in either order. Find each one and check its fields.
+	var proxied, missing *Audit
+	for i := range audits {
+		if audits[i].Secret == "tok" {
+			proxied = &audits[i]
+			continue
+		}
+		if audits[i].Secret == "" {
+			missing = &audits[i]
+		}
 	}
-	if audits[1].Secret != "" || audits[1].Status != http.StatusNotFound {
-		t.Fatalf("audit[1] = %+v", audits[1])
+	if proxied == nil || proxied.Method != http.MethodGet || proxied.Path != pfx+"x" || proxied.Status != http.StatusOK {
+		t.Fatalf("audit for the proxied path = %+v, want GET %sx 200", proxied, pfx)
+	}
+	if missing == nil || missing.Status != http.StatusNotFound {
+		t.Fatalf("audit for the unknown path = %+v, want 404", missing)
 	}
 }
 
