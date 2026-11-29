@@ -141,9 +141,16 @@ func TestNewWindowTakesDefaultFold(t *testing.T) {
 			conns = nil
 			mu.Unlock()
 			<-done
+			// The watcher saves after the pane exits. The state file may already
+			// exist from an earlier save, so its existence proves nothing: load
+			// the saved copy and wait until it no longer carries the pane. The
+			// pane id also rides the box entry the exit posts, so the check is
+			// the saved state, not its bytes. A save still in flight when the
+			// test's temp dir is removed is a cleanup failure, not a product one.
 			deadline := time.Now().Add(3 * time.Second)
 			for {
-				if _, err := os.Stat(st.StatePath()); err == nil {
+				saved, err := session.LoadStateAt(st.Dir(), st.Name)
+				if err == nil && saved.Panes[paneID] == nil {
 					break
 				}
 				if time.Now().After(deadline) {
