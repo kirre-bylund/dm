@@ -239,7 +239,7 @@ var ActionDesc = map[string]string{
 	// main
 	"send-prefix":         "Send the prefix key through to the pane instead of waiting for a key command.",
 	"reload":              "Reload config.kdl and its theme file.",
-	"settings":            "Open the settings form: theme, layout, peek, glyphs, fold, shadow and padding. It writes the nodes you change to config.kdl and reloads.",
+	"settings":            "Open the settings form over the focused pane: the config.kdl nodes the config guide lists under Change a setting from inside dm. It writes the nodes you change to config.kdl and reloads.",
 	"restart-server":      "Restart the session's server and this client, keeping every pane running. Both settle on the binary on disk, so an upgrade lands without a detach.",
 	"split-right":         "Split the focused pane side by side, with the new pane on the right.",
 	"split-down":          "Split the focused pane top and bottom, with the new pane below.",

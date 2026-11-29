@@ -54,10 +54,10 @@ func settingsFieldLabels(v *formView) []string {
 	return names
 }
 
-// TestSettingsFieldListAndOpeningValues proves the surface declares the nine
-// settings in order across its two sections, that each opens on the value the
-// running config holds, and that the theme list is built-in then the theme files
-// beside the config, sorted.
+// TestSettingsFieldListAndOpeningValues proves the surface declares the
+// eighteen settings in order across its three tabs, that each opens on the value
+// the running config holds, and that the theme list is built-in then the theme
+// files beside the config, sorted.
 func TestSettingsFieldListAndOpeningValues(t *testing.T) {
 	path := settingsConfigPath(t, `prefix "ctrl+b"
 dashboard-layout "full"
@@ -66,6 +66,17 @@ glyphs "nerd"
 default-fold "fold"
 float-shadow "on"
 padding 3
+tab-min-width 4
+tab-max-width 30
+window-label "{{.ID}}"
+dashboard-preview 70
+history-lines 2000
+palette-rows 12
+shelf-layout "pane"
+shelf-size 55
+ask-rows 40
+ask-cols 120
+ask-split 50
 `)
 	themes := filepath.Join(filepath.Dir(path), "themes")
 	if err := os.MkdirAll(themes, 0o700); err != nil {
@@ -83,14 +94,19 @@ padding 3
 	// unfold fold, while the file says padding 3 and fold.
 	tu.snap.Pad = 2
 	tu.snap.FoldKnown, tu.snap.Fold = true, true
+	// Display carries ten rows, so the screen is tall enough for the whole tab
+	// and the paint assertion reads every one of them.
+	tu.snap.Rows = 50
 	tu.openSettings()
 	v := tu.form
 	if v == nil || !v.local {
 		t.Fatal("the settings float did not open as a local form")
 	}
 	want := []string{
-		"theme", "glyphs", "float-shadow", "padding", "dashboard-preview",
-		"dashboard-layout", "dashboard-peek", "default-fold", "palette-rows",
+		"theme", "glyphs", "float-shadow", "padding", "tab-min-width",
+		"tab-max-width", "dashboard-layout", "dashboard-peek", "dashboard-preview",
+		"window-label", "default-fold", "history-lines", "palette-rows",
+		"shelf-layout", "shelf-size", "ask-rows", "ask-cols", "ask-split",
 	}
 	if got := settingsFieldLabels(v); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("fields = %v, want %v", got, want)
@@ -114,6 +130,9 @@ padding 3
 	if got := settingsChoice(v, settingsGlyphs, ""); got != "nerd" {
 		t.Errorf("glyphs opens on %q, want nerd", got)
 	}
+	if got := settingsChoice(v, settingsShelfLayout, ""); got != "pane" {
+		t.Errorf("shelf-layout opens on %q, want pane", got)
+	}
 	// The file says fold; the server published unfold for new windows.
 	if got := settingsChoice(v, settingsFold, ""); got != "unfold" {
 		t.Errorf("default-fold opens on %q, want the server's unfold", got)
@@ -126,27 +145,49 @@ padding 3
 	if got := v.nums[settingsPadding]; got != 2 {
 		t.Errorf("padding opens on %d, want the snapshot's 2", got)
 	}
-	if got := v.nums[settingsPreview]; got != cfg.DashboardPreview() {
-		t.Errorf("dashboard-preview opens on %d, want the config's %d", got, cfg.DashboardPreview())
+	// The client owns the rest, so each opens on its own config value.
+	numbers := []struct {
+		name string
+		got  int
+		want int
+	}{
+		{"tab-min-width", v.nums[settingsTabMin], 4},
+		{"tab-max-width", v.nums[settingsTabMax], 30},
+		{"dashboard-preview", v.nums[settingsPreview], 70},
+		{"history-lines", v.nums[settingsHistory], 2000},
+		{"palette-rows", v.nums[settingsPaletteRows], 12},
+		{"shelf-size", v.nums[settingsShelfSize], 55},
+		{"ask-rows", v.nums[settingsAskRows], 40},
+		{"ask-cols", v.nums[settingsAskCols], 120},
+		{"ask-split", v.nums[settingsAskSplit], 50},
 	}
-	if got := v.nums[settingsPaletteRows]; got != cfg.PaletteRows() {
-		t.Errorf("palette-rows opens on %d, want the config's %d", got, cfg.PaletteRows())
+	for _, n := range numbers {
+		if n.got != n.want {
+			t.Errorf("%s opens on %d, want the config's %d", n.name, n.got, n.want)
+		}
 	}
-	if len(v.form.Fields) != 9 {
-		t.Errorf("the form carries %d fields, want 9 and no save note", len(v.form.Fields))
+	if got := v.texts[settingsWindowLabel].String(); got != "{{.ID}}" {
+		t.Errorf("window-label opens on %q, want the config's template", got)
 	}
-	// The surface splits into two tabs, and every field names one.
-	if !v.hasStrip() || len(v.secNames) != 2 {
-		t.Fatalf("sections = %v, want the Display and Layout tabs", v.secNames)
+	if len(v.form.Fields) != 18 {
+		t.Errorf("the form carries %d fields, want 18 and no save note", len(v.form.Fields))
 	}
-	if got := []string{v.secNames[0], v.secNames[1]}; got[0] != "Display" || got[1] != "Layout" {
-		t.Errorf("sections = %v, want Display then Layout", got)
+	// The surface splits into three tabs, opens on Display, and every field
+	// names one.
+	if !v.hasStrip() || len(v.secNames) != 3 {
+		t.Fatalf("sections = %v, want the Display, Behaviour and Ask tabs", v.secNames)
+	}
+	if got := v.secNames; got[0] != "Display" || got[1] != "Behaviour" || got[2] != "Ask" {
+		t.Errorf("sections = %v, want Display, Behaviour then Ask", got)
+	}
+	if v.sec != 0 || v.secNames[v.sec] != "Display" {
+		t.Fatalf("the surface opens on section %d, want Display", v.sec)
 	}
 	for i, f := range v.form.Fields {
 		if f.Section == "" {
 			t.Errorf("field %q names no section", f.Name)
 		}
-		if v.fieldSec[i] != 0 && v.fieldSec[i] != 1 {
+		if v.fieldSec[i] < 0 || v.fieldSec[i] > 2 {
 			t.Errorf("field %q landed in section %d", f.Name, v.fieldSec[i])
 		}
 	}
@@ -155,28 +196,38 @@ padding 3
 			t.Errorf("border = %q, want %q in it", v.float.Title, want)
 		}
 	}
-	// The float paints the section on screen and no other, so Display's fields
+	// The float paints the tab on screen and no other, so Display's fields
 	// stand alone until the reader moves the strip.
 	screen := formScreenText(t, tu)
-	for _, want := range []string{"Display", "Layout", "theme", "padding", "built-in"} {
+	for _, want := range []string{"Display", "Behaviour", "Ask", "theme", "tab-min-width", "window-label"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("the painted float does not name %q:\n%s", want, screen)
 		}
 	}
-	for _, unwanted := range []string{"dashboard-layout", "palette-rows"} {
+	for _, unwanted := range []string{"history-lines", "ask-rows"} {
 		if strings.Contains(screen, unwanted) {
-			t.Errorf("the Display tab paints Layout's field %q:\n%s", unwanted, screen)
+			t.Errorf("the Display tab paints the field %q:\n%s", unwanted, screen)
 		}
 	}
 	v.goSection(1)
-	layout := formScreenText(t, tu)
-	for _, want := range []string{"dashboard-layout", "palette-rows", "Layout"} {
-		if !strings.Contains(layout, want) {
-			t.Errorf("the Layout tab does not name %q:\n%s", want, layout)
+	behaviour := formScreenText(t, tu)
+	for _, want := range []string{"Behaviour", "default-fold", "history-lines", "shelf-size"} {
+		if !strings.Contains(behaviour, want) {
+			t.Errorf("the Behaviour tab does not name %q:\n%s", want, behaviour)
 		}
 	}
-	if strings.Contains(layout, "float-shadow") {
-		t.Errorf("the Layout tab paints Display's field:\n%s", layout)
+	if strings.Contains(behaviour, "window-label") || strings.Contains(behaviour, "ask-rows") {
+		t.Errorf("the Behaviour tab paints another tab's field:\n%s", behaviour)
+	}
+	v.goSection(2)
+	ask := formScreenText(t, tu)
+	for _, want := range []string{"Ask", "ask-rows", "ask-cols", "ask-split"} {
+		if !strings.Contains(ask, want) {
+			t.Errorf("the Ask tab does not name %q:\n%s", want, ask)
+		}
+	}
+	if strings.Contains(ask, "history-lines") {
+		t.Errorf("the Ask tab paints the Behaviour field history-lines:\n%s", ask)
 	}
 }
 
@@ -613,7 +664,7 @@ func TestSettingsFloatRefitsOnASnapshot(t *testing.T) {
 
 // TestSettingsWritesAFieldFromTheSectionTheReaderLeft proves the submit reads
 // the whole form and not the tab on screen: a field moved on Display still
-// writes after the reader moves to Layout.
+// writes after the reader moves to Behaviour, and ctrl+s saves from any row.
 func TestSettingsWritesAFieldFromTheSectionTheReaderLeft(t *testing.T) {
 	path := settingsConfigPath(t, "prefix \"ctrl+b\"\npadding 0\npalette-rows 10\n")
 	tu, _ := settingsTUI(t, path, 0)
@@ -621,11 +672,11 @@ func TestSettingsWritesAFieldFromTheSectionTheReaderLeft(t *testing.T) {
 	v.nums[settingsPadding] = 3 // Display
 	feed(tu, "\t")
 	if v.sec != 1 {
-		t.Fatalf("section = %d, want the Layout tab", v.sec)
+		t.Fatalf("section = %d, want the Behaviour tab", v.sec)
 	}
 	v.nums[settingsPaletteRows] = 20
-	v.focus = v.lastFocusableIn(v.sec)
-	feed(tu, "\r")
+	// ctrl+s saves from any row, so a field moved on Display writes from here.
+	feed(tu, "\x13")
 
 	body, err := os.ReadFile(path)
 	if err != nil {
@@ -635,4 +686,216 @@ func TestSettingsWritesAFieldFromTheSectionTheReaderLeft(t *testing.T) {
 	if string(body) != want {
 		t.Fatalf("config.kdl =\n%s\nwant\n%s", body, want)
 	}
+}
+
+// TestSettingsEveryFieldWritesItsOwnNode proves each added row writes its node
+// and nothing else: the file gains the one line the reader moved and every other
+// line keeps its bytes.
+func TestSettingsEveryFieldWritesItsOwnNode(t *testing.T) {
+	const base = "prefix \"ctrl+b\"\npadding 0\n"
+	cases := []struct {
+		node string
+		set  func(v *formView)
+		line string
+	}{
+		{"tab-min-width", func(v *formView) { v.nums[settingsTabMin] = 5 }, "tab-min-width 5\n"},
+		{"tab-max-width", func(v *formView) { v.nums[settingsTabMax] = 30 }, "tab-max-width 30\n"},
+		{"dashboard-layout", func(v *formView) { v.pick[settingsLayout] = 1 }, "dashboard-layout \"full\"\n"},
+		{"dashboard-peek", func(v *formView) { v.pick[settingsPeek] = 1 }, "dashboard-peek \"right\"\n"},
+		{"dashboard-preview", func(v *formView) { v.nums[settingsPreview] = 70 }, "dashboard-preview 70\n"},
+		{"window-label", func(v *formView) { v.texts[settingsWindowLabel].SetValue("{{.ID}}") }, "window-label \"{{.ID}}\"\n"},
+		{"default-fold", func(v *formView) { v.pick[settingsFold] = 1 }, "default-fold \"fold\"\n"},
+		{"history-lines", func(v *formView) { v.nums[settingsHistory] = 2000 }, "history-lines 2000\n"},
+		{"palette-rows", func(v *formView) { v.nums[settingsPaletteRows] = 20 }, "palette-rows 20\n"},
+		{"shelf-layout", func(v *formView) { v.pick[settingsShelfLayout] = 1 }, "shelf-layout \"pane\"\n"},
+		{"shelf-size", func(v *formView) { v.nums[settingsShelfSize] = 60 }, "shelf-size 60\n"},
+		{"ask-rows", func(v *formView) { v.nums[settingsAskRows] = 40 }, "ask-rows 40\n"},
+		{"ask-cols", func(v *formView) { v.nums[settingsAskCols] = 120 }, "ask-cols 120\n"},
+		{"ask-split", func(v *formView) { v.nums[settingsAskSplit] = 50 }, "ask-split 50\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.node, func(t *testing.T) {
+			path := settingsConfigPath(t, base)
+			tu, _ := settingsTUI(t, path, 0)
+			v := tu.form
+			c.set(v)
+			v.focusAt(v.lastFocusable())
+			feed(tu, "\r")
+			body, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := base + c.line; string(body) != want {
+				t.Fatalf("config.kdl =\n%s\nwant\n%s", body, want)
+			}
+			if tu.form != nil {
+				t.Fatal("the float stayed up on a save")
+			}
+		})
+	}
+}
+
+// TestSettingsRefusesAnInvertedTabWidth proves the pair the flat form cannot
+// express: a tab width left above its partner keeps the float open, names the
+// reason and writes nothing.
+func TestSettingsRefusesAnInvertedTabWidth(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		set  func(v *formView)
+		want string
+	}{
+		{
+			name: "min raised above max",
+			text: "prefix \"ctrl+b\"\ntab-min-width 8\ntab-max-width 20\n",
+			set:  func(v *formView) { v.nums[settingsTabMin] = 30 },
+			want: "tab-min-width 30 is above tab-max-width 20",
+		},
+		{
+			name: "max lowered below min",
+			text: "prefix \"ctrl+b\"\ntab-min-width 30\ntab-max-width 40\n",
+			set:  func(v *formView) { v.nums[settingsTabMax] = 10 },
+			want: "tab-min-width 30 is above tab-max-width 10",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := settingsConfigPath(t, c.text)
+			tu, got := settingsTUI(t, path, 0)
+			v := tu.form
+			c.set(v)
+			v.focusAt(v.lastFocusable())
+			feed(tu, "\r")
+			body, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(body) != c.text {
+				t.Fatalf("a refused tab width pair rewrote config.kdl:\n%s", body)
+			}
+			if tu.form == nil {
+				t.Fatal("the float closed on a refusal")
+			}
+			if !strings.Contains(tu.form.note, c.want) {
+				t.Fatalf("note = %q, want it to say %q", tu.form.note, c.want)
+			}
+			testutil.NoMsg(t, got)
+		})
+	}
+}
+
+// TestSettingsRefusesABrokenLabelTemplate proves a template that does not load
+// keeps the float open, names the node and writes nothing.
+func TestSettingsRefusesABrokenLabelTemplate(t *testing.T) {
+	src := "prefix \"ctrl+b\"\nwindow-label \"{{.ID}}\"\n"
+	path := settingsConfigPath(t, src)
+	tu, got := settingsTUI(t, path, 0)
+	v := tu.form
+	v.texts[settingsWindowLabel].SetValue("{{.Nope}}")
+	v.focusAt(v.lastFocusable())
+	feed(tu, "\r")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != src {
+		t.Fatalf("a broken template rewrote config.kdl:\n%s", body)
+	}
+	if tu.form == nil {
+		t.Fatal("the float closed on a broken template")
+	}
+	if !strings.Contains(tu.form.note, "window-label") {
+		t.Fatalf("note = %q, want it to name the window-label node", tu.form.note)
+	}
+	testutil.NoMsg(t, got)
+}
+
+// TestSettingsBlankingTheLabelTemplateWritesAnEmptyString proves a cleared text
+// row writes an empty node: the config runs it as the built-in template, and the
+// raw text the reader left is what the file keeps.
+func TestSettingsBlankingTheLabelTemplateWritesAnEmptyString(t *testing.T) {
+	path := settingsConfigPath(t, "prefix \"ctrl+b\"\nwindow-label \"{{.ID}}\"\n")
+	tu, _ := settingsTUI(t, path, 0)
+	v := tu.form
+	v.texts[settingsWindowLabel].SetValue("")
+	v.focusAt(v.lastFocusable())
+	feed(tu, "\r")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "prefix \"ctrl+b\"\nwindow-label \"\"\n"; string(body) != want {
+		t.Fatalf("config.kdl =\n%s\nwant\n%s", body, want)
+	}
+	if got := tu.km().WindowLabel(); got != keymap.LoadDefault().WindowLabel() {
+		t.Fatalf("the reload runs template %q, want the built-in template", got)
+	}
+}
+
+// TestSettingsWhitespaceLabelTemplateIsAValue proves a node the answer map would
+// drop stays a value: it opens on the space, and an untouched ctrl+s leaves the
+// file byte identical instead of carrying a delete nobody asked for.
+func TestSettingsWhitespaceLabelTemplateIsAValue(t *testing.T) {
+	const src = "prefix \"ctrl+b\"\nwindow-label \" \"\n"
+	path := settingsConfigPath(t, src)
+	tu, got := settingsTUI(t, path, 0)
+	v := tu.form
+	if row := v.texts[settingsWindowLabel].String(); row != " " {
+		t.Fatalf("window-label opens on %q, want the node's space", row)
+	}
+	// ctrl+s is the save key, and the reader moves nothing.
+	feed(tu, "\x13")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != src {
+		t.Fatalf("an untouched save rewrote config.kdl:\n%s", body)
+	}
+	if tu.form != nil {
+		t.Fatal("the float stayed up on an untouched save")
+	}
+	testutil.NoMsg(t, got)
+}
+
+// TestSettingsWhitespaceLabelTemplateBlanksToAnEmptyString proves the space is a
+// value the reader can move: blanking the row writes an empty string, not a
+// delete, and the built-in template runs.
+func TestSettingsWhitespaceLabelTemplateBlanksToAnEmptyString(t *testing.T) {
+	path := settingsConfigPath(t, "prefix \"ctrl+b\"\nwindow-label \" \"\n")
+	tu, _ := settingsTUI(t, path, 0)
+	v := tu.form
+	v.texts[settingsWindowLabel].SetValue("")
+	v.focusAt(v.lastFocusable())
+	feed(tu, "\r")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "prefix \"ctrl+b\"\nwindow-label \"\"\n"; string(body) != want {
+		t.Fatalf("config.kdl =\n%s\nwant\n%s", body, want)
+	}
+}
+
+// TestSettingsLabelTemplateOpensOnTheBuiltIn proves a config without the node
+// opens the field on the template in force, so the row shows the text the label
+// runs rather than a blank.
+func TestSettingsLabelTemplateOpensOnTheBuiltIn(t *testing.T) {
+	path := settingsConfigPath(t, "prefix \"ctrl+b\"\n")
+	tu, got := settingsTUI(t, path, 0)
+	v := tu.form
+	if row := v.texts[settingsWindowLabel].String(); row != keymap.LoadDefault().WindowLabel() {
+		t.Fatalf("window-label opens on %q, want the built-in template", row)
+	}
+	// The reader moves nothing, so the node the file never carried stays absent.
+	v.focusAt(v.lastFocusable())
+	feed(tu, "\r")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "prefix \"ctrl+b\"\n"; string(body) != want {
+		t.Fatalf("an untouched save wrote a node:\n%s", body)
+	}
+	testutil.NoMsg(t, got)
 }

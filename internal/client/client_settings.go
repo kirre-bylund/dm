@@ -22,6 +22,7 @@ import (
 	"dm/internal/panel"
 	"dm/internal/theme"
 	"dm/internal/wire"
+	"dm/internal/wlabel"
 )
 
 // settingsID is the form id the client gives itself. It never crosses the wire,
@@ -33,24 +34,57 @@ const settingsID = "settings"
 const settingsBuiltinTheme = "built-in"
 
 // The field order the surface declares, so a submit reads one index per
-// setting. The fields sit in their sections: Display first, Layout second.
+// setting. The fields sit in their sections: Display first, Behaviour second,
+// Ask third.
 const (
 	settingsTheme = iota
 	settingsGlyphs
 	settingsShadow
 	settingsPadding
-	settingsPreview
+	settingsTabMin
+	settingsTabMax
 	settingsLayout
 	settingsPeek
+	settingsPreview
+	settingsWindowLabel
 	settingsFold
+	settingsHistory
 	settingsPaletteRows
+	settingsShelfLayout
+	settingsShelfSize
+	settingsAskRows
+	settingsAskCols
+	settingsAskSplit
 )
 
-// The two tabs the surface draws. A tab is a section of the same form, so the
+// The three tabs the surface draws. A tab is a section of the same form, so the
 // answer is still one flat object keyed by field name.
 const (
-	settingsDisplaySection = "Display"
-	settingsLayoutSection  = "Layout"
+	settingsDisplaySection   = "Display"
+	settingsBehaviourSection = "Behaviour"
+	settingsAskSection       = "Ask"
+)
+
+// The bounds the fields carry, restated from the parser because its constants
+// are unexported. A bound the config does not have stays off the field: a capped
+// field would open on the cap, not the value in force.
+const (
+	settingsPadFloor      = 0
+	settingsPadCeiling    = 4
+	settingsTabWidthFloor = 3
+	settingsHistoryFloor  = 100
+	settingsHistoryCeil   = 32768
+	settingsPaletteFloor  = 1
+	settingsPreviewFloor  = 0
+	settingsPreviewCeil   = 100
+	settingsShelfFloor    = 20
+	settingsShelfCeil     = 100
+	settingsAskRowsFloor  = 8
+	settingsAskRowsCeil   = 64
+	settingsAskColsFloor  = 40
+	settingsAskColsCeil   = 240
+	settingsAskSplitFloor = 20
+	settingsAskSplitCeil  = 80
 )
 
 // openSettings puts the settings float on the focused pane. The client owns the
@@ -83,6 +117,9 @@ func (t *tui) openSettings() {
 	// The values the form opened on, not the live ones: a submit compares
 	// against these, so it writes only what the reader moved.
 	v.opened = v.values()
+	// The answer map drops a blank text row, so the raw row records the
+	// template in force: a whitespace-only node stays a value, not a blank.
+	v.opened["window-label"] = settingsTextRow(v, settingsWindowLabel)
 	v.float = &panel.FloatingPane{ID: formFloatID, Active: true}
 	v.float.Paint = func(b *bytes.Buffer, r layout.Rect) { v.paint(b, r, t.theme()) }
 	t.form = v
@@ -112,17 +149,23 @@ func (t *tui) settingsSaveReason() string {
 	return ""
 }
 
-// settingsFields is the form document: the nine nodes the surface writes, in
-// order across two sections, each opening on the value the running config
+// settingsFields is the form document: the eighteen nodes the surface writes,
+// in order across three sections, each opening on the value the running config
 // holds. The save reason is not a field: it rides the float's status row, so it
 // paints on whichever tab opens first.
 func (t *tui) settingsFields(cfg *keymap.Config) []wire.FormField {
-	padLo, padHi := 0, 4
-	previewLo, previewHi := 0, 100
+	padLo, padHi := settingsPadFloor, settingsPadCeiling
+	tabLo := settingsTabWidthFloor
+	previewLo, previewHi := settingsPreviewFloor, settingsPreviewCeil
 	// palette-rows has no upper bound in the config, so the field carries none:
 	// a capped field would open on the cap, not the value in force, and one
 	// arrow would write a value the reader never asked for.
-	rowsLo := 1
+	rowsLo := settingsPaletteFloor
+	historyLo, historyHi := settingsHistoryFloor, settingsHistoryCeil
+	shelfLo, shelfHi := settingsShelfFloor, settingsShelfCeil
+	askRowsLo, askRowsHi := settingsAskRowsFloor, settingsAskRowsCeil
+	askColsLo, askColsHi := settingsAskColsFloor, settingsAskColsCeil
+	askSplitLo, askSplitHi := settingsAskSplitFloor, settingsAskSplitCeil
 	fields := []wire.FormField{
 		{
 			Name: "theme", Kind: form.KindChoice, Label: "theme", Section: settingsDisplaySection,
@@ -145,32 +188,78 @@ func (t *tui) settingsFields(cfg *keymap.Config) []wire.FormField {
 			Value: t.pad(), Min: &padLo, Max: &padHi,
 		},
 		{
-			Name: "dashboard-preview", Kind: form.KindNumber, Label: "dashboard-preview",
-			Section: settingsDisplaySection,
-			Value:   cfg.DashboardPreview(), Min: &previewLo, Max: &previewHi,
+			Name: "tab-min-width", Kind: form.KindNumber, Label: "tab-min-width",
+			Section: settingsDisplaySection, Value: cfg.TabMinWidth(), Min: &tabLo,
+		},
+		{
+			Name: "tab-max-width", Kind: form.KindNumber, Label: "tab-max-width",
+			Section: settingsDisplaySection, Value: cfg.TabMaxWidth(), Min: &tabLo,
 		},
 		{
 			Name: "dashboard-layout", Kind: form.KindChoice, Label: "dashboard-layout",
-			Section: settingsLayoutSection,
+			Section: settingsDisplaySection,
 			Options: []wire.FormOption{"float", "full"},
 			Value:   settingsLayoutLabel(cfg),
 		},
 		{
 			Name: "dashboard-peek", Kind: form.KindChoice, Label: "dashboard-peek",
-			Section: settingsLayoutSection,
+			Section: settingsDisplaySection,
 			Options: []wire.FormOption{"down", "right"},
 			Value:   settingsPeekLabel(cfg),
 		},
 		{
+			Name: "dashboard-preview", Kind: form.KindNumber, Label: "dashboard-preview",
+			Section: settingsDisplaySection,
+			Value:   cfg.DashboardPreview(), Min: &previewLo, Max: &previewHi,
+		},
+		{
+			// The field carries the template in force. An empty field means the
+			// absent node, which is the built-in template, so clearing it
+			// deletes the node instead of writing an empty one.
+			Name: "window-label", Kind: form.KindText, Label: "window-label",
+			Section: settingsDisplaySection, Value: cfg.WindowLabel(),
+		},
+		{
 			Name: "default-fold", Kind: form.KindChoice, Label: "default-fold",
-			Section: settingsLayoutSection,
+			Section: settingsBehaviourSection,
 			Options: []wire.FormOption{"unfold", "fold"},
 			Value:   settingsFoldLabel(t.foldDefault(cfg)),
 		},
 		{
+			Name: "history-lines", Kind: form.KindNumber, Label: "history-lines",
+			Section: settingsBehaviourSection,
+			Value:   cfg.HistoryLines(), Min: &historyLo, Max: &historyHi,
+		},
+		{
 			Name: "palette-rows", Kind: form.KindNumber, Label: "palette-rows",
-			Section: settingsLayoutSection,
+			Section: settingsBehaviourSection,
 			Value:   cfg.PaletteRows(), Min: &rowsLo,
+		},
+		{
+			Name: "shelf-layout", Kind: form.KindChoice, Label: "shelf-layout",
+			Section: settingsBehaviourSection,
+			Options: []wire.FormOption{"centered", "pane"},
+			Value:   settingsShelfLabel(cfg),
+		},
+		{
+			Name: "shelf-size", Kind: form.KindNumber, Label: "shelf-size",
+			Section: settingsBehaviourSection,
+			Value:   cfg.ShelfSize(), Min: &shelfLo, Max: &shelfHi,
+		},
+		{
+			Name: "ask-rows", Kind: form.KindNumber, Label: "ask-rows",
+			Section: settingsAskSection,
+			Value:   cfg.AskRows(), Min: &askRowsLo, Max: &askRowsHi,
+		},
+		{
+			Name: "ask-cols", Kind: form.KindNumber, Label: "ask-cols",
+			Section: settingsAskSection,
+			Value:   cfg.AskCols(), Min: &askColsLo, Max: &askColsHi,
+		},
+		{
+			Name: "ask-split", Kind: form.KindNumber, Label: "ask-split",
+			Section: settingsAskSection,
+			Value:   cfg.AskSplit(), Min: &askSplitLo, Max: &askSplitHi,
 		},
 	}
 	return fields
@@ -248,6 +337,14 @@ func settingsPeekLabel(cfg *keymap.Config) string {
 	return "right"
 }
 
+// settingsShelfLabel is where the shelved pane tray lands.
+func settingsShelfLabel(cfg *keymap.Config) string {
+	if cfg.ShelfCentered() {
+		return "centered"
+	}
+	return "pane"
+}
+
 // settingsGlyphLabel is the glyph vocabulary the config names.
 func settingsGlyphLabel(set theme.GlyphSet) string {
 	switch set {
@@ -289,49 +386,89 @@ func settingsChoice(v *formView, i int, cur string) string {
 }
 
 // settingsChanges is the patch the reader asked for: only the nodes the reader
-// moved. A theme of built-in deletes the node, because that is the config
-// without one. The comparison is against the values the form opened on, so a
-// keypress that changed nothing writes nothing, even when another client saved
-// something else while the form was up.
+// moved. The comparison is against the values the form opened on, so a keypress
+// that changed nothing writes nothing, even when another client saved something
+// else while the form was up.
 func settingsChanges(v *formView) []configwrite.Change {
 	draft := v.values()
 	var out []configwrite.Change
 	if got, was := settingsValueString(draft, "theme"), settingsValueString(v.opened, "theme"); got != was {
+		// A theme of built-in deletes the node, because that is the config
+		// without one.
 		if got == settingsBuiltinTheme {
 			out = append(out, configwrite.Change{Node: "theme"})
 		} else {
 			out = append(out, configwrite.Change{Node: "theme", Value: strconv.Quote(got)})
 		}
 	}
-	if got, was := settingsValueString(draft, "dashboard-layout"), settingsValueString(v.opened, "dashboard-layout"); got != was {
-		out = append(out, configwrite.Change{Node: "dashboard-layout", Value: strconv.Quote(got)})
+	out = settingsLabelChange(out, draft, v.opened, "glyphs")
+	out = settingsToggleChange(out, draft, v.opened, "float-shadow")
+	out = settingsNumberChange(out, draft, v.opened, "padding")
+	out = settingsNumberChange(out, draft, v.opened, "tab-min-width")
+	out = settingsNumberChange(out, draft, v.opened, "tab-max-width")
+	out = settingsLabelChange(out, draft, v.opened, "dashboard-layout")
+	out = settingsLabelChange(out, draft, v.opened, "dashboard-peek")
+	out = settingsNumberChange(out, draft, v.opened, "dashboard-preview")
+	out = settingsTemplateChange(out, v)
+	out = settingsLabelChange(out, draft, v.opened, "default-fold")
+	out = settingsNumberChange(out, draft, v.opened, "history-lines")
+	out = settingsNumberChange(out, draft, v.opened, "palette-rows")
+	out = settingsLabelChange(out, draft, v.opened, "shelf-layout")
+	out = settingsNumberChange(out, draft, v.opened, "shelf-size")
+	out = settingsNumberChange(out, draft, v.opened, "ask-rows")
+	out = settingsNumberChange(out, draft, v.opened, "ask-cols")
+	out = settingsNumberChange(out, draft, v.opened, "ask-split")
+	return out
+}
+
+// settingsLabelChange adds the change that sets one choice node to its picked
+// label, when the reader moved it.
+func settingsLabelChange(out []configwrite.Change, draft, opened form.Values, node string) []configwrite.Change {
+	if got, was := settingsValueString(draft, node), settingsValueString(opened, node); got != was {
+		return append(out, configwrite.Change{Node: node, Value: strconv.Quote(got)})
 	}
-	if got, was := settingsValueString(draft, "dashboard-peek"), settingsValueString(v.opened, "dashboard-peek"); got != was {
-		out = append(out, configwrite.Change{Node: "dashboard-peek", Value: strconv.Quote(got)})
+	return out
+}
+
+// settingsNumberChange adds the change that sets one number node, when the
+// reader moved it.
+func settingsNumberChange(out []configwrite.Change, draft, opened form.Values, node string) []configwrite.Change {
+	if got, was := settingsValueInt(draft, node), settingsValueInt(opened, node); got != was {
+		return append(out, configwrite.Change{Node: node, Value: strconv.Itoa(got)})
 	}
-	if got, was := settingsValueString(draft, "glyphs"), settingsValueString(v.opened, "glyphs"); got != was {
-		out = append(out, configwrite.Change{Node: "glyphs", Value: strconv.Quote(got)})
-	}
-	if got, was := settingsValueString(draft, "default-fold"), settingsValueString(v.opened, "default-fold"); got != was {
-		out = append(out, configwrite.Change{Node: "default-fold", Value: strconv.Quote(got)})
-	}
-	if got, was := settingsValueBool(draft, "float-shadow"), settingsValueBool(v.opened, "float-shadow"); got != was {
+	return out
+}
+
+// settingsToggleChange adds the change that sets one toggle node, when the
+// reader moved it.
+func settingsToggleChange(out []configwrite.Change, draft, opened form.Values, node string) []configwrite.Change {
+	if got, was := settingsValueBool(draft, node), settingsValueBool(opened, node); got != was {
 		value := "off"
 		if got {
 			value = "on"
 		}
-		out = append(out, configwrite.Change{Node: "float-shadow", Value: strconv.Quote(value)})
-	}
-	if got, was := settingsValueInt(draft, "padding"), settingsValueInt(v.opened, "padding"); got != was {
-		out = append(out, configwrite.Change{Node: "padding", Value: strconv.Itoa(got)})
-	}
-	if got, was := settingsValueInt(draft, "dashboard-preview"), settingsValueInt(v.opened, "dashboard-preview"); got != was {
-		out = append(out, configwrite.Change{Node: "dashboard-preview", Value: strconv.Itoa(got)})
-	}
-	if got, was := settingsValueInt(draft, "palette-rows"), settingsValueInt(v.opened, "palette-rows"); got != was {
-		out = append(out, configwrite.Change{Node: "palette-rows", Value: strconv.Itoa(got)})
+		return append(out, configwrite.Change{Node: node, Value: strconv.Quote(value)})
 	}
 	return out
+}
+
+// settingsTemplateChange adds the change that sets window-label, when the raw
+// text row moved. The row carries the text because the answer map drops a blank
+// text field, so a space is a value the map cannot hold. A reader who blanks the
+// row writes an empty string, which the config runs as the built-in template.
+func settingsTemplateChange(out []configwrite.Change, v *formView) []configwrite.Change {
+	got := settingsTextRow(v, settingsWindowLabel)
+	was, _ := v.opened["window-label"].(string)
+	if got == was {
+		return out
+	}
+	return append(out, configwrite.Change{Node: "window-label", Value: strconv.Quote(got)})
+}
+
+// settingsTextRow is the raw text one text field holds, before the answer map
+// drops a blank value.
+func settingsTextRow(v *formView, i int) string {
+	return v.texts[i].String()
 }
 
 // settingsValueString reads a string from one answer map.
@@ -383,6 +520,10 @@ func (t *tui) settingsSubmit() {
 		t.settingsNote(err)
 		return
 	}
+	if err := settingsRuleError(v, changes); err != nil {
+		t.settingsNote(err)
+		return
+	}
 	out, err := configwrite.Patch(text, changes)
 	if err != nil {
 		t.settingsNote(err)
@@ -403,6 +544,38 @@ func (t *tui) settingsSubmit() {
 	if err := t.reload(); err != nil {
 		t.configFailed()
 	}
+}
+
+// settingsRuleError refuses the two rules the flat form cannot express before
+// anything is written: the tab widths stay in order, and a window-label template
+// parses. Only a moved field is checked, because the pair the running config
+// holds is already in order and its template already loads.
+func settingsRuleError(v *formView, changes []configwrite.Change) error {
+	var widths, label bool
+	for _, ch := range changes {
+		switch ch.Node {
+		case "tab-min-width", "tab-max-width":
+			widths = true
+		case "window-label":
+			label = true
+		}
+	}
+	if !widths && !label {
+		return nil
+	}
+	draft := v.values()
+	if widths {
+		min, max := settingsValueInt(draft, "tab-min-width"), settingsValueInt(draft, "tab-max-width")
+		if min > max {
+			return fmt.Errorf("tab-min-width %d is above tab-max-width %d", min, max)
+		}
+	}
+	if label {
+		if err := wlabel.Check(settingsTextRow(v, settingsWindowLabel)); err != nil {
+			return fmt.Errorf("window-label: %w", err)
+		}
+	}
+	return nil
 }
 
 // settingsThemeError loads the theme a change names, so a save never installs a
