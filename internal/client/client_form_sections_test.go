@@ -68,67 +68,96 @@ func TestFormDrawsTheStripOnlyForTwoSections(t *testing.T) {
 	}
 }
 
-// TestFormPgupPgdnWalkTheStripAndWrap: pgdn moves forward, pgup back, and either
-// one wraps at its end. The brackets stay text, so a text answer holds them.
-func TestFormPgupPgdnWalkTheStripAndWrap(t *testing.T) {
+// TestFormTabWalksTheStripAndWraps: tab moves forward, shift-tab back, and
+// either one wraps at its end. The brackets stay text, so a text answer holds
+// them.
+func TestFormTabWalksTheStripAndWraps(t *testing.T) {
 	t.Parallel()
 	tu, _ := formTUI(t, formSectionFields())
 	v := tu.form
 	if v.sec != 0 || v.focus != 0 {
 		t.Fatalf("form opens on section %d focus %d, want the first Server field", v.sec, v.focus)
 	}
-	feed(tu, "\x1b[6~")
+	feed(tu, "\t")
 	if v.sec != 1 || v.focus != 3 {
-		t.Fatalf("pgdn landed on section %d focus %d, want the first Job field", v.sec, v.focus)
+		t.Fatalf("tab landed on section %d focus %d, want the first Job field", v.sec, v.focus)
 	}
-	feed(tu, "\x1b[6~")
+	feed(tu, "\t")
 	if v.sec != 0 || v.focus != 0 {
-		t.Fatalf("pgdn did not wrap: section %d focus %d", v.sec, v.focus)
+		t.Fatalf("tab did not wrap: section %d focus %d", v.sec, v.focus)
 	}
-	feed(tu, "\x1b[5~")
+	feed(tu, "\x1b[Z")
 	if v.sec != 1 || v.focus != 3 {
-		t.Fatalf("pgup did not wrap back: section %d focus %d", v.sec, v.focus)
+		t.Fatalf("shift-tab did not wrap back: section %d focus %d", v.sec, v.focus)
 	}
 }
 
-// TestFormTabStaysInsideTheSection: tab and shift-tab walk the current
-// section's fields and wrap inside it, never crossing to the next tab.
-func TestFormTabStaysInsideTheSection(t *testing.T) {
+// TestFormTabSwitchesSectionsAndJKWrapsRows: tab and shift-tab walk the strip,
+// while j and k move the rows of the section on screen and wrap inside it.
+func TestFormTabSwitchesSectionsAndJKWrapsRows(t *testing.T) {
 	t.Parallel()
-	tu, _ := formTUI(t, formSectionFields())
+	// Every row is non-text, so j and k move them rather than type into them.
+	tu, _ := formTUI(t, []wire.FormField{
+		{Name: "one", Kind: form.KindNumber, Label: "One", Section: "First"},
+		{Name: "two", Kind: form.KindNumber, Label: "Two", Section: "First"},
+		{Name: "three", Kind: form.KindChoice, Label: "Three",
+			Options: []wire.FormOption{"a", "b"}, Section: "Second"},
+		{Name: "four", Kind: form.KindToggle, Label: "Four", Section: "Second"},
+	})
 	v := tu.form
-	for _, want := range []int{1, 2, 0} {
-		feed(tu, "\t")
-		if v.sec != 0 || v.focus != want {
-			t.Fatalf("tab landed on section %d focus %d, want %d in Server", v.sec, v.focus, want)
-		}
+	feed(tu, "\t")
+	if v.sec != 1 || v.focus != 2 {
+		t.Fatalf("tab landed on section %d focus %d, want the first Second field", v.sec, v.focus)
+	}
+	feed(tu, "\t")
+	if v.sec != 0 || v.focus != 0 {
+		t.Fatalf("tab landed on section %d focus %d, want the first First field", v.sec, v.focus)
 	}
 	feed(tu, "\x1b[Z")
-	if v.focus != 2 {
-		t.Fatalf("shift-tab from the first field focused %d, want the last Server field 2", v.focus)
+	if v.sec != 1 || v.focus != 2 {
+		t.Fatalf("shift-tab landed on section %d focus %d, want the first Second field", v.sec, v.focus)
+	}
+	// j and k wrap inside the Second section and never leave it.
+	feed(tu, "j")
+	if v.sec != 1 || v.focus != 3 {
+		t.Fatalf("j landed on section %d focus %d, want the last Second field", v.sec, v.focus)
+	}
+	feed(tu, "j")
+	if v.sec != 1 || v.focus != 2 {
+		t.Fatalf("j wrapped to section %d focus %d, want the first Second field", v.sec, v.focus)
+	}
+	feed(tu, "k")
+	if v.sec != 1 || v.focus != 3 {
+		t.Fatalf("k wrapped to section %d focus %d, want the last Second field", v.sec, v.focus)
 	}
 }
 
 // TestFormEnterMovesSectionThenSubmits: enter on the last field of a section
 // moves to the next section, and enter on the last field of the last section
-// submits.
+// submits. Both last rows take no pick, because a pickable row is picked instead.
 func TestFormEnterMovesSectionThenSubmits(t *testing.T) {
 	t.Parallel()
-	tu, got := formTUI(t, formSectionFields())
+	tu, got := formTUI(t, []wire.FormField{
+		{Name: "host", Kind: form.KindText, Label: "Host", Value: "dm", Section: "Server"},
+		{Name: "port", Kind: form.KindNumber, Label: "Port", Value: float64(42),
+			Min: formIntPtr(1), Max: formIntPtr(99), Section: "Server"},
+		{Name: "name", Kind: form.KindText, Label: "Name", Value: "job", Section: "Job"},
+		{Name: "workers", Kind: form.KindNumber, Label: "Workers", Value: float64(4),
+			Section: "Job"},
+	})
 	v := tu.form
-	feed(tu, "\t")
-	feed(tu, "\t")
-	if v.focus != 2 {
-		t.Fatalf("focus = %d, want the last Server field 2", v.focus)
+	feed(tu, "\x1b[B")
+	if v.focus != 1 {
+		t.Fatalf("focus = %d, want the last Server field 1", v.focus)
 	}
 	feed(tu, "\r")
-	if v.sec != 1 || v.focus != 3 {
+	if v.sec != 1 || v.focus != 2 {
 		t.Fatalf("enter landed on section %d focus %d, want the first Job field", v.sec, v.focus)
 	}
 	testutil.NoMsg(t, got)
-	feed(tu, "\t")
-	if v.focus != 4 {
-		t.Fatalf("focus = %d, want the last Job field 4", v.focus)
+	feed(tu, "\x1b[B")
+	if v.focus != 3 {
+		t.Fatalf("focus = %d, want the last Job field 3", v.focus)
 	}
 	feed(tu, "\r")
 	m := nextBoxMsg(t, got)
@@ -139,7 +168,7 @@ func TestFormEnterMovesSectionThenSubmits(t *testing.T) {
 }
 
 // TestFormStripClickRefitsTheFloat: a click on a tab lands with the height of
-// the section it opens, the way pgup and pgdn do, so no field row is cut and no
+// the section it opens, the way tab and shift-tab do, so no field row is cut and no
 // blank row is left under a short one.
 func TestFormStripClickRefitsTheFloat(t *testing.T) {
 	t.Parallel()
@@ -200,12 +229,13 @@ func TestFormRefusalMovesToTheFieldsSection(t *testing.T) {
 	tu, got := formTUI(t, formSectionFields())
 	v := tu.form
 	v.texts[0].SetValue("")
-	feed(tu, "\x1b[6~")
 	feed(tu, "\t")
+	feed(tu, "\x1b[B")
 	if v.sec != 1 || v.focus != 4 {
 		t.Fatalf("focus = section %d field %d, want the last Job field", v.sec, v.focus)
 	}
-	feed(tu, "\r")
+	// The last row is a choice, so it takes the pick; ctrl+s submits instead.
+	feed(tu, "\x13")
 	m := nextBoxMsg(t, got)
 	tu.apply(wire.Msg{
 		Type: "resp", Action: "form-answer", ID: m.ID, OK: false,

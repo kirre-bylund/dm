@@ -72,11 +72,14 @@ func (t *tui) openSettings() {
 		readOnly: t.readOnly, noSubmit: reason != "",
 		form: wire.Form{
 			ID: settingsID, Pane: t.snap.Focus, Title: "Settings", AskedBy: "dm",
-			Fields: t.settingsFields(cfg, reason),
+			Fields: t.settingsFields(cfg),
 		},
 	}
 	v.onSubmit = t.settingsSubmit
 	v.reset(t.theme())
+	// The reason paints on the float's status row, so the first screen says why
+	// the save key is off instead of a tab the reader has not opened.
+	v.note = reason
 	// The values the form opened on, not the live ones: a submit compares
 	// against these, so it writes only what the reader moved.
 	v.opened = v.values()
@@ -99,20 +102,21 @@ func (t *tui) openSettings() {
 func (t *tui) settingsSaveReason() string {
 	switch {
 	case t.keymapSeam:
-		return "this client was given its keymap, so there is no config file to write"
+		return "keymap given: no config to write"
 	case t.readOnly:
-		return "this is a read-only client, so it cannot write the config"
+		return "read-only: config cannot be written"
 	}
 	if _, err := keymap.DefaultPath(); err != nil {
-		return "this client has no config path, so there is no file to write"
+		return "no config path: no file to write"
 	}
 	return ""
 }
 
 // settingsFields is the form document: the nine nodes the surface writes, in
 // order across two sections, each opening on the value the running config
-// holds. A save reason rides under them as one note.
-func (t *tui) settingsFields(cfg *keymap.Config, reason string) []wire.FormField {
+// holds. The save reason is not a field: it rides the float's status row, so it
+// paints on whichever tab opens first.
+func (t *tui) settingsFields(cfg *keymap.Config) []wire.FormField {
 	padLo, padHi := 0, 4
 	previewLo, previewHi := 0, 100
 	// palette-rows has no upper bound in the config, so the field carries none:
@@ -168,12 +172,6 @@ func (t *tui) settingsFields(cfg *keymap.Config, reason string) []wire.FormField
 			Section: settingsLayoutSection,
 			Value:   cfg.PaletteRows(), Min: &rowsLo,
 		},
-	}
-	if reason != "" {
-		fields = append(fields, wire.FormField{
-			Name: "note", Kind: form.KindNote, Text: reason,
-			Section: settingsLayoutSection,
-		})
 	}
 	return fields
 }

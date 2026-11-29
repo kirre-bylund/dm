@@ -5,8 +5,8 @@ the file to copy. It is a release form: a version, a channel, platforms, a dry r
 flag, a job count, a timeout, an accent colour and a note.
 
 `sections.json` carries two sections, Server and Job, so the float draws a tab
-strip, shows one section's fields at a time, and `pgup` and `pgdn` move between
-the tabs.
+strip, shows one section's fields at a time, and `tab` and `shift-tab` move
+between the tabs.
 
 The contract is [docs/guide/forms.md](../../docs/guide/forms.md): the open body, what each of
 the eight kinds answers with, the JSON every verb prints and the fifteen refusal

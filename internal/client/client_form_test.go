@@ -72,6 +72,48 @@ func formScreenText(t *testing.T, tu *tui) string {
 	return strings.Join(rows, "\n")
 }
 
+// formDrawnAt draws the float through its real Draw path on a cols x rows
+// screen and returns the screen and the float's interior rect. The draw goes
+// through the panel, so a test sees the border the reader sees, clamped right
+// border included.
+func formDrawnAt(t *testing.T, tu *tui, cols, rows int) (*vt.Term, layout.Rect) {
+	t.Helper()
+	v := tu.form
+	if v == nil {
+		t.Fatal("no form float")
+	}
+	tu.snap.Cols, tu.snap.Rows = cols, rows
+	v.fit(tu.snap, theme.DefaultTheme())
+	var buf bytes.Buffer
+	v.float.Draw(&buf, theme.DefaultTheme())
+	screen := vt.NewTerm(cols, rows)
+	screen.Write(buf.Bytes())
+	screen.Flush()
+	return screen, v.float.Rect
+}
+
+// formPaintedRowAt is the first drawn row that carries want, with its row index
+// and its text, trailing blanks trimmed.
+func formPaintedRowAt(t *testing.T, screen *vt.Term, rows, cols int, want string) (int, string) {
+	t.Helper()
+	for y := 0; y < rows; y++ {
+		var b strings.Builder
+		for x := 0; x < cols; x++ {
+			c := screen.Grid().Cell(x, y).Content
+			if c == "" {
+				c = " "
+			}
+			b.WriteString(c)
+		}
+		row := strings.TrimRight(b.String(), " ")
+		if strings.Contains(row, want) {
+			return y, row
+		}
+	}
+	t.Fatalf("no painted row carries %q", want)
+	return 0, ""
+}
+
 // formAnswerReq reads the body of a form-answer request.
 func formAnswerReq(t *testing.T, m wire.Msg) form.AnswerReq {
 	t.Helper()
@@ -219,7 +261,7 @@ func TestFormDrawsEachKind(t *testing.T) {
 		"Cache", "on",
 		"Workers", "4",
 		"Size", "[", "3",
-		"tab", "shift-tab", "space", "enter", "esc",
+		"tab", "shift-tab", "space", "ctrl+s", "esc",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("the float does not draw %q:\n%s", want, text)
@@ -260,7 +302,7 @@ func TestFormToggleAndChoiceTakeAKey(t *testing.T) {
 	if tu.form.focus != 2 {
 		t.Fatalf("focus = %d, want the choice at 2", tu.form.focus)
 	}
-	feed(tu, "\x1b[B")
+	feed(tu, "l")
 	if tu.form.sel[2] != 1 {
 		t.Fatalf("option cursor = %d, want team at 1", tu.form.sel[2])
 	}
@@ -318,7 +360,7 @@ func TestFormSubmitSendsTypedValues(t *testing.T) {
 	if tu.form.focus != 2 {
 		t.Fatalf("focus = %d, want the choice at 2", tu.form.focus)
 	}
-	feed(tu, "\x1b[B")
+	feed(tu, "l")
 	feed(tu, " ")
 	feed(tu, "\t")
 	if tu.form.focus != 3 {
@@ -407,7 +449,8 @@ func TestFormRefusalKeepsTheFormAndMovesFocus(t *testing.T) {
 	if tu.form.focus != 1 {
 		t.Fatalf("focus = %d, want the toggle at 1", tu.form.focus)
 	}
-	feed(tu, "\r")
+	// A toggle takes the pick, so ctrl+s is the submit key here.
+	feed(tu, "\x13")
 	m := nextBoxMsg(t, got)
 	tu.apply(wire.Msg{
 		Type: "resp", Action: "form-answer", ID: m.ID, OK: false,
@@ -618,9 +661,10 @@ func formBarColour(t *testing.T, tu *tui, sq layout.Rect) string {
 	return ""
 }
 
-// TestFormColourArrowsMoveTheCell: the arrows move the square's cursor one cell,
-// stop at the edge, and the submitted value follows the cell it lands on.
-func TestFormColourArrowsMoveTheCell(t *testing.T) {
+// TestFormColourKeysMoveTheCell: left and right move the hue and j and k the
+// lightness, the cursor stops at the edge, and the submitted value follows the
+// cell it lands on.
+func TestFormColourKeysMoveTheCell(t *testing.T) {
 	t.Parallel()
 	tu, got := formTUI(t, []wire.FormField{
 		{Name: "colour", Kind: form.KindColour, Label: "Colour", Value: "#bb9af7"},
@@ -642,14 +686,14 @@ func TestFormColourArrowsMoveTheCell(t *testing.T) {
 	if c.Hex() != start {
 		t.Fatalf("left arrow did not return to %s", start)
 	}
-	feed(tu, "\x1b[B")
+	feed(tu, "j")
 	if _, cy := formCursor(t, tu, sq); cy != 5 {
-		t.Fatalf("down arrow left the cursor at row %d", cy)
+		t.Fatalf("j left the cursor at row %d", cy)
 	}
 	// The edge holds, and the value is the edge cell's colour.
 	for i := 0; i < 30; i++ {
 		feed(tu, "\x1b[D")
-		feed(tu, "\x1b[A")
+		feed(tu, "k")
 	}
 	if cx, cy := formCursor(t, tu, sq); cx != 0 || cy != 0 {
 		t.Fatalf("the cursor ran past the origin: %d,%d", cx, cy)
@@ -741,5 +785,68 @@ func TestFormVimKeysMoveANonTextField(t *testing.T) {
 	feed(tu, "k")
 	if _, cy := formCursor(t, tu, sq); cy != 4 {
 		t.Fatalf("k left the cursor on row %d, want 4", cy)
+	}
+}
+
+// TestFormStatusRowElides: the status row stops one cell short like the rule and
+// the keys, so a float clamped to the right edge keeps the mark inside the box
+// at exactly the narrow widths the row has to cut. The read-only reason still
+// fits whole at 40 columns, and a long daemon refusal takes the same treatment.
+func TestFormStatusRowElides(t *testing.T) {
+	settingsConfigPath(t, "prefix \"ctrl+b\"\n")
+	tu, _ := switcherTUI(t)
+	tu.readOnly = true
+	tu.snap.Cols, tu.snap.Rows = 40, 30
+	tu.openSettings()
+	v := tu.form
+	reason := v.note
+	if !strings.Contains(reason, "read-only") {
+		t.Fatalf("status = %q, want the read-only reason", reason)
+	}
+	th := theme.DefaultTheme()
+	mark := th.Glyphs.ElideMark()
+	border := th.Glyphs.BorderVertical
+
+	// 40 columns clamps the float to the right edge: X+W == cols, so the right
+	// border lands on the last screen column. The reason still paints whole.
+	screen, r := formDrawnAt(t, tu, 40, 30)
+	if r.X+r.W != 40 {
+		t.Fatalf("the float %+v is not pinned to 40 columns", r)
+	}
+	y, row := formPaintedRowAt(t, screen, 30, 40, "read-only")
+	if !strings.Contains(row, reason) {
+		t.Fatalf("the 40 column status row cuts the reason: %q", row)
+	}
+	if got := screen.Grid().Cell(r.X+r.W-1, y).Content; got != border {
+		t.Fatalf("the right border is not the last cell: %q in %q", got, row)
+	}
+
+	// 24 columns cuts it. The mark is the last cell before the border, and the
+	// border never eats it.
+	screen, r = formDrawnAt(t, tu, 24, 30)
+	if r.X+r.W != 24 {
+		t.Fatalf("the float %+v is not pinned to 24 columns", r)
+	}
+	y, row = formPaintedRowAt(t, screen, 30, 24, "read-only")
+	if got := screen.Grid().Cell(r.X+r.W-2, y).Content; got != mark {
+		t.Fatalf("the last cell before the border = %q, want the mark %q; row %q", got, mark, row)
+	}
+	if got := screen.Grid().Cell(r.X+r.W-1, y).Content; got != border {
+		t.Fatalf("the right border is not the last cell: %q in %q", got, row)
+	}
+	if !strings.Contains(row, " read-only") {
+		t.Fatalf("the cut status row dropped its head: %q", row)
+	}
+
+	// A long daemon refusal on the same row keeps the mark inside the border.
+	tu2, _ := formTUI(t, formFields())
+	tu2.form.note = strings.Repeat("bad_value: that field is refused ", 4)
+	screen, r = formDrawnAt(t, tu2, 40, 30)
+	y, row = formPaintedRowAt(t, screen, 30, 40, "bad_value")
+	if got := screen.Grid().Cell(r.X+r.W-2, y).Content; got != mark {
+		t.Fatalf("a long refusal's last cell before the border = %q, want the mark %q; row %q", got, mark, row)
+	}
+	if got := screen.Grid().Cell(r.X+r.W-1, y).Content; got != border {
+		t.Fatalf("the right border is not the last cell: %q in %q", got, row)
 	}
 }

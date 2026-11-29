@@ -141,8 +141,9 @@ Answers with `#rrggbb`, always. The field has no empty state. A declared default
 that is not a valid colour is refused when the form opens into the client, and
 the field starts from the first theme accent instead of failing the whole form.
 
-Keys: `h`/`l` move the hue a cell, `j`/`k` the lightness, and a click lands on the
-cell under the pointer.
+Keys: `h`/`l` and left/right move the hue a cell, `j`/`k` the lightness, and a
+click lands on the cell under the pointer. The up and down arrows leave the row,
+because a two-axis picker needs both axes.
 
 ### `note`
 
@@ -152,6 +153,45 @@ Static prose. It carries no value, answers nothing and is never focusable.
 {"name": "hint", "kind": "note",
  "text": "Locked and beta builds still ask for a version."}
 ```
+
+## Keys
+
+One key table serves every form.
+
+| key | what it does |
+| --- | --- |
+| `j` `k` `down` `up` | the next and previous row inside the active section, wrapping. In a text row `j` and `k` are text; the up and down arrows still leave it. A colour row keeps `j` and `k` for its lightness. |
+| `tab` `shift-tab` | the next and previous section, wrapping. A form with no section or one moves to the next and previous row instead. |
+| `h` `l` `left` `right` | the row's value: a choice, a number, a range, a hue, and the caret of a text row. |
+| `space` | the pick on a pickable row, and a space in a text row. |
+| `enter` | the pick on a pickable row, wherever it sits; a row that takes no pick moves to the next section from the last row of a section, and submits from the last row of the last section. |
+| `ctrl+s` | submit from any row of any section. |
+| `ctrl+f` | the search row, from any row. |
+| `/` | the search row, unless the focused row takes typing, where it is a slash. |
+| `esc` | cancel the form. |
+
+A text row keeps every printable key, so a text answer may hold `j`, `k`, a space,
+a slash or a bracket. Every other row gives `j`, `k`, `h`, `l`, `space` and `/`
+to the table above. `ctrl+f` opens the search from either kind of row. `ctrl+s`
+and `enter` never send a second answer while one is in flight.
+
+### Search
+
+`ctrl+f` opens one row above the keys from any row, text or not. `/` opens it too
+on a row that does not take typing, and is a slash on one that does. The row
+carries the query and the match count.
+
+Every printable rune belongs to the query, so a label spelled with `j` or `k` is
+found by its name. Typing narrows the focusable rows by label, case insensitive,
+and the view jumps to the first match. An empty query jumps nowhere: the focus
+stays where it was until the first rune.
+
+`up` and `down` move among the matches across sections, and the view follows.
+`left`, `right`, `home`, `end`, `backspace` and `delete` edit the query in place.
+`enter` keeps the jump and closes the row. `esc` puts the focus back where the
+search started and closes the row. A click lands on the row under the pointer,
+closes the search and keeps that focus. A query that matches nothing keeps the
+focus where it was and the row says `no match`.
 
 ## Sections
 
@@ -181,19 +221,15 @@ does not fit, the strip paints a window of tabs around the active one with an
 edge mark on each side that has a hidden tab. A hidden tab is never silently
 unpainted, and a click lands on the tab it is painted over.
 
-Keys on a form with a strip:
-
-| key | what it does |
-| --- | --- |
-| `pgup` `pgdn` | the previous and next section, wrapping at either end |
-| `tab` `shift-tab` | the next and previous field inside the current section, wrapping inside it; from a section with no field, on to the next section that has one |
-| `enter` | on the last field of a section that is not the last, the next section; on a section with no field that is not the last, the next section; on the last section, submit |
-
-Every printable key belongs to the focused field, so a text answer may hold a
-bracket like any other character.
+`tab` and `shift-tab` walk the sections. `j` and `k`, and up and down, walk
+the rows inside the section on screen. `enter` takes the pick on a pickable row
+wherever it sits. On a row that takes no pick it moves to the next section that
+has a field from the last row of a section that is not the last, and submits from
+the last row of the last section.
 
 A section that carries only a note is legal. It takes no focus, and it opens on
-its prose. A click on a tab lands on that section. A refusal that names a field
+its prose. `enter` there moves to the next section, and on the last section it
+submits. A click on a tab lands on that section. A refusal that names a field
 switches to that field's section as well as focusing the field.
 
 A section never reaches the answer. `values` is still one flat object keyed by

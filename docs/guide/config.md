@@ -64,8 +64,10 @@ shows the values the running config holds.
 
 The form has two tabs. A tab is a section of the same form, so the two tabs
 share one submit and one answer, and only the tab on screen paints its fields.
-`pgup` and `pgdn` move between the tabs, `tab` walks the fields of the tab on
-screen, and `enter` on the last field of Display moves to Layout.
+`tab` and `shift-tab` move between the tabs, `j` and `k` walk the rows of the tab
+on screen, `enter` on the last row of Display moves to Layout, and `ctrl+s` saves
+from any row. `ctrl+f` searches the rows; `/` searches them too on a row that does
+not take typing.
 
 | tab | setting | values |
 | --- | --- | --- |
@@ -82,7 +84,8 @@ screen, and `enter` on the last field of Display moves to Layout.
 Enter on the last setting of Layout writes the nodes whose value changed, saves
 `config.kdl` and reloads it. A field moved on Display still writes after the
 reader moves to Layout. Esc writes nothing. A read-only client, and a client
-with no config file to write, shows the values and offers no submit.
+with no config file to write, shows the values, says why on the status row and
+offers no submit.
 
 ## A command block
 

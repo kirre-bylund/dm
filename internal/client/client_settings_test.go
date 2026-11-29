@@ -332,7 +332,7 @@ func TestSettingsSnapshotDoesNotCloseTheFloat(t *testing.T) {
 }
 
 // TestSettingsReadOnlyOffersNoSubmit proves a read-only client opens the form
-// with a note and the moving keys alone.
+// with the reason on the status row and the moving keys alone.
 func TestSettingsReadOnlyOffersNoSubmit(t *testing.T) {
 	path := settingsConfigPath(t, "prefix \"ctrl+b\"\n")
 	cfg, err := keymap.LoadPath(path)
@@ -351,9 +351,8 @@ func TestSettingsReadOnlyOffersNoSubmit(t *testing.T) {
 			t.Fatal("a read-only client offers a submit")
 		}
 	}
-	last := tu.form.form.Fields[len(tu.form.form.Fields)-1]
-	if last.Kind != form.KindNote || last.Text == "" {
-		t.Fatalf("last field = %+v, want the note that says why it cannot save", last)
+	if !strings.Contains(tu.form.note, "read-only") {
+		t.Fatalf("status = %q, want the reason it cannot save", tu.form.note)
 	}
 }
 
@@ -370,7 +369,8 @@ func TestSettingsKeyOpensTheFloat(t *testing.T) {
 }
 
 // TestSettingsCannotSaveSaysWhy proves each client that cannot write config.kdl
-// opens the surface with no submit and one note naming the reason.
+// opens the surface with no submit and the reason on the status row, so the tab
+// that opens first paints it.
 func TestSettingsCannotSaveSaysWhy(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -385,7 +385,7 @@ func TestSettingsCannotSaveSaysWhy(t *testing.T) {
 		{
 			name:   "harness keymap",
 			setup:  func(t *testing.T, tu *tui) { tu.keymapSeam = true },
-			reason: "given its keymap",
+			reason: "keymap given",
 		},
 		{
 			name: "no config path",
@@ -424,9 +424,12 @@ func TestSettingsCannotSaveSaysWhy(t *testing.T) {
 			if !cancel {
 				t.Fatal("the hint bar hides the esc that closes the form")
 			}
-			last := v.form.Fields[len(v.form.Fields)-1]
-			if last.Kind != form.KindNote || !strings.Contains(last.Text, c.reason) {
-				t.Fatalf("note = %+v, want it to say %q", last, c.reason)
+			if !strings.Contains(v.note, c.reason) {
+				t.Fatalf("status = %q, want it to say %q", v.note, c.reason)
+			}
+			// The reason is on the screen the form opens on, before any tab.
+			if screen := formScreenText(t, tu); !strings.Contains(screen, c.reason) {
+				t.Fatalf("the opening screen does not say why it cannot save:\n%s", screen)
 			}
 		})
 	}
@@ -616,7 +619,7 @@ func TestSettingsWritesAFieldFromTheSectionTheReaderLeft(t *testing.T) {
 	tu, _ := settingsTUI(t, path, 0)
 	v := tu.form
 	v.nums[settingsPadding] = 3 // Display
-	feed(tu, "\x1b[6~")
+	feed(tu, "\t")
 	if v.sec != 1 {
 		t.Fatalf("section = %d, want the Layout tab", v.sec)
 	}

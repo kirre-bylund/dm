@@ -95,20 +95,20 @@ func TestFormFocusStaysInTheSectionOnScreen(t *testing.T) {
 	}
 	// Enter on a prose-only section that is not the last moves on, and it
 	// never submits from there.
-	feed(tu, "\x1b[5~")
+	feed(tu, "\x1b[Z")
 	if v.sec != 0 {
-		t.Fatalf("pgup landed on section %d, want the Intro tab", v.sec)
+		t.Fatalf("shift-tab landed on section %d, want the Intro tab", v.sec)
 	}
 	feed(tu, "\r")
 	if v.sec != 1 {
 		t.Fatalf("enter on a prose section left section %d, want the next one", v.sec)
 	}
 	testutil.NoMsg(t, got)
-	// The reader reaches the note-only last section with pgdn, and enter there
+	// The reader reaches the note-only last section with tab, and enter there
 	// submits rather than moving nowhere.
-	feed(tu, "\x1b[6~")
+	feed(tu, "\t")
 	if v.sec != 2 || v.focus != -1 {
-		t.Fatalf("pgdn landed on section %d focus %d, want the prose-only Outro", v.sec, v.focus)
+		t.Fatalf("tab landed on section %d focus %d, want the prose-only Outro", v.sec, v.focus)
 	}
 	feed(tu, "\r")
 	req := formAnswerReq(t, nextBoxMsg(t, got))

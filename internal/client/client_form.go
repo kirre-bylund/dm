@@ -7,9 +7,12 @@ package client
 //
 // This is a sibling of the ask float and not a fork of it. A form is one screen:
 // one box, a title naming the form and what asked, one block per field in
-// declaration order and the keys as rows at the bottom. Tab and shift-tab move
-// the focus between the focusable fields, arrows move inside the focused field,
-// space or enter takes a pick, enter on the last field submits and esc cancels.
+// declaration order and the keys as rows at the bottom. One key table serves
+// every form. Up and down, and j and k outside a text row, move the rows of the
+// active section. Tab and shift-tab move the sections, or the rows when the form
+// has none. Left and right, and h and l outside a text row, move the row's
+// value. Space picks, ctrl+s saves from any row, ctrl+f opens search from any
+// row and slash opens it where the focused row does not type, and esc cancels.
 // The ask renderer keeps its tabs, previews and per-question answers because a
 // form has none of those things.
 //
@@ -57,7 +60,6 @@ const (
 var formEscapeSeqs = []string{
 	"\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[Z",
 	"\x1b[3~", "\x1b[H", "\x1b[F", "\x1b[1~", "\x1b[4~",
-	"\x1b[5~", "\x1b[6~",
 }
 
 // formView is the open form float: the listed form it shows, the draft for each
@@ -116,8 +118,24 @@ type formView struct {
 	opened form.Values
 	// onSubmit answers a local form. The daemon never sees the draft.
 	onSubmit func()
+	// search is the open search row, nil when the reader is not searching. It
+	// remembers the focus it started from, so esc puts it back.
+	search *formSearch
 	// float draws the view.
 	float *panel.FloatingPane
+}
+
+// formSearch is one search row: the query, the focusable fields it matches in
+// declaration order, the match on screen and the focus the search started from.
+// A match carries a field index; at is its place in matches, -1 when the query
+// matches nothing.
+type formSearch struct {
+	input       ui.Input
+	matches     []int
+	at          int
+	originFocus int
+	originSec   int
+	originTop   int
 }
 
 // formOnPane returns the form the snapshot lists on pane, nil when the pane has
@@ -475,13 +493,25 @@ func (v *formView) goSection(s int) {
 	v.secFocus[s] = v.focus
 }
 
-// switchSection moves d sections and wraps, so pgup and pgdn walk the strip.
+// switchSection moves d sections and wraps, so tab and shift-tab walk the strip.
 func (v *formView) switchSection(d int) {
 	n := len(v.secNames)
 	if n < 2 {
 		return
 	}
 	v.goSection(((v.sec+d)%n + n) % n)
+}
+
+// stepSection moves to the next or previous section on a form that draws a
+// strip, and to the next or previous row on a form that does not. One key, one
+// meaning: tab is the section key, and a form with no section keeps the row
+// meaning it always had.
+func (v *formView) stepSection(d int) {
+	if v.hasStrip() {
+		v.switchSection(d)
+		return
+	}
+	v.stepFocus(d)
 }
 
 // nextSectionWithFocus is the next section enter may land on: the next one that
@@ -547,18 +577,17 @@ func (v *formView) lastFocusable() int {
 	return -1
 }
 
-// stepFocus moves the focus d focusable fields inside the section on screen,
-// wrapping the way tab does. The notes between two fields are stepped over,
-// because they take no focus.
+// stepFocus moves the focus d focusable rows inside the section on screen,
+// wrapping the way the section does. The notes between two rows are stepped
+// over, because they take no focus. A section with no row to fill takes no
+// keystroke of its own, so the move carries the reader to the next section that
+// has one, wrapping the strip.
 func (v *formView) stepFocus(d int) {
 	if len(v.form.Fields) == 0 {
 		return
 	}
 	start, end := v.sectionBounds(v.sec)
 	if v.focus < 0 || v.focus < start || v.focus >= end {
-		// A section with no field to fill takes no keystroke of its own, so
-		// tab carries the reader to the next section that has one, wrapping
-		// the strip.
 		if s := v.sectionWithFocus(v.sec, d); s >= 0 {
 			v.goSection(s)
 		}
@@ -579,11 +608,10 @@ func (v *formView) stepFocus(d int) {
 	}
 }
 
-// arrow moves inside the focused field. Text moves the caret with left and
-// right; a number and a range step by the field's step, held inside its bounds;
-// a choice and a multi move the option cursor, which space or enter picks; a
-// colour moves its square cursor one cell, and stops on the square's edge.
-func (v *formView) arrow(dy, dx int) {
+// adjust moves the focused row's value one step: the caret of a text row, the
+// step of a number or a range, the option cursor of a choice or a multi, and the
+// hue of a colour. A toggle takes no adjust: space or enter turns it.
+func (v *formView) adjust(d int) {
 	if !v.focusable(v.focus) {
 		return
 	}
@@ -591,16 +619,16 @@ func (v *formView) arrow(dy, dx int) {
 	switch f.Kind {
 	case form.KindText:
 		switch {
-		case dx < 0:
+		case d < 0:
 			v.texts[v.focus].Left()
-		case dx > 0:
+		case d > 0:
 			v.texts[v.focus].Right()
 		}
 	case form.KindNumber, form.KindRange:
 		switch {
-		case dy < 0, dx < 0:
+		case d < 0:
 			v.stepNumber(f, v.focus, -1)
-		case dy > 0, dx > 0:
+		case d > 0:
 			v.stepNumber(f, v.focus, 1)
 		}
 	case form.KindChoice, form.KindMulti:
@@ -608,7 +636,7 @@ func (v *formView) arrow(dy, dx int) {
 		if n == 0 {
 			return
 		}
-		j := v.sel[v.focus] + dy
+		j := v.sel[v.focus] + d
 		if j < 0 {
 			j = 0
 		}
@@ -617,17 +645,26 @@ func (v *formView) arrow(dy, dx int) {
 		}
 		v.sel[v.focus] = j
 	case form.KindColour:
-		c := &v.colours[v.focus]
 		switch {
-		case dy < 0:
-			c.Up()
-		case dy > 0:
-			c.Down()
-		case dx < 0:
-			c.Left()
-		case dx > 0:
-			c.Right()
+		case d < 0:
+			v.colours[v.focus].Left()
+		case d > 0:
+			v.colours[v.focus].Right()
 		}
+	}
+}
+
+// colourLight moves a colour row's lightness, the second axis of a two-axis
+// picker. j and k take it, because the arrows leave the row.
+func (v *formView) colourLight(d int) {
+	if !v.focusable(v.focus) || v.form.Fields[v.focus].Kind != form.KindColour {
+		return
+	}
+	switch {
+	case d < 0:
+		v.colours[v.focus].Up()
+	case d > 0:
+		v.colours[v.focus].Down()
 	}
 }
 
@@ -697,6 +734,97 @@ func (v *formView) backspaceRune() {
 	}
 }
 
+// openSearch puts the search row up and remembers the focus it started from, so
+// esc can put it back. The row opens on an empty query and the focus stays where
+// it was, because a search the reader has not narrowed yet has not moved them.
+func (v *formView) openSearch() {
+	if v.search != nil {
+		return
+	}
+	v.search = &formSearch{
+		originFocus: v.focus, originSec: v.sec, originTop: v.top, at: -1,
+	}
+	v.refreshSearch()
+}
+
+// refreshSearch narrows the focusable rows by label, case insensitive, and jumps
+// to the first match. An empty query has no match to jump to, so the focus stays
+// put until the first rune; a query that matches nothing leaves it there too,
+// and the row says so.
+func (v *formView) refreshSearch() {
+	s := v.search
+	if s == nil {
+		return
+	}
+	q := strings.ToLower(s.input.String())
+	s.matches = s.matches[:0]
+	if q == "" {
+		s.at = -1
+		return
+	}
+	for i, f := range v.form.Fields {
+		if !v.focusable(i) {
+			continue
+		}
+		if !strings.Contains(strings.ToLower(formLabel(f)), q) {
+			continue
+		}
+		s.matches = append(s.matches, i)
+	}
+	if len(s.matches) == 0 {
+		s.at = -1
+		return
+	}
+	s.at = 0
+	v.jumpSearch()
+}
+
+// jumpSearch puts the focus on the match on screen and takes its section with
+// it, so the view follows the match across sections.
+func (v *formView) jumpSearch() {
+	s := v.search
+	if s == nil || s.at < 0 || s.at >= len(s.matches) {
+		return
+	}
+	v.focusAt(s.matches[s.at])
+}
+
+// stepSearch moves among the matches and wraps.
+func (v *formView) stepSearch(d int) {
+	s := v.search
+	if s == nil || len(s.matches) == 0 {
+		return
+	}
+	n := len(s.matches)
+	s.at = ((s.at+d)%n + n) % n
+	v.jumpSearch()
+}
+
+// acceptSearch keeps the jump and closes the row. An empty result keeps the
+// focus where it was, because the search never moved it.
+func (v *formView) acceptSearch() {
+	if v.search == nil {
+		return
+	}
+	v.search = nil
+}
+
+// cancelSearch closes the row and restores the focus, the section and the scroll
+// top the search started from.
+func (v *formView) cancelSearch() {
+	s := v.search
+	if s == nil {
+		return
+	}
+	v.search = nil
+	v.goSection(s.originSec)
+	v.focus = s.originFocus
+	if v.focus >= 0 && v.focus < len(v.form.Fields) {
+		v.secFocus[v.sec] = v.focus
+	}
+	v.top = s.originTop
+}
+
 // values is the answer the reader has given: one entry per field that carries
 // one. A note carries none, so it is never sent; a blank optional text and an
 // empty optional multi are left out, and a required one the reader left blank is
@@ -756,12 +884,13 @@ func (t *tui) formSubmit() {
 		return
 	}
 	if v.local {
-		if v.noSubmit {
+		if v.noSubmit || v.onSubmit == nil {
 			return
 		}
-		if v.onSubmit != nil {
-			v.onSubmit()
-		}
+		// A local submit answers in place, but it still marks itself in flight:
+		// a second save key never runs it twice. A refusal clears the mark.
+		v.pending = true
+		v.onSubmit()
 		return
 	}
 	if v.readOnly {
@@ -851,9 +980,15 @@ func (t *tui) formKey() bool {
 	}
 	if t.inbuf[0] == 0x1b {
 		if len(t.inbuf) == 1 {
-			// A lone esc cancels the form at once.
+			// A lone esc closes the search row, or cancels the form when the
+			// reader is not searching.
 			t.inbuf = nil
 			t.pending = false
+			if v.search != nil {
+				v.cancelSearch()
+				t.formFit()
+				return true
+			}
 			t.formCancel()
 			return true
 		}
@@ -872,29 +1007,53 @@ func (t *tui) formKey() bool {
 		head := string(t.inbuf[:n])
 		t.inbuf = append([]byte(nil), t.inbuf[n:]...)
 		t.pending = false
+		searching := v.search != nil
 		switch head {
 		case "\x1b[A":
-			v.arrow(-1, 0)
+			if searching {
+				v.stepSearch(-1)
+			} else {
+				v.stepFocus(-1)
+			}
 		case "\x1b[B":
-			v.arrow(1, 0)
+			if searching {
+				v.stepSearch(1)
+			} else {
+				v.stepFocus(1)
+			}
 		case "\x1b[C":
-			v.arrow(0, 1)
+			if searching {
+				v.search.input.Right()
+			} else {
+				v.adjust(1)
+			}
 		case "\x1b[D":
-			v.arrow(0, -1)
+			if searching {
+				v.search.input.Left()
+			} else {
+				v.adjust(-1)
+			}
 		case "\x1b[Z":
-			v.stepFocus(-1)
-		case "\x1b[5~":
-			v.switchSection(-1)
-		case "\x1b[6~":
-			v.switchSection(1)
+			if !searching {
+				v.stepSection(-1)
+			}
 		case "\x1b[3~":
-			v.deleteRune()
+			if searching {
+				v.search.input.Delete()
+				v.refreshSearch()
+			} else {
+				v.deleteRune()
+			}
 		case "\x1b[H", "\x1b[1~":
-			if v.focusable(v.focus) && v.form.Fields[v.focus].Kind == form.KindText {
+			if searching {
+				v.search.input.Home()
+			} else if v.focusText() {
 				v.texts[v.focus].Home()
 			}
 		case "\x1b[F", "\x1b[4~":
-			if v.focusable(v.focus) && v.form.Fields[v.focus].Kind == form.KindText {
+			if searching {
+				v.search.input.End()
+			} else if v.focusText() {
 				v.texts[v.focus].End()
 			}
 		}
@@ -902,25 +1061,59 @@ func (t *tui) formKey() bool {
 		return true
 	}
 	if t.inbuf[0] == '\r' || t.inbuf[0] == '\n' {
-		// Enter takes the pick on a field it can pick, and submits from the last
-		// field: a form ends when the reader reaches its last question.
+		// Enter takes the pick on a pickable row, moves from the last row of a
+		// section and submits from the last row of the last section. In the
+		// search row it keeps the jump and closes the row.
 		t.inbuf = t.inbuf[1:]
 		t.pending = false
-		t.formEnter()
+		if v.search != nil {
+			v.acceptSearch()
+		} else {
+			t.formEnter()
+		}
+		t.formFit()
 		return true
 	}
 	if t.inbuf[0] == '\t' {
-		// Tab is a control byte: it moves the focus to the next field.
+		// Tab is a control byte: it moves a section, or a row on a form with
+		// none. The search row keeps its own keys, so tab changes nothing there.
 		t.inbuf = t.inbuf[1:]
 		t.pending = false
-		v.stepFocus(1)
+		if v.search == nil {
+			v.stepSection(1)
+		}
+		t.formFit()
+		return true
+	}
+	if t.inbuf[0] == 0x13 {
+		// Ctrl-s saves from any row of any section.
+		t.inbuf = t.inbuf[1:]
+		t.pending = false
+		v.search = nil
+		t.formSubmit()
+		t.formFit()
+		return true
+	}
+	if t.inbuf[0] == 0x06 {
+		// Ctrl-f opens the search row from any row, so a form whose rows all
+		// take typing still has a search.
+		t.inbuf = t.inbuf[1:]
+		t.pending = false
+		if v.search == nil {
+			v.openSearch()
+		}
 		t.formFit()
 		return true
 	}
 	if t.inbuf[0] == 0x7f || t.inbuf[0] == 0x08 {
 		t.inbuf = t.inbuf[1:]
 		t.pending = false
-		v.backspaceRune()
+		if v.search != nil {
+			v.search.input.Backspace()
+			v.refreshSearch()
+		} else {
+			v.backspaceRune()
+		}
 		t.formFit()
 		return true
 	}
@@ -937,46 +1130,80 @@ func (t *tui) formKey() bool {
 	if !ok {
 		return true
 	}
-	// Every printable rune belongs to the field, so a text answer holds a
-	// bracket like any other character. The strip moves on pgup and pgdn.
-	if r == ' ' {
-		// Space is a pick on a field that takes one and text in a text field.
-		if !v.focusable(v.focus) || v.form.Fields[v.focus].Kind == form.KindText {
+	if v.search != nil {
+		v.searchKey(r)
+		t.formFit()
+		return true
+	}
+	switch {
+	case r == '/':
+		// A row that takes typing keeps its slash, so ctrl+f is the search key
+		// there; every other row opens the search row.
+		if v.focusText() {
+			v.typeRune(r)
+		} else {
+			v.openSearch()
+		}
+	case r == ' ':
+		// Space is a pick on a row that takes one and text in a text row.
+		if v.focusText() || !v.focusable(v.focus) {
 			v.typeRune(r)
 		} else {
 			v.pickRow()
 		}
-	} else if v.vimMove(r) {
-		// A field that is not text has nothing to type, so the keys the rest of
-		// dm binds for movement move it here too. The arrows above are the
-		// documented pair; these are the convention a dm hand already has.
-	} else {
+	case r == 'j' || r == 'k':
+		// A text row keeps its letters. A colour row needs j and k for its
+		// lightness, so the arrows are the way out. Every other row moves.
+		switch {
+		case v.focusText():
+			v.typeRune(r)
+		case v.focusKind(form.KindColour):
+			if r == 'j' {
+				v.colourLight(1)
+			} else {
+				v.colourLight(-1)
+			}
+		case r == 'j':
+			v.stepFocus(1)
+		default:
+			v.stepFocus(-1)
+		}
+	case r == 'h' || r == 'l':
+		// A text row keeps its letters; every other row moves its value.
+		if v.focusText() {
+			v.typeRune(r)
+		} else if r == 'l' {
+			v.adjust(1)
+		} else {
+			v.adjust(-1)
+		}
+	default:
 		v.typeRune(r)
 	}
 	t.formFit()
 	return true
 }
 
-// vimMove applies h, j, k and l on a field that has nothing to type, the way
-// the arrows move it. A text field keeps every letter, so h and l stay text
-// there. It reports whether the key moved something.
-func (v *formView) vimMove(r rune) bool {
-	if !v.focusable(v.focus) || v.form.Fields[v.focus].Kind == form.KindText {
-		return false
+// focusText reports whether the focused row takes typing.
+func (v *formView) focusText() bool {
+	return v.focusKind(form.KindText)
+}
+
+// focusKind reports whether the focused row is a field of one kind.
+func (v *formView) focusKind(kind string) bool {
+	return v.focusable(v.focus) && v.form.Fields[v.focus].Kind == kind
+}
+
+// searchKey applies one printable key to the open search row. Every printable
+// rune belongs to the query, j and k included, so a label they spell is found by
+// name. Up and down are the only keys that move among the matches.
+func (v *formView) searchKey(r rune) {
+	s := v.search
+	if s == nil {
+		return
 	}
-	switch r {
-	case 'h':
-		v.arrow(0, -1)
-	case 'l':
-		v.arrow(0, 1)
-	case 'k':
-		v.arrow(-1, 0)
-	case 'j':
-		v.arrow(1, 0)
-	default:
-		return false
-	}
-	return true
+	s.input.InsertRune(r)
+	v.refreshSearch()
 }
 
 // formEscapePending reports whether buf is the head of an escape sequence the
@@ -990,45 +1217,39 @@ func formEscapePending(buf []byte) bool {
 	return false
 }
 
-// formEnter is the enter key: it takes a pick on a field that takes one, and
-// submits from the last focusable field. In a form with a strip, enter on the
-// last field of a section moves to the next section that has a field, and enter
-// on the last field of the last section submits. A section that carries only
-// prose moves on with enter instead of submitting, unless it is the last one, so
-// the reader always reaches submit. A form with no focusable field submits, so a
-// note-only form still closes.
+// formEnter is the enter key: it takes the pick on any pickable row, whatever
+// its place in the section. A row that takes no pick moves to the next section
+// from the last row of a section, and submits from the last row of the last
+// section. A section that carries only prose moves on with enter instead of
+// submitting, unless it is the last one, so the reader always reaches submit. A
+// form with no focusable field submits, so a note-only form still closes.
 func (t *tui) formEnter() {
 	v := t.form
 	if v == nil {
 		return
 	}
-	if v.hasStrip() && !v.focusable(v.focus) {
-		// The section on screen carries no field to fill, so enter moves to the
+	if !v.focusable(v.focus) {
+		// The section on screen carries no row to fill, so enter moves to the
 		// next section rather than submitting. On the last section, and only
 		// there, it submits.
 		if v.sec+1 < len(v.secNames) {
 			v.goSection(v.sec + 1)
-			t.formFit()
 			return
 		}
 		t.formSubmit()
 		return
 	}
-	last := v.lastFocusableIn(v.sec)
-	if v.focus >= 0 && v.focus != last {
-		switch v.form.Fields[v.focus].Kind {
-		case form.KindToggle, form.KindChoice, form.KindMulti:
-			v.pickRow()
-			t.formFit()
-			return
-		}
+	switch v.form.Fields[v.focus].Kind {
+	case form.KindToggle, form.KindChoice, form.KindMulti:
+		v.pickRow()
+		return
 	}
-	if v.focus >= 0 && v.focus == last {
-		if s := v.nextSectionWithFocus(v.sec); s >= 0 {
-			v.goSection(s)
-			t.formFit()
-			return
-		}
+	if v.focus != v.lastFocusableIn(v.sec) {
+		return
+	}
+	if s := v.nextSectionWithFocus(v.sec); s >= 0 {
+		v.goSection(s)
+		return
 	}
 	t.formSubmit()
 }
@@ -1059,13 +1280,18 @@ func (t *tui) formMouse(ev mouseEvent) {
 	if x < r.X || x >= r.X+r.W || y < r.Y || y >= r.Y+r.H {
 		return
 	}
+	// A click that lands on a row closes an open search row: the pointer puts
+	// the keyboard on the row it landed on and never leaves the search holding
+	// it.
+	searching := v.search != nil
 	row := y - r.Y
 	if v.hasStrip() && row == 0 {
 		// A click on the strip lands on that section.
 		_, spans := v.strip(t.theme(), r.W)
 		if s := stripHit(spans, x-r.X); s >= 0 {
 			// The section on screen decides the height, so the click refits the
-			// box the way pgup, pgdn and enter do.
+			// box the way tab and enter do.
+			v.search = nil
 			v.goSection(s)
 			t.formFit()
 		}
@@ -1085,6 +1311,7 @@ func (t *tui) formMouse(ev mouseEvent) {
 	if !v.focusable(ln.field) {
 		return
 	}
+	v.search = nil
 	v.focusAt(ln.field)
 	v.note = ""
 	switch {
@@ -1111,6 +1338,10 @@ func (t *tui) formMouse(ev mouseEvent) {
 			}
 			v.colours[ln.field].SetSaturation(float64(cell) / float64(span))
 		}
+	}
+	if searching {
+		// The search row owned a tail row, so the box shrinks with it.
+		t.formFit()
 	}
 	t.dirty = true
 }
@@ -1151,18 +1382,20 @@ func (v *formView) title() string {
 }
 
 // hint is the keys the float takes. The rows are whole interior rows, so every
-// binding stays on screen at any width; send and cancel carry Keep, so the two
+// binding stays on screen at any width; save and cancel carry Keep, so the two
 // keys that end the form survive a narrow box.
 func (v *formView) hint() *hintbar.Bar {
+	tab := "field"
+	if v.hasStrip() {
+		tab = "section"
+	}
 	hints := []hintbar.Hint{
-		{Keys: []string{"tab"}, Label: "field"},
+		{Keys: []string{"tab"}, Label: tab},
 		{Keys: []string{"shift-tab"}, Label: "back"},
-		{Keys: []string{"j/k"}, Label: "move"},
+		{Keys: []string{"j/k"}, Label: "row"},
 		{Keys: []string{"h/l"}, Label: "edit"},
 		{Keys: []string{"space"}, Label: "pick"},
-	}
-	if v.hasStrip() {
-		hints = append(hints, hintbar.Hint{Keys: []string{"pgup", "pgdn"}, Label: "section"})
+		{Keys: []string{"ctrl+f"}, Label: "search"},
 	}
 	if v.readOnly || v.noSubmit {
 		// A local form always closes on esc, so the only exit stays on the bar.
@@ -1175,7 +1408,7 @@ func (v *formView) hint() *hintbar.Bar {
 		return &hintbar.Bar{Hints: hints}
 	}
 	return &hintbar.Bar{Hints: append(hints,
-		hintbar.Hint{Keys: []string{"enter"}, Label: "submit", Keep: true},
+		hintbar.Hint{Keys: []string{"ctrl+s"}, Label: "save", Keep: true},
 		hintbar.Hint{Keys: []string{"esc"}, Label: "cancel", Keep: true},
 	)}
 }
@@ -1187,15 +1420,19 @@ func (v *formView) hint() *hintbar.Bar {
 // belongs to a colour block: colourRow is its row in the block and sqW and sqH
 // are the square it paints, so the painter and the hit test read one geometry.
 type formLine struct {
-	segs      []segment.Seg
-	field     int
-	option    int
-	input     *ui.Input
-	prompt    string
-	colour    *ui.Colour
-	colourRow int
-	sqW, sqH  int
-	bg        theme.RGB
+	segs   []segment.Seg
+	field  int
+	option int
+	input  *ui.Input
+	// inputActive marks an input row that paints its caret whatever the form
+	// focus holds. The search row sets it, because no field owns it.
+	inputActive bool
+	prompt      string
+	trailing    string
+	colour      *ui.Colour
+	colourRow   int
+	sqW, sqH    int
+	bg          theme.RGB
 }
 
 // mark is the cell that opens a row: the theme's active mark on the focused
@@ -1433,16 +1670,58 @@ func (v *formView) ruleLine(th theme.Theme, width int) formLine {
 	}
 }
 
+// statusText cuts one status row to width cells. A row that has to cut keeps
+// its head and ends with the theme's elision mark, so the reader sees the start
+// of the message and knows it is cut, and no cell paints past the box edge.
+func statusText(th theme.Theme, text string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if cells.Cells(text) <= width {
+		return text
+	}
+	mark := th.Glyphs.ElideMark()
+	room := width - cells.Cells(mark)
+	if room <= 0 {
+		return cells.Clip(mark, width)
+	}
+	return cells.Clip(text, room) + mark
+}
+
 // tailLines is every row below the fields: the status row when a send is in
 // flight or a refusal landed, the rule and the keys as whole rows.
 func (v *formView) tailLines(th theme.Theme, width int) []formLine {
 	p := th.Palette
 	var out []formLine
-	if v.note != "" {
-		// The daemon's message and the send state own one row, clipped by the
-		// painter, so the field rows keep their height whatever it says.
+	if v.search != nil {
+		// The search row carries the query, its caret and the match count, so
+		// the reader sees what is narrowed and where the jump stands.
+		s := v.search
+		// An empty query counts nothing: the reader has not asked a question
+		// yet, so the row carries the caret alone.
+		trailing := ""
+		if s.input.String() != "" {
+			count := "no match"
+			if len(s.matches) > 0 {
+				count = fmt.Sprintf("%d of %d", s.at+1, len(s.matches))
+			}
+			trailing = "  " + count + " "
+		}
 		out = append(out, formLine{
-			segs:   []segment.Seg{{Text: " " + v.note, FG: p.RailDiffDel, BG: p.RailBG}},
+			field: -1, option: -1, inputActive: true,
+			input: &s.input, prompt: " /  ", trailing: trailing,
+			bg: p.RailBG,
+		})
+	}
+	if v.note != "" {
+		// The daemon's message and the send state own one row, so the field rows
+		// keep their height whatever it says. The row stops one cell short like
+		// the rule and the keys, so a float clamped to the right edge keeps its
+		// last cell for the border and never eats the elision mark. A row too
+		// narrow for the text ends with that mark: a clipped refusal or save
+		// reason says it is cut instead of stopping mid-word.
+		out = append(out, formLine{
+			segs:   []segment.Seg{{Text: statusText(th, " "+v.note, width-1), FG: p.RailDiffDel, BG: p.RailBG}},
 			field:  -1,
 			option: -1,
 			bg:     p.RailBG,
@@ -1528,6 +1807,10 @@ func (v *formView) paint(b *bytes.Buffer, r layout.Rect, th theme.Theme) {
 	}
 	for i, ln := range tail {
 		if at := top + window + i; at < r.Y+r.H {
+			if ln.input != nil {
+				v.paintRow(b, ln, r.X, at, r.W, th)
+				continue
+			}
 			paintLine(b, askLine{segs: ln.segs, choice: -1, bg: ln.bg}, r.X, at, r.W)
 		}
 	}
@@ -1581,12 +1864,13 @@ func (v *formView) paintRow(b *bytes.Buffer, ln formLine, x, y, width int, th th
 		return
 	}
 	ui.DrawInput(b, th, ui.InputProps{
-		Rect:   layout.Rect{X: x + 2, Y: y, W: width - 2, H: 1},
-		Prompt: ln.prompt,
-		Ground: p.RailBG,
-		Dim:    p.RailDim,
-		Text:   p.RailText,
-		Caret:  p.BarAccent,
-		Active: ln.field == v.focus,
+		Rect:     layout.Rect{X: x + 2, Y: y, W: width - 2, H: 1},
+		Prompt:   ln.prompt,
+		Trailing: ln.trailing,
+		Ground:   p.RailBG,
+		Dim:      p.RailDim,
+		Text:     p.RailText,
+		Caret:    p.BarAccent,
+		Active:   ln.inputActive || ln.field == v.focus,
 	}, *ln.input)
 }
