@@ -64,6 +64,10 @@ func TestAttachBoxReadsASummary(t *testing.T) {
 
 	a.write(prefixKey + "N")
 	a.waitContains(t, "notifications")
+	// The list paints the posted message, so the row arriving proves the
+	// snapshot that carries it has landed. Enter before that opens an empty
+	// list and the reader never appears.
+	a.waitContains(t, "NEEDS-YOU-NOW")
 	a.write("\r")
 	// The reader title names the entry, and the hint is the reader's own: the
 	// list page's hint says "move" and the reader's says "scroll". The bar
