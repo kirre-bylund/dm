@@ -325,6 +325,8 @@ be clicked. The floating pane gets every event.
 
 - [Asks](asks.md) explains the other way a program asks, for a choice rather
   than a value.
+- [Settings](settings.md) is the form the client builds for itself, so a
+  config node can be changed from inside dm.
 - PLUGINS.md carries the contract a program that asks follows, and the session
   it runs in.
 - `examples/form/kitchen-sink.json` carries a field of every kind, and

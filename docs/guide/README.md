@@ -23,6 +23,7 @@ A new reader takes [Sessions](sessions.md), then [Panes](panes.md), then
 | [Status](status.md) | How does a program report what it is doing? |
 | [Keybindings](keybindings.md) | How do I change a key, and what is a keymap mode? |
 | [Config](config.md) | Where do I set a node, and what does it change? |
+| [Settings](settings.md) | How do I change a config node from inside dm? |
 | [Themes](themes.md) | How do I change the colours and the glyphs? |
 | [Web](web.md) | How do I watch a session from a browser? |
 | [Scripting](scripting.md) | How do I drive dm from a script or an agent? |

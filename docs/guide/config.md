@@ -59,46 +59,9 @@ page.
 
 ## Change a setting from inside dm
 
-Press the prefix, then `,`. The settings form opens over the focused pane and
-shows the values the running config holds.
-
-The form has three tabs. A tab is a section of the same form, so the three tabs
-share one submit and one answer, and only the tab on screen paints its fields.
-`tab` and `shift-tab` move between the tabs, `j` and `k` walk the rows of the tab
-on screen, `enter` on the last row of a tab moves to the next one, and `ctrl+s`
-saves from any row. `ctrl+f` searches the rows; `/` searches them too on a row
-that does not take typing. The form opens on Display.
-
-| tab | setting | values |
-| --- | --- | --- |
-| Display | `theme` | built-in, then every theme file beside the config; built-in removes the node |
-| Display | `glyphs` | `auto`, `ascii`, `unicode`, `nerd` |
-| Display | `float-shadow` | off, on |
-| Display | `padding` | 0 to 4 |
-| Display | `tab-min-width` | 3 or more |
-| Display | `tab-max-width` | 3 or more, not below `tab-min-width` |
-| Display | `dashboard-layout` | `float`, `full` |
-| Display | `dashboard-peek` | `down`, `right` |
-| Display | `dashboard-preview` | 0 to 100 |
-| Display | `window-label` | a Go template; an empty row writes an empty string, which runs the built-in template |
-| Behaviour | `default-fold` | `unfold`, `fold` |
-| Behaviour | `history-lines` | 100 to 32768 |
-| Behaviour | `palette-rows` | 1 or more |
-| Behaviour | `shelf-layout` | `centered`, `pane` |
-| Behaviour | `shelf-size` | 20 to 100 |
-| Ask | `ask-rows` | 8 to 64 |
-| Ask | `ask-cols` | 40 to 240 |
-| Ask | `ask-split` | 20 to 80 |
-
-Enter on the last row of Ask, or `ctrl+s` from any row, writes the nodes whose
-value changed, saves `config.kdl` and reloads it. A field moved on one tab still
-writes after the reader moves to another. Esc writes nothing. A read-only client,
-and a client with no config file to write, shows the values, says why on the
-status row and offers no submit.
-
-Two rules the flat form cannot express are checked before the write:
-`tab-min-width` must not exceed `tab-max-width`, and a `window-label` template
-must parse. A refusal keeps the form open with the reason and writes nothing.
+Press the prefix key, then `,`. A form opens with the values the running config
+holds, and a save writes the nodes you moved and reloads the file. [Settings](settings.md)
+is the page for it: the keys, the three tabs, every row and its values.
 
 ## A command block
 
