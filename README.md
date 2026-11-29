@@ -104,6 +104,7 @@ before it cuts a key.
 | `P` | set the active workspace's project, or clear it |
 | `b` | cycle the sidebar: full, thin, hidden |
 | `ctrl+r` | reload config.kdl and its theme |
+| `,` | settings: theme, layout, peek, glyphs, fold, shadow and padding, saved to config.kdl and reloaded |
 | `R` | restart the server and this client from the binary on disk; panes keep running |
 | `d` / `q` | detach |
 | `esc` | dismiss the prefix help box |

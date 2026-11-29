@@ -101,6 +101,7 @@ var Layers = []Layer{
 			"dm/blackbox",
 			"dm/internal/browser",
 			"dm/internal/cells",
+			"dm/internal/configwrite",
 			"dm/internal/kdl",
 			"dm/internal/lesson",
 			"dm/internal/paths",

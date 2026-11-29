@@ -500,7 +500,7 @@ func TestConfigHelpRows(t *testing.T) {
 		{"b", "cycle rail: full, thin, hidden"},
 		{"d / q", "detach"},
 		{"A", "show / hide question"},
-		{"ctrl+r", "reload config"},
+		{"ctrl+r / ,", "reload config / settings"},
 	}
 	if got := LoadDefault().HelpRows(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("HelpRows() = %#v, want %#v", got, want)
@@ -2755,5 +2755,22 @@ keymap "main" {
 	}
 	if notes := cfg.HelpNotes(); len(notes) != 0 {
 		t.Fatalf("HelpNotes() = %#v, want none without the toggle-secrets row", notes)
+	}
+}
+
+// TestSettingsDefaults pins the settings action: the main keymap binds it on
+// comma, and the help table carries its row right after reload config.
+func TestSettingsDefaults(t *testing.T) {
+	cfg := LoadDefault()
+	if got := cfg.Key("main", "settings"); got != "," {
+		t.Fatalf("Key(main, settings) = %q, want ,", got)
+	}
+	if got := HelpActions("reload config / settings"); len(got) != 2 || got[1] != "settings" {
+		t.Fatalf("HelpActions(reload config / settings) = %v, want settings beside reload", got)
+	}
+	rows := cfg.HelpRows()
+	last := rows[len(rows)-1]
+	if last[0] != "ctrl+r / ," || last[1] != "reload config / settings" {
+		t.Fatalf("last help row = %v, want settings on the reload config row", last)
 	}
 }

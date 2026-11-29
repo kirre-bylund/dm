@@ -57,6 +57,25 @@ A scalar node named twice is a config error, and so is a second `command` or
 `dm man` prints this list with the same values, and `dm html` renders it as a
 page.
 
+## Change a setting from inside dm
+
+Press the prefix, then `,`. The settings form opens over the focused pane and
+shows the values the running config holds.
+
+| setting | values |
+| --- | --- |
+| `theme` | built-in, then every theme file beside the config; built-in removes the node |
+| `dashboard-layout` | `float`, `full` |
+| `dashboard-peek` | `down`, `right` |
+| `glyphs` | `auto`, `ascii`, `unicode`, `nerd` |
+| `default-fold` | `unfold`, `fold` |
+| `float-shadow` | off, on |
+| `padding` | 0 to 4 |
+
+Enter on the last setting writes the nodes whose value changed, saves
+`config.kdl` and reloads it. Esc writes nothing. A read-only client, and a client
+with no config file to write, shows the values and offers no submit.
+
 ## A command block
 
 A command is named shell text the config carries. Define it at the top level,

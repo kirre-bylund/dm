@@ -134,6 +134,8 @@ func (s *server) snapshotLocked() *wire.Snapshot {
 		RailWant:     s.requestedRailLocked(),
 		Zoom:         s.zoom,
 		Pad:          s.cfg.Padding(),
+		Fold:         s.cfg.DefaultFold(),
+		FoldKnown:    true,
 		Root:         cloneTree(win.Root),
 		Sync:         win.Sync,
 		Web:          s.web != nil,

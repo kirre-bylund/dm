@@ -290,8 +290,14 @@ type Snapshot struct {
 	// Pad is the pane padding the server laid the layout out with: the blank
 	// cells between a pane's border and its content. The server owns the
 	// value and the client draws and hit-tests with it.
-	Pad  int          `json:"pad"`
-	Root *layout.Node `json:"root"`
+	Pad int `json:"pad"`
+	// Fold is the fold a new window gets and FoldKnown says the server
+	// published it. The client cannot read this from its own config: the
+	// server applies the value to every new window, and the two files may
+	// differ after an edit the server has not reloaded.
+	Fold      bool         `json:"fold,omitempty"`
+	FoldKnown bool         `json:"foldKnown,omitempty"`
+	Root      *layout.Node `json:"root"`
 	// Sync is the active window's synchronize-panes flag, so the client can
 	// paint the focus chip's sync mark.
 	Sync bool `json:"sync,omitempty"`

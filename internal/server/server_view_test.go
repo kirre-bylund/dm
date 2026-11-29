@@ -3,6 +3,7 @@ package server
 import (
 	"testing"
 
+	"dm/internal/keymap"
 	"dm/internal/layout"
 	"dm/internal/session"
 	"dm/internal/testutil"
@@ -111,5 +112,37 @@ func TestPaneRectsReserveTabBarRow(t *testing.T) {
 	s.zoom = "tabbar-p2"
 	if got, want := s.paneRectsLocked()["tabbar-p2"], layout.InsetBox(area, s.cfg.Padding()); got != want {
 		t.Fatalf("zoomed rect %+v, want %+v", got, want)
+	}
+}
+
+// TestSnapshotCarriesFold proves the snapshot publishes the fold the server
+// gives a new window, so a client shows the value in force instead of the copy
+// its own config holds. A config without the node publishes the built-in
+// unfold.
+func TestSnapshotCarriesFold(t *testing.T) {
+	cases := []struct {
+		name, src string
+		unfold    bool
+	}{
+		{"fold", "prefix \"ctrl+b\"\ndefault-fold \"fold\"", false},
+		{"unfold", "prefix \"ctrl+b\"\ndefault-fold \"unfold\"", true},
+		{"absent", "prefix \"ctrl+b\"", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg, err := keymap.ParseConfig(c.src)
+			if err != nil {
+				t.Fatalf("config: %v", err)
+			}
+			s := railServer(session.NewStateAt(t.TempDir(), "fold"))
+			s.cfg = cfg
+			snap := snapshot(s)
+			if !snap.FoldKnown {
+				t.Fatal("snapshot FoldKnown = false, want the server's verdict")
+			}
+			if snap.Fold != c.unfold {
+				t.Fatalf("snapshot Fold = %v, want %v", snap.Fold, c.unfold)
+			}
+		})
 	}
 }

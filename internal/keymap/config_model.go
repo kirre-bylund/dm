@@ -160,6 +160,15 @@ func (c *Config) Theme() theme.Theme {
 	return c.theme
 }
 
+// ThemeName returns the theme name the config file carries. It is empty when
+// the file names none, which is the built-in theme.
+func (c *Config) ThemeName() string {
+	if c == nil {
+		return ""
+	}
+	return c.themeName
+}
+
 // DefaultFoldSet reports whether the config carried a default-fold node.
 // A false result leaves each restored window's saved fold state alone.
 func (c *Config) DefaultFoldSet() bool {
@@ -650,7 +659,9 @@ var helpRows = []helpRow{
 	{[]string{"toggle-rail"}, "cycle rail: full, thin, hidden"},
 	{[]string{"detach", "detach-alt"}, "detach"},
 	{[]string{"toggle-ask"}, "show / hide question"},
-	{[]string{"reload"}, "reload config"},
+	// The settings surface shares the reload row: one more row would push the
+	// last section off a 100x40 screen.
+	{[]string{"reload", "settings"}, "reload config / settings"},
 }
 
 // helpNotes is the extra copy the help overlay paints as its own rows under

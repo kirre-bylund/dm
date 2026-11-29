@@ -983,6 +983,11 @@ func (t *tui) runAction(name string) {
 			t.configFailed()
 		}
 		t.disarm()
+	case "settings":
+		// The float reads the running config and writes config.kdl itself, so
+		// nothing goes to the daemon but the reload that follows a save.
+		t.openSettings()
+		t.disarm()
 	case "restart-server":
 		// The server answers by asking every client back, this one included:
 		// the attach ends on the close frame and Run reconnects, or re-execs

@@ -12,6 +12,8 @@ whatever it likes.
 `askedBy` is required and painted in the border, so the reader always knows what
 is asking.
 
+The settings surface the prefix then `,` opens is the client's own form: it paints one and answers it itself, so it never enters the store a `dm form` uses.
+
 <div data-cast="docs/casts/form.cast" data-poster="npt:0:08"></div>
 
 The recording opens `examples/form/kitchen-sink.json` on a pane. `tab` walks the

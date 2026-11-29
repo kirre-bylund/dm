@@ -91,6 +91,20 @@ type formView struct {
 	// readOnly marks a client that may read the session and not answer the
 	// forms in it: the float offers no submit and no cancel.
 	readOnly bool
+	// local marks a form the client built for itself, such as the settings
+	// surface. A snapshot never closes it and its submit never leaves the
+	// client: onSubmit answers it in place.
+	local bool
+	// noSubmit marks a local form that has nothing to save, so it offers the
+	// keys that move it and no submit.
+	noSubmit bool
+	// opened is the answer a local form started with. A submit writes only the
+	// fields the reader moved, so a value another client saved behind the form
+	// is never reverted by a keypress that changed nothing. It is nil for a
+	// daemon form.
+	opened form.Values
+	// onSubmit answers a local form. The daemon never sees the draft.
+	onSubmit func()
 	// float draws the view.
 	float *panel.FloatingPane
 }
@@ -115,6 +129,20 @@ func formOnPane(snap *wire.Snapshot, pane string) *wire.Form {
 // out from under the reader.
 func (t *tui) syncForm() {
 	if t.snap == nil {
+		return
+	}
+	if t.form != nil && t.form.local {
+		// A form the client built itself answers to the reader alone, so a
+		// snapshot never closes it. A daemon form that lands on the focused
+		// pane waits until the float closes. The snapshot does resize it: a
+		// terminal that shrank would otherwise leave the box painting past the
+		// screen until the next keypress. The draft is untouched, so the
+		// reader's picks survive.
+		if f := formOnPane(t.snap, t.snap.Focus); f != nil && onScreen(t.snap, f.Pane) {
+			t.formDeferred = true
+		}
+		t.form.fit(t.snap, t.theme())
+		t.dirty = true
 		return
 	}
 	f := formOnPane(t.snap, t.snap.Focus)
@@ -532,7 +560,19 @@ func (v *formView) focusFieldNamed(msg string) {
 // a snapshot on success and the next sync closes the float.
 func (t *tui) formSubmit() {
 	v := t.form
-	if v == nil || v.pending || v.readOnly {
+	if v == nil || v.pending {
+		return
+	}
+	if v.local {
+		if v.noSubmit {
+			return
+		}
+		if v.onSubmit != nil {
+			v.onSubmit()
+		}
+		return
+	}
+	if v.readOnly {
 		return
 	}
 	t.sendFormAnswer(form.AnswerReq{Values: v.values()})
@@ -540,7 +580,15 @@ func (t *tui) formSubmit() {
 
 // formCancel answers the form with cancel.
 func (t *tui) formCancel() {
-	if t.form == nil || t.form.pending || t.form.readOnly {
+	if t.form == nil || t.form.pending {
+		return
+	}
+	if t.form.local {
+		// A local form writes nothing on cancel: esc just takes it down.
+		t.closeSettings()
+		return
+	}
+	if t.form.readOnly {
 		return
 	}
 	t.sendFormAnswer(form.AnswerReq{Cancel: true})
@@ -879,7 +927,14 @@ func (v *formView) hint() *hintbar.Bar {
 		{Keys: []string{"h/l"}, Label: "edit"},
 		{Keys: []string{"space"}, Label: "pick"},
 	}
-	if v.readOnly {
+	if v.readOnly || v.noSubmit {
+		// A local form always closes on esc, so the only exit stays on the bar.
+		// A daemon form that may not answer has no exit here.
+		if v.local {
+			return &hintbar.Bar{Hints: append(hints,
+				hintbar.Hint{Keys: []string{"esc"}, Label: "cancel", Keep: true},
+			)}
+		}
 		return &hintbar.Bar{Hints: hints}
 	}
 	return &hintbar.Bar{Hints: append(hints,

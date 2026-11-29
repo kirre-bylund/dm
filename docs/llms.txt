@@ -223,7 +223,7 @@ The prefix key is `ctrl+b` by default. A key label is the key pressed after the 
 | `b` | `toggle-rail` | cycle rail: full, thin, hidden |
 | `d / q` | `detach / detach-alt` | detach |
 | `A` | `toggle-ask` | show / hide question |
-| `ctrl+r` | `reload` | reload config |
+| `ctrl+r / ,` | `reload / settings` | reload config / settings |
 
 ## Sidebar
 
@@ -270,6 +270,7 @@ Each mode is a table of actions. The table lists the built-in binding; `dm exec`
 | --- | --- | --- |
 | `main` | `send-prefix` | `ctrl+b` |
 | `main` | `reload` | `ctrl+r` |
+| `main` | `settings` | `,` |
 | `main` | `restart-server` | `R` |
 | `main` | `split-right` | `\|` |
 | `main` | `split-down` | `-` |

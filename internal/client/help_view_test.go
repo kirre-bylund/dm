@@ -129,9 +129,9 @@ func helpBoxRowText(p helpBoxPainted, row, from, to int) string {
 
 // TestHelpBoxSizesToWidestRowAt100x40 proves the box holds the default layout
 // whole, that both border rows own a row, and that the frame carries its title
-// and hint. The default table grew one toggle-secrets row, so the proof runs
-// on a 40-row screen. The shelf keys ride the footer rather than a row, so the
-// table still fits it.
+// and hint. The default table grew one toggle-secrets row, and the settings
+// action shares the reload row to stay inside it. The shelf keys ride the
+// footer rather than a row, so the table still fits a 40-row screen.
 func TestHelpBoxSizesToWidestRowAt100x40(t *testing.T) {
 	t.Parallel()
 	cfg := keymap.LoadDefault()
@@ -216,8 +216,9 @@ func TestHelpBoxPaintsToggleRowAndCaveat(t *testing.T) {
 			t.Fatalf("%dx%d: the box paints no ctrl+g row", size.cols, size.rows)
 		}
 		// A narrow box may elide the action label, so the proof is the
-		// painted prefix of the label, not the whole string.
-		if !strings.Contains(toggle, "toggle secret redact") {
+		// painted prefix of the label, not the whole string. At 100x30 the
+		// settings key on the reload row costs one more cell of elision.
+		if !strings.Contains(toggle, "toggle secret redac") {
 			t.Errorf("%dx%d: ctrl+g row = %q, want it to name the action", size.cols, size.rows, toggle)
 		}
 		for _, note := range notes {
@@ -453,8 +454,8 @@ keymap "main" {
 		t.Fatalf("Layout headers = %d, want 1", n)
 	}
 	layout := helpBoxSectionRows(categories, "Layout")
-	if len(layout) != 2 || layout[0].action != "split right" || layout[1].action != "reload config" {
-		t.Fatalf("Layout rows = %#v, want split right then reload config", layout)
+	if len(layout) != 2 || layout[0].action != "split right" || layout[1].action != "reload config / settings" {
+		t.Fatalf("Layout rows = %#v, want split right then the reload config row", layout)
 	}
 	// The tagged row must not leave a second header where it used to sit.
 	if n := helpBoxSectionHeaders(categories, "Utility"); n != 0 {
@@ -497,10 +498,10 @@ keymap "main" {
 // moved when the footer became a hint bar, and again when the send prefix row
 // made way for the question float's toggle: the table stays at 35 rows, because
 // one more would push the last section off a 100x40 screen. It moved once more
-// when the toggle-secrets caveat came back as a note row under the columns, and
-// again when the web URL key took the row the message box and its notify branch
-// gave up by sharing one.
-const helpBoxDefaultSHA256 = "dd7d05ad523302316b43b70ffa02f4bcdb37a76fdad0f5e9d408ad8d9f45165a"
+// when the toggle-secrets caveat came back as a note row under the columns, again
+// when the web URL key took the row the message box and its notify branch gave
+// up by sharing one, and again when the settings action joined the reload row.
+const helpBoxDefaultSHA256 = "106aa768a479ed3cfd3dd7525dd4fefcb13488cd450d6b18f5292fa1f5bc548a"
 
 // TestHelpBoxDefaultBytesFrozen proves the default config paints a stable
 // help box. The five layout and session actions carry their section tags; the
