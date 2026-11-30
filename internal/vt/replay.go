@@ -16,7 +16,8 @@ import (
 // the app never scrolls it and a final clear wipes most rows. That is why a
 // scrollback built from raw bytes showed fragments.
 //
-// The VT has no scroll hook, so ReplayRows counts scrolls itself. A wrapped
+// ReplayRows installs no tap and counts scrolls itself, so a replay costs no
+// per-scroll copy and never waits on another caller's log. A wrapped
 // line is noticed by comparing row 0 of the text before and after it. A line
 // feed is counted from the cursor: parked on the bottom row, it scrolls the
 // screen and row 0 leaves. Comparing cells alone misses that scroll when the

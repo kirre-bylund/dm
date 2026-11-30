@@ -27,6 +27,13 @@ func (t *Term) Scrub(values []string) int {
 	if g.altLines != nil {
 		n += scrubScreen(g.altLines, g.altWrapped, values)
 	}
+	if n > 0 {
+		// A repaint in place is not a row leaving: every row the scrub touched
+		// was rewritten under the same cursor. A log beside the grid has to
+		// start again from what the screen shows now, because the value it
+		// holds must not stay in it.
+		g.lost("scrub")
+	}
 	return n
 }
 

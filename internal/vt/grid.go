@@ -139,6 +139,10 @@ type Grid struct {
 	altWrapped []bool
 	// savedModes is the XTSAVE store, keyed by DEC private mode number.
 	savedModes map[int]bool
+
+	// tap receives the rows the grid no longer shows, when a caller keeps a log
+	// beside it. Nil, the default, is no watcher at all.
+	tap Tap
 }
 
 // NewGrid returns a blank primary screen of cols by rows. Both are clamped to
@@ -556,6 +560,7 @@ func (g *Grid) repairLine(y int) {
 
 // Clear blanks every cell. Cursor, modes and tab stops are untouched.
 func (g *Grid) Clear() {
+	g.lost("clear")
 	for y := range g.lines {
 		g.lines[y] = newLine(g.cols, DefaultStyle())
 	}
@@ -574,6 +579,20 @@ func (g *Grid) ScrollUp(n int) {
 	}
 	if n > height {
 		n = height
+	}
+	if g.tap != nil {
+		// Only a scroll of the whole width from the top row moves whole rows off
+		// the screen. Any other scroll moves the cells of a region, which is not
+		// a row leaving, so it is reported as content the log cannot place.
+		if r.Top == 0 && r.Left == 0 && r.Right == g.cols-1 {
+			rows := make([]OffRow, n)
+			for i := range rows {
+				rows[i] = g.rowOff(r.Top + i)
+			}
+			g.tap.RowsOff(rows)
+		} else {
+			g.tap.ContentLost("region", n)
+		}
 	}
 	g.scrolls += n
 	for y := r.Top; y <= r.Bottom-n; y++ {
@@ -603,6 +622,13 @@ func (g *Grid) ScrollDown(n int) {
 	}
 	if n > height {
 		n = height
+	}
+	if g.tap != nil {
+		if r.Top == 0 && r.Bottom == g.rows-1 && r.Left == 0 && r.Right == g.cols-1 {
+			g.tap.RowsDown(n)
+		} else {
+			g.tap.ContentLost("region", n)
+		}
 	}
 	g.scrolls -= n
 	for y := r.Bottom; y >= r.Top+n; y-- {
@@ -776,6 +802,9 @@ func (g *Grid) Resize(cols, rows int) {
 	if rows < 1 {
 		rows = 1
 	}
+	if (cols != g.cols || rows != g.rows) && g.tap != nil {
+		g.lost("resize")
+	}
 	// A full-screen scroll region is the default rather than a margin the
 	// application set, so it follows the grid. The clamp below would otherwise
 	// leave a resized terminal wrapping at its old width and scrolling inside
@@ -897,6 +926,7 @@ func (g *Grid) ExitAltScreen(clear bool) {
 // Fill stores one cluster in every cell, as DECALN does with the letter E. The
 // cursor moves home and the margins return to the whole grid.
 func (g *Grid) Fill(content string) {
+	g.lost("fill")
 	c := NewCell(content, DefaultStyle())
 	for y := range g.lines {
 		for x := range g.lines[y] {
@@ -913,6 +943,7 @@ func (g *Grid) Fill(content string) {
 // default every eight columns, the charset is ASCII and both screens start
 // blank with the cursor home.
 func (g *Grid) Reset() {
+	g.lost("reset")
 	if g.modes.ColumnMode && g.cols != 80 {
 		g.Resize(80, g.rows)
 	}

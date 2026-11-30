@@ -41,7 +41,7 @@ const (
 // the operator's read surface.
 var viewerReads = map[string]bool{
 	"ping": true, "list": true, "ls": true, "layout": true, "web-info": true,
-	"read": true, "screen": true, "history": true, "yank": true,
+	"read": true, "screen": true, "record-sub": true, "history": true, "yank": true,
 	"replay": true, "status": true, "plugin-list": true,
 	"list-workspaces": true, "list-panes": true, "pane": true,
 	"msg-list": true, "msg-wait": true, "msg-sub": true,
@@ -169,6 +169,12 @@ func (s *server) sessionPaneIDsLocked() []string {
 // whether a picture moved a pane's modes.
 func (s *server) subscribeScreens(cl *client, ids []string) (changed bool) {
 	s.mu.Lock()
+	if cl.recs {
+		// This client draws from records, and the picture is the same content
+		// in the pane's own width: it wants neither the picture nor the fetch.
+		s.mu.Unlock()
+		return false
+	}
 	fetches := make([]*screenFetch, 0, len(ids))
 	for _, id := range ids {
 		if _, pictured := cl.covered[id]; pictured {
@@ -249,6 +255,10 @@ func (s *server) broadcastBytes(m wire.Msg) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for cl := range s.clients {
+		if cl.recs {
+			// A client that asked for records reads its content as records.
+			continue
+		}
 		if cl.role != wire.RoleViewer {
 			cl.deliver(m)
 			continue

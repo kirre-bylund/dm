@@ -242,12 +242,16 @@ stream a pane's output until a command ends, the next one when nothing runs, the
 .br
 Example: \fBdm wait w1p1 --timeout 10m\fP
 .TP
-\fBdm watch [session]\fP
-stream the session as NDJSON on stdout: snapshots, screens, bytes and exits
+\fBdm watch [session] [--raw]\fP
+stream the session as NDJSON on stdout: one pane record per line, the whole session on --raw
 .br
 \fB--s name\fP session name
 .br
-Example: \fBdm watch -s main | jq .type\fP
+\fB--raw\fP print the session frames, not the records
+.br
+\fBdm watch session --raw\fP print the snapshot, screen, bytes and exit frames
+.br
+Example: \fBdm watch -s main | jq .t\fP
 .TP
 \fBdm read <pane> [--lines N]\fP
 print a pane's screen

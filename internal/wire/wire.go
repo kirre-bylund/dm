@@ -14,9 +14,13 @@ import (
 	"dm/internal/vt"
 )
 
+// RecordVersion is the version of the pane record stream: every record object
+// the pane emits carries it as v, so a client refuses a stream it cannot read.
+const RecordVersion = 1
+
 // Msg is the single envelope for every dm socket, in both directions.
 type Msg struct {
-	Type   string `json:"type"`             // req resp attach keys resize snapshot bytes replay scrub status exit sizer
+	Type   string `json:"type"`             // req resp attach keys resize snapshot bytes replay scrub status exit sizer record
 	Action string `json:"action,omitempty"` // req action
 	Target string `json:"target,omitempty"` // pane id
 	Dir    string `json:"dir,omitempty"`    // left right up down
@@ -122,6 +126,10 @@ type Msg struct {
 	// carries. It is nil when the request asked for the whole ring, so that
 	// reply stays the frame it always was.
 	Range *ReplayRange `json:"range,omitempty"`
+	// Rec is one record of a pane's record stream, on a "record" frame. It is
+	// the pane's own JSON object, passed through untouched: a renderer reads
+	// the record, not a copy of it, so the envelope never restates its shape.
+	Rec json.RawMessage `json:"rec,omitempty"`
 
 	OK    bool   `json:"ok,omitempty"`
 	Error string `json:"error,omitempty"`

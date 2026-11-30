@@ -116,6 +116,8 @@ func indexDown(term *Term) {
 		g.ScrollUp(1)
 	case cur.Y == r.Bottom:
 	case cur.Y < g.rows-1:
+		// The feed leaves this row behind: the line is complete.
+		g.commitRow(cur.Y)
 		cur.Y++
 	}
 	g.SetCursor(cur.X, cur.Y)

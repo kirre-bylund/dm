@@ -93,6 +93,52 @@ dm form await f1 --timeout 25s --json
 `dm msg sub` streams until you interrupt it. [Message log](message-log.md),
 [Asks](asks.md) and [Forms](forms.md) explain what each store holds.
 
+## The session stream
+
+`dm watch` prints one session as NDJSON, one JSON object per line. Pipe it into
+`jq` to follow a session from a script.
+
+By default every line is one record: a pane's content as ordered lines, not
+cells at the pane's width. A reader draws a record at its own width, with no
+terminal parser. Every record carries `v`, the stream version, and `t`, its type.
+A pane's record also names its pane, beside `v` and `t`:
+
+```json
+{"v":1,"t":"line","pane":"w1p1","seq":9,"w":"hard","s":[[0,"done"]]}
+```
+
+`seq` counts records within one pane, not across the session, and the style table
+is per pane too. Group the lines by `pane` before you read `seq` or a span index.
+
+An `update` replaces one row, and its `of` names that row: a `line` record's `seq`
+when the row arrived as a line, or the `id` a `lines` record gave it when the row
+was already on the screen. Only the rows of a `lines` record carry an `id`.
+
+| record | what it carries |
+| --- | --- |
+| `snapshot` | the session's topology |
+| `styles` | the style table the other records index |
+| `lines` | the screen when you subscribed, one entry per row, each with its own id |
+| `line` | one line the pane finished |
+| `update` | a row rewritten in place, such as a progress bar; `of` names the row |
+| `cursor` | where the pane's cursor sits |
+| `mode` | the alternate screen, the mouse and bracketed paste |
+| `screen` | the cell grid while a program holds the alternate screen |
+| `drop` | content the session could not send, with a reason |
+| `exit` | a pane that died |
+
+`dm watch --raw` prints the frames the verb printed before records: `snapshot`,
+`screen`, `bytes` and `exit`. Each carries a `type` key, and a screen or its
+output arrives as base64. A script that parses today's output takes `--raw`.
+
+```sh
+dm watch -s main | jq -c 'select(.t == "line")'
+dm watch -s main --raw | jq .type
+```
+
+A record line is not a frame line: it carries `t`, never `type`. A record of
+`t: "drop"` means content is missing. Print it rather than drawing a gap.
+
 ## The argv field
 
 A `split`, `new-window` or `new-workspace` request may carry `argv`. The array

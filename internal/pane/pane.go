@@ -85,6 +85,12 @@ type paneProc struct {
 	// picTimer holds the pending coalesced screen push for picture
 	// subscribers; nil when none is armed. Guarded by mu.
 	picTimer *time.Timer
+	// rec is the record emitter, nil until a subscriber asks for records, and
+	// detached again when the last one goes, so an unwatched pane does no
+	// record work at all. recTimer holds the pending coalesced record heartbeat
+	// for the cursor and the alternate screen. Both are guarded by mu.
+	rec      *Recorder
+	recTimer *time.Timer
 	mode     vt.Modes
 	// fg and bg are the terminal colours this pane answers OSC 10 and OSC 11
 	// with. The server sets them from the client's detection; guarded by mu.
@@ -260,6 +266,12 @@ type subConn struct {
 	// pane drops the one and coalesces the other. Guarded by the pane's mu.
 	pics bool
 
+	// recs is true when the client asked for the record stream instead of
+	// bytes: content as ordered lines, not cells at the pty's width. A
+	// subscriber has one content mode, so asking for records clears pics and
+	// the other way round. Guarded by the pane's mu.
+	recs bool
+
 	// sendTimeout bounds one write to the socket; zero uses subSendTimeout.
 	// A field, not a package var, so a test's stand-in lives on its own conn.
 	sendTimeout time.Duration
@@ -421,7 +433,7 @@ func (s *subConn) shutdown() {
 // price it: an unpriced snapshot would queue at 64 bytes against the bound no
 // matter how big it sends as.
 func msgBytes(m wire.Msg) int {
-	n := 64 + len(m.Data) + len(m.Keys) + len(m.Msg) + len(m.Res)
+	n := 64 + len(m.Data) + len(m.Keys) + len(m.Msg) + len(m.Res) + len(m.Rec)
 	for _, l := range m.Lines {
 		n += len(l) + 1
 	}
@@ -982,6 +994,7 @@ func (p *paneProc) readLoop() {
 			if sc, reply, ok := p.waitEndLocked(); ok {
 				_ = sc.send(reply)
 			}
+			p.pushExitRecordLocked()
 			p.broadcastLocked(wire.Msg{Type: "exit"})
 			p.mu.Unlock()
 			return
@@ -1023,6 +1036,7 @@ func (p *paneProc) publishLocked(b []byte) {
 	p.published++
 	p.broadcastLocked(wire.Msg{Type: "bytes", Seq: p.published, Data: b})
 	p.schedulePicsLocked()
+	p.syncRecordsLocked()
 	p.armFlushLocked()
 	m := p.vt.Grid().Modes()
 	if p.vt.Grid().AltTransitions() != oldTransitions {
@@ -1077,6 +1091,10 @@ func (p *paneProc) scrubPaintedLocked() {
 	// picture and in the snapshot the clients restore.
 	p.vt.Flush()
 	p.vt.Scrub(values)
+	// The scrub rewrote rows the stream already carried, so the emitter starts
+	// again from the redacted screen; its drop and the fresh rows go out now,
+	// not on the next publish.
+	p.syncRecordsLocked()
 	p.broadcastLocked(wire.Msg{Type: "scrub", Target: p.id, Seq: p.published, VTSnap: p.vt.Snapshot()})
 }
 
@@ -1095,6 +1113,9 @@ func (p *paneProc) armFlushLocked() {
 			return
 		}
 		p.vt.Flush()
+		// The cluster the parser held is on the grid now, so it belongs in the
+		// record stream: no publish follows it to settle it.
+		p.syncRecordsLocked()
 	})
 }
 
@@ -1104,6 +1125,7 @@ func (p *paneProc) evictSub(s *subConn) {
 	p.subEvicted.Add(1)
 	p.mu.Lock()
 	delete(p.subs, s)
+	p.releaseRecordsLocked()
 	if p.waiter != nil && p.waiter.sc == s {
 		close(p.waiter.done)
 		p.waiter = nil
@@ -1116,7 +1138,7 @@ func (p *paneProc) subEvictions() int64 { return p.subEvicted.Load() }
 
 func (p *paneProc) broadcastLocked(m wire.Msg) {
 	for sc := range p.subs {
-		if sc.pics && m.Type == "bytes" {
+		if m.Type == "bytes" && (sc.pics || sc.recs) {
 			continue
 		}
 		_ = sc.send(m)
@@ -1161,6 +1183,7 @@ func (p *paneProc) pushPics() {
 		return
 	}
 	p.vt.Flush()
+	p.syncRecordsLocked()
 	snap := p.vt.Snapshot()
 	seq := p.published
 	alt, mouse, paste := modeInfo(p.vt.Grid().Modes())
@@ -1169,6 +1192,137 @@ func (p *paneProc) pushPics() {
 	for _, sc := range subs {
 		_ = sc.sendPic(m)
 	}
+}
+
+// recordSubsLocked lists the subscribers that want the record stream instead of
+// bytes. The caller holds p.mu.
+func (p *paneProc) recordSubsLocked() []*subConn {
+	out := make([]*subConn, 0, len(p.subs))
+	for sc := range p.subs {
+		if sc.recs {
+			out = append(out, sc)
+		}
+	}
+	return out
+}
+
+// recorderLocked returns the pane's record emitter, attached to the grid for the
+// subscriber that asked. The emitter taps the grid only while it is attached, so
+// a pane nobody watches for records builds none: no tap, no sync, no frame.
+func (p *paneProc) recorderLocked() *Recorder {
+	if p.rec == nil {
+		p.rec = NewRecorder(p.vt)
+	}
+	// Attach on both paths. A recorder that answers Subscribe but never taps the
+	// grid sends the screen once and then nothing live, which is the silence a
+	// subscriber cannot tell from a quiet pane. The attach is idempotent, so a
+	// second subscriber joins the stream instead of restarting it.
+	p.rec.Attach()
+	return p.rec
+}
+
+// releaseRecordsLocked detaches the emitter once the last record subscriber is
+// gone. The next subscriber re-attaches it and starts from the visible screen.
+// The caller holds p.mu.
+func (p *paneProc) releaseRecordsLocked() {
+	if p.rec == nil || len(p.recordSubsLocked()) > 0 {
+		return
+	}
+	p.rec.Detach()
+}
+
+// syncRecordsLocked settles the emitter after a write and sends what it built.
+// It is the gate the spec names: with no record subscriber the pane does no
+// record work at all, and this is one nil check.
+func (p *paneProc) syncRecordsLocked() {
+	if p.rec == nil || len(p.recordSubsLocked()) == 0 {
+		return
+	}
+	p.rec.Sync()
+	p.pushRecordsLocked()
+	p.scheduleRecsLocked()
+}
+
+// takeRecordsLocked drains the emitter into wire frames, one record each. The
+// caller holds p.mu.
+func (p *paneProc) takeRecordsLocked() []wire.Msg {
+	if p.rec == nil {
+		return nil
+	}
+	raw := p.rec.Take()
+	if len(raw) == 0 {
+		return nil
+	}
+	frames := make([]wire.Msg, len(raw))
+	for i, b := range raw {
+		frames[i] = wire.Msg{Type: "record", Target: p.id, Rec: json.RawMessage(b)}
+	}
+	return frames
+}
+
+// pushRecordsLocked hands the emitter's records to every record subscriber, in
+// stream order. The queue and its bound are the subscriber's own, so a slow one
+// is evicted by the same rule as every other lane. The caller holds p.mu.
+func (p *paneProc) pushRecordsLocked() {
+	if p.rec == nil {
+		return
+	}
+	frames := p.takeRecordsLocked()
+	if len(frames) == 0 {
+		return
+	}
+	for _, sc := range p.recordSubsLocked() {
+		for _, m := range frames {
+			_ = sc.send(m)
+		}
+	}
+}
+
+// exitRecord is the record stream's last record: the pane itself, so a client
+// reads the end of the stream instead of waiting on a socket that will never
+// speak again. It carries no seq, because it is not part of the numbered stream.
+func exitRecord(id string) wire.Msg {
+	return wire.Msg{Type: "record", Target: id, Rec: jsonRaw(map[string]any{
+		"v": RecordVersion, "t": "exit", "pane": id,
+	})}
+}
+
+// pushExitRecordLocked sends the records the pane has not sent yet, then the
+// exit record. The caller holds p.mu.
+func (p *paneProc) pushExitRecordLocked() {
+	if p.rec == nil || len(p.recordSubsLocked()) == 0 {
+		return
+	}
+	p.pushRecordsLocked()
+	for _, sc := range p.recordSubsLocked() {
+		_ = sc.send(exitRecord(p.id))
+	}
+}
+
+// scheduleRecsLocked arms the coalesced record heartbeat: the cursor, and the
+// alternate screen's picture, cost at most one record each per window. The
+// caller holds p.mu.
+func (p *paneProc) scheduleRecsLocked() {
+	if p.recTimer != nil || p.rec == nil {
+		return
+	}
+	if len(p.recordSubsLocked()) == 0 {
+		return
+	}
+	p.recTimer = time.AfterFunc(picWindow, p.flushRecords)
+}
+
+// flushRecords is the record heartbeat. It settles what the window coalesced and
+// sends it, and it re-arms nothing: the next publish arms the next window, so a
+// quiet pane stops.
+func (p *paneProc) flushRecords() {
+	p.mu.Lock()
+	p.recTimer = nil
+	if p.rec != nil && len(p.recordSubsLocked()) > 0 {
+		p.rec.Tick()
+		p.pushRecordsLocked()
+	}
+	p.mu.Unlock()
 }
 
 // replyQuery answers the OSC 7501 feature probe with the pane's current
@@ -1459,6 +1613,7 @@ func (p *paneProc) serve(c net.Conn) {
 		sc.shutdown()
 		p.mu.Lock()
 		delete(p.subs, sc)
+		p.releaseRecordsLocked()
 		// The waiter going away ends its wait and stops its children poll.
 		if p.waiter != nil && p.waiter.sc == sc {
 			close(p.waiter.done)
@@ -1533,6 +1688,7 @@ func (p *paneProc) serve(c net.Conn) {
 			case m.Rows != or:
 				p.vt.Grid().Resize(m.Cols, m.Rows)
 			}
+			p.syncRecordsLocked()
 			p.mu.Unlock()
 			// The grid above took the new size before the shell starts, so a
 			// spawn that has not run yet picks it up; the pty only takes a
@@ -1600,7 +1756,8 @@ func (p *paneProc) serve(c net.Conn) {
 			// are queued under the lock, the way every broadcast is, so the
 			// first picture cannot land after a newer one.
 			p.mu.Lock()
-			sc.pics = true
+			// One content mode per subscriber: bytes, pictures or records.
+			sc.pics, sc.recs = true, false
 			// A cluster the parser still holds belongs on the first picture,
 			// so flush it the way the quiet timer would.
 			p.vt.Flush()
@@ -1609,6 +1766,35 @@ func (p *paneProc) serve(c net.Conn) {
 			alt, mouse, paste := modeInfo(p.vt.Grid().Modes())
 			_ = sc.send(wire.Msg{Type: "screen", Seq: seq, VTSnap: snap, Res: modeRes(alt, mouse, paste)})
 			_ = sc.send(wire.Msg{Type: "resp", ID: m.ID, OK: true})
+			p.mu.Unlock()
+		case "record-sub":
+			// A client that wants the pane's content as records, not cells at
+			// the pty's width. It mirrors screen-sub: this subscriber switches
+			// to records alone, takes the current content, and the stream
+			// follows. The reply lands after the content, the way screen-sub's
+			// does, so a client that reads the reply has the screen.
+			p.mu.Lock()
+			// A cluster the parser still holds belongs on the first lines
+			// record, so flush it the way the quiet timer would. The flush is
+			// settled before this conn counts as a record subscriber, so what
+			// it builds reaches the subscribers that already hold a style
+			// table and never this one ahead of its own.
+			p.vt.Flush()
+			sc.pics = false
+			p.syncRecordsLocked()
+			sc.recs = true
+			p.recorderLocked().Subscribe()
+			// The subscribe's records are this subscriber's: sending them to
+			// the record subscribers already connected would repeat a lines
+			// record they hold.
+			for _, frame := range p.takeRecordsLocked() {
+				_ = sc.send(frame)
+			}
+			if p.dead {
+				_ = sc.send(exitRecord(p.id))
+			}
+			_ = sc.send(wire.Msg{Type: "resp", ID: m.ID, OK: true})
+			p.scheduleRecsLocked()
 			p.mu.Unlock()
 		case "yank":
 			p.mu.Lock()

@@ -375,10 +375,16 @@ var cliCommands = []cliCommand{
 	},
 	{
 		name:    "watch",
-		args:    "[session]",
-		summary: "stream the session as NDJSON on stdout: snapshots, screens, bytes and exits",
-		flags:   []cliFlag{{"s", "name", "session name"}},
-		example: `dm watch -s main | jq .type`,
+		args:    "[session] [--raw]",
+		summary: "stream the session as NDJSON on stdout: one pane record per line, the whole session on --raw",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"raw", "", "print the session frames, not the records"},
+		},
+		extra: []cliExtra{
+			{args: "session --raw", summary: "print the snapshot, screen, bytes and exit frames"},
+		},
+		example: `dm watch -s main | jq .t`,
 		group:   groupObserve,
 	},
 	{

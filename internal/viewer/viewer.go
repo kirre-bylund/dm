@@ -1,14 +1,17 @@
 // Package viewer dials a dm session and subscribes to it as a viewer.
 //
 // A viewer is a subscription, not an attachment: it reads the session and never
-// sizes it. The client sends one frame, the attach, with wire.RoleViewer and no
-// input rights, and then nothing. It sends no keys, no pane size claim and no
-// resize, so a session's size, layout and programs never move because a viewer
-// is watching. New refuses to build anything else.
+// sizes it. The client sends the attach frame with wire.RoleViewer and no input
+// rights, and then one request, record-sub, when its Config asked for records.
+// It sends no keys, no pane size claim and no resize, so a session's size,
+// layout and programs never move because a viewer is watching. New refuses to
+// build anything else.
 //
 // The viewer holds the state lane (the snapshot, replaced by every snapshot
-// frame) and one internal/vt terminal per pane, fed by the pane lane: the screen
-// frame that starts a pane, then its live bytes in order. The state lane owns a
+// frame). By default it also holds one internal/vt terminal per pane, fed by the
+// pane lane: the screen frame that starts a pane, then its live bytes in order.
+// In record mode the pane lane is the record stream instead, and the viewer keeps
+// no terminal: a record names its own styling and needs no grid. The state lane owns a
 // pane's grid size; the pane lane never resizes a terminal, so a screen the
 // server refuses as stale cannot leave a pane at the old width. A caller reads
 // a pane's screen through the viewer and owns no terminal.
@@ -21,6 +24,7 @@ package viewer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -41,7 +45,15 @@ const (
 	EventBytes = "bytes"
 	// EventExit is a pane that died.
 	EventExit = "exit"
+	// EventRecord is one record of a pane's record stream, carried verbatim as
+	// the session sent it. It is the only pane lane a viewer that asked for
+	// records receives.
+	EventRecord = "record"
 )
+
+// recordSubID is the request id a viewer puts on its record subscription. The
+// reply is checked by its action, so the number only has to be its own.
+const recordSubID = 1
 
 // ErrGaveUp reports a viewer that spent its attempts without a subscription.
 var ErrGaveUp = errors.New("viewer gave up")
@@ -70,6 +82,9 @@ type Event struct {
 	Screen *vt.Snapshot
 	// Data is the live output a bytes frame carried.
 	Data []byte
+	// Rec is one record of a pane's record stream, as the session sent it. It
+	// is the pane's own JSON object, so a consumer prints or decodes it whole.
+	Rec json.RawMessage
 }
 
 // Config configures a Viewer.
@@ -89,6 +104,11 @@ type Config struct {
 	// to a two second cap and resets when a subscription lands. Zero is
 	// DefaultBackoff.
 	Backoff time.Duration
+	// Records asks the session for the record stream instead of the pane lane.
+	// The viewer sends record-sub after its attach frame, and the session then
+	// sends records alone: no screen and no bytes. A viewer in this mode keeps
+	// no pane terminal, because the session sends it no cells.
+	Records bool
 }
 
 // Viewer is one subscription to a session. Its state is replaced by the lanes
@@ -102,6 +122,9 @@ type Viewer struct {
 	mu    sync.Mutex
 	snap  *wire.Snapshot
 	terms map[string]*vt.Term
+	// records is the content mode the attach frame was paired with: the record
+	// stream, or the pane lane.
+	records bool
 }
 
 // New builds a viewer. It refuses a Config without a dialer, because a viewer
@@ -113,6 +136,7 @@ func New(cfg Config) (*Viewer, error) {
 	v := &Viewer{
 		dial:        cfg.Dial,
 		onEvent:     cfg.OnEvent,
+		records:     cfg.Records,
 		maxAttempts: cfg.MaxAttempts,
 		backoff:     cfg.Backoff,
 		terms:       map[string]*vt.Term{},
@@ -189,9 +213,16 @@ func (v *Viewer) subscribe(ctx context.Context) (bool, error) {
 		}
 	}()
 
-	// The one frame a viewer sends. No input rights: the role is read only.
+	// The attach frame. No input rights: the role is read only.
 	if err := wire.WriteMsg(conn, wire.Msg{Type: "attach", Role: wire.RoleViewer}); err != nil {
 		return false, err
+	}
+	if v.records {
+		// The lanes are one content mode: asking for records is what stops the
+		// session sending this conn screens and bytes.
+		if err := wire.WriteMsg(conn, wire.Msg{Type: "req", Action: "record-sub", ID: recordSubID}); err != nil {
+			return false, err
+		}
 	}
 	attached := false
 	for {
@@ -226,6 +257,13 @@ func (v *Viewer) frame(m wire.Msg) error {
 		return v.screen(m)
 	case "bytes":
 		return v.bytes(m)
+	case "record":
+		// A record is the pane's own JSON object, so it travels untouched: a
+		// consumer prints or decodes it without a copy of its shape.
+		if len(m.Rec) == 0 {
+			return nil
+		}
+		return v.emit(Event{Type: EventRecord, Pane: m.Target, Rec: m.Rec})
 	case "exit":
 		return v.emit(Event{Type: EventExit, Pane: m.Target})
 	case "resp":

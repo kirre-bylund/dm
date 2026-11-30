@@ -55,12 +55,14 @@ type watchStream struct {
 	lines  chan watchFrame
 }
 
-// startWatch runs dm watch on a session and reads its stdout in one goroutine.
+// startWatch runs dm watch --raw on a session and reads its stdout in one
+// goroutine. The frame lane is what these tests assert; the record lane, which is
+// the default, has its own file.
 func startWatch(t *testing.T, h *harness, session string) *watchStream {
 	t.Helper()
 	w := &watchStream{
 		t:      t,
-		cmd:    exec.Command(h.bin, "watch", "-s", session),
+		cmd:    exec.Command(h.bin, "watch", "--raw", "-s", session),
 		stderr: &bytes.Buffer{},
 		lines:  make(chan watchFrame, 64),
 	}
