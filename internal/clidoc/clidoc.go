@@ -102,6 +102,14 @@ var cliCommands = []cliCommand{
 		group:   groupSessions,
 	},
 	{
+		name:    "size",
+		args:    "[COLSxROWS]",
+		summary: "print the session's size, or set it",
+		flags:   []cliFlag{{"s", "name", "session name"}},
+		example: "dm size 133x43",
+		group:   groupSessions,
+	},
+	{
 		name:    "ls",
 		aliases: []string{"list-sessions"},
 		summary: "list sessions with pane counts and project",

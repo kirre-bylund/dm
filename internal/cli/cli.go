@@ -537,6 +537,16 @@ func Run(argv []string) error {
 		}
 		return runWeb(c)
 
+	case "size":
+		c := newFlagsAt(root, "size")
+		if err := c.parse(argv[1:]); err != nil {
+			return err
+		}
+		if err := c.extraArg(1); err != nil {
+			return err
+		}
+		return runSize(c)
+
 	case "ls", "list-sessions":
 		c := newFlagsAt(root, "ls")
 		if err := c.parse(argv[1:]); err != nil {
