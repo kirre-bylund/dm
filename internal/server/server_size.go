@@ -59,7 +59,18 @@ func (s *server) handleSize(cl *client, m wire.Msg) {
 			cols, rows))
 		return
 	}
-	s.cols, s.rows = m.Cols, m.Rows
+	// The pty's winsize fields are uint16, so a request past the cap would
+	// wrap through zero in the cast. Clamp it the way a claim does: the reply
+	// then names the size the session holds, so an operator who asked for
+	// 66000 is told 65535 instead of left to guess.
+	setCols, setRows := m.Cols, m.Rows
+	if setCols > maxWinCols {
+		setCols = maxWinCols
+	}
+	if setRows > maxWinRows {
+		setRows = maxWinRows
+	}
+	s.cols, s.rows = setCols, setRows
 	s.mu.Unlock()
 	// The client resize path's own helpers: syncSizes records the size in the
 	// state and saves it, resizes every pane's pty and VT, and pushSnapshot
