@@ -130,6 +130,8 @@ type paneView struct {
 	// pictured records that the pane's picture has been applied, so a byte
 	// after it is live output and not a byte before the picture.
 	pictured bool
+	// seq is the count of the last picture applied.
+	seq uint64
 }
 
 func newPaneView() *paneView {
@@ -144,6 +146,7 @@ func (v *paneView) apply(t *testing.T, id string, m wire.Msg) {
 			t.Fatalf("the %s picture does not restore: %v", id, err)
 		}
 		v.pictured = true
+		v.seq = m.Seq
 	case "bytes":
 		v.term.Write(m.Data)
 		v.term.Flush()
@@ -152,6 +155,10 @@ func (v *paneView) apply(t *testing.T, id string, m wire.Msg) {
 
 func (v *paneView) row(y int) string {
 	return v.term.Grid().Text(y)
+}
+
+func (v *paneView) size() (int, int) {
+	return v.term.Grid().Size()
 }
 
 // readLane reads the viewer's frames for one pane, applies each to view and
@@ -391,11 +398,12 @@ func TestViewerBroadcastScreenKeepsGapOutput(t *testing.T) {
 	<-done
 
 	// The viewer's own picture already carries "before", and the held picture
-	// is older than the "gap" frame, so it is refused and only the frame lands.
-	// Read to quiet: a picture that followed the frame would repaint over it.
+	// is older than the "gap" frame, so it is refused. The refusal fetches a
+	// newer picture, which carries the gap line: the viewer keeps the line
+	// once and the stale repaint never lands.
 	lane := drainLane(t, viewer, f.a, view, 300*time.Millisecond)
-	if len(lane) != 1 || lane[0] != "bytes" {
-		t.Fatalf("the broadcast gap lane = %v, want the published line only", lane)
+	if len(lane) == 0 || lane[0] != "bytes" {
+		t.Fatalf("the broadcast gap lane = %v, want the live line first", lane)
 	}
 	for i, want := range []string{"before", "gap"} {
 		if got := view.row(i); got != want {
@@ -403,7 +411,7 @@ func TestViewerBroadcastScreenKeepsGapOutput(t *testing.T) {
 		}
 	}
 	if got := view.row(2); got != "" {
-		t.Fatalf("the viewer's row 2 = %q: the older picture repainted over the line", got)
+		t.Fatalf("the viewer's row 2 = %q: the stale picture repainted over the line", got)
 	}
 	t.Logf("broadcast gap: %v, rows before/gap", lane)
 }
@@ -590,4 +598,97 @@ func TestViewerPaneRestartRedrawsFromZero(t *testing.T) {
 		t.Fatalf("the viewer's row 1 = %q, want the live line", got)
 	}
 	t.Logf("pane restart: fresh picture, then %v", lane)
+}
+
+// TestViewerRefusedPictureRefetchesGrid is D1: a reflow picture is taken at the
+// pane's new grid, a live frame lands before the reply, and the reply is older
+// than that frame, so it is refused. The refusal must fetch a newer picture,
+// or the viewer keeps the old width while the pane draws at the new one. The
+// viewer's terminal must end at the pane's new size, with the line once.
+func TestViewerRefusedPictureRefetchesGrid(t *testing.T) {
+	t.Parallel()
+	f := newSizerFixture(t, "viewerrefetch")
+	f.settleFixtureClient(t)
+	viewer := f.viewer(t, 200, 60, false)
+	viewer.waitSnapshot(t)
+	f.waitClients(t, 2)
+	view := newPaneView()
+	readLane(t, viewer, f.a, view, func(lane []string) bool { return len(lane) == 1 })
+	drainLane(t, viewer, f.a, view, 150*time.Millisecond)
+
+	cols0, rows0 := f.demons[f.a].size()
+	gotCols, gotRows := view.size()
+	if gotCols != cols0 || gotRows != rows0 {
+		t.Fatalf("the viewer's grid is %dx%d, the pane %dx%d", gotCols, gotRows, cols0, rows0)
+	}
+
+	// The pane reflows to a new grid. A layout picture is taken there, and a
+	// live frame lands before the reply, so the picture is older than what
+	// the viewer already drew.
+	newCols, newRows := cols0+5, rows0+2
+	f.demons[f.a].setSize(newCols, newRows)
+	taken, release := f.demons[f.a].holdNextScreen()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.s.broadcastScreens([]string{f.a})
+	}()
+	waitTaken(t, taken)
+	f.output(t, f.a, [][]byte{[]byte("live\r\n")})
+	release()
+	<-done
+
+	// The refused picture must be followed by a fetch whose count covers the
+	// live frame. That picture carries the pane's new grid.
+	lane := readLane(t, viewer, f.a, view, func(lane []string) bool {
+		cols, rows := view.size()
+		return cols == newCols && rows == newRows
+	})
+	if len(lane) == 0 || lane[len(lane)-1] != "screen" {
+		t.Fatalf("the refetch lane = %v, want the follow-up picture", lane)
+	}
+	if cols, rows := view.size(); cols != newCols || rows != newRows {
+		t.Fatalf("the viewer's grid is %dx%d, want the pane's new %dx%d", cols, rows, newCols, newRows)
+	}
+	if got := view.row(0); got != "live" {
+		t.Fatalf("the viewer's first row = %q, want the line once", got)
+	}
+	if got := view.row(1); got != "" {
+		t.Fatalf("the viewer's second row = %q: the line was drawn twice", got)
+	}
+	t.Logf("refused picture refetched: grid %dx%d, lane %v", newCols, newRows, lane)
+}
+
+// TestViewerSpendsLiveFrameThePictureCovers is D2: a frame the viewer's picture
+// already carries, delivered live, is spent. The viewer draws its line once.
+func TestViewerSpendsLiveFrameThePictureCovers(t *testing.T) {
+	t.Parallel()
+	f := newSizerFixture(t, "viewerspent")
+	f.settleFixtureClient(t)
+	// The pane writes the line before the viewer arrives, so the attach
+	// picture is taken after it and carries it.
+	f.output(t, f.a, [][]byte{[]byte("once\r\n")})
+	viewer := f.viewer(t, 200, 60, false)
+	viewer.waitSnapshot(t)
+	f.waitClients(t, 2)
+	view := newPaneView()
+	readLane(t, viewer, f.a, view, func(lane []string) bool { return len(lane) == 1 })
+	drainLane(t, viewer, f.a, view, 150*time.Millisecond)
+	if got := view.row(0); got != "once" {
+		t.Fatalf("the viewer's first row = %q, want the picture's line", got)
+	}
+
+	// The same frame arrives live, with the count the picture was taken at. It
+	// is spent: the picture carries it, and delivering it would draw it again.
+	f.s.broadcastBytes(wire.Msg{Type: "bytes", Target: f.a, Seq: view.seq, Data: []byte("once\r\n")})
+	if lane := drainLane(t, viewer, f.a, view, 200*time.Millisecond); len(lane) != 0 {
+		t.Fatalf("frames after the picture = %v, want none: the spent frame came back", lane)
+	}
+	if got := view.row(0); got != "once" {
+		t.Fatalf("the viewer's first row = %q, want the line once", got)
+	}
+	if got := view.row(1); got != "" {
+		t.Fatalf("the viewer's second row = %q: the spent frame was drawn", got)
+	}
+	t.Logf("spent frame at count %d dropped: rows once/empty", view.seq)
 }

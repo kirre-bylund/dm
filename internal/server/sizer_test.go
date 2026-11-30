@@ -208,6 +208,15 @@ func (d *sizerDaemon) holdNextScreen() (taken <-chan struct{}, release func()) {
 	return takenCh, func() { close(releaseCh) }
 }
 
+// setSize makes the daemon's terminal the given size, the way a reflow leaves
+// it, and records the resize it took.
+func (d *sizerDaemon) setSize(cols, rows int) {
+	d.mu.Lock()
+	d.cols, d.rows = cols, rows
+	d.sizes = append(d.sizes, [2]int{cols, rows})
+	d.mu.Unlock()
+}
+
 // stop closes the daemon's listener, so a test can put a fresh process on the
 // same socket.
 func (d *sizerDaemon) stop() {
