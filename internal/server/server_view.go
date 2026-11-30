@@ -914,6 +914,13 @@ func (s *server) serve(c net.Conn) {
 		}
 		switch m.Type {
 		case "attach":
+			// The role is fixed at the first attach frame and only the two
+			// roles exist. A second frame that moves it is refused, so a
+			// sizing client cannot re-attach as a viewer and hold a claim its
+			// role no longer allows.
+			if s.viewerAttachRefused(cl, m) {
+				break
+			}
 			registered = true
 			cl.attached = true
 			s.mu.Lock()
@@ -953,6 +960,17 @@ func (s *server) serve(c net.Conn) {
 			// off path keeps writing to the one named pane.
 			_ = s.sendKeys(id, m.Keys)
 		case "resize":
+			// A viewer sizes no pty at all: not the session, not a pane, not
+			// a shelved pane and not a float. A named target is a claim, an
+			// empty one is the client's own screen.
+			if cl.role == wire.RoleViewer {
+				if m.Target != "" {
+					s.refuseViewer(cl, m, refuseViewerSize)
+				} else {
+					s.refuseViewer(cl, m, refuseViewerScreen)
+				}
+				break
+			}
 			// A float is sized by its own frame and does not change the
 			// client's size, so the panes keep the room they had.
 			if s.floatFor(m.Target) != nil {
@@ -988,10 +1006,10 @@ func (s *server) serve(c net.Conn) {
 			s.syncSizes()
 			s.pushSnapshot()
 		case "req":
-			// Focus is input: it changes the pane a program takes keys in, not
-			// the layout. A read-only viewer is refused it like its keys.
-			if cl.role == wire.RoleViewer && !cl.input && (m.Action == "focus" || m.Action == "focus-dir") {
-				s.refuseViewer(cl, m, refuseViewerFocus)
+			// The request path reaches the same effects the frames above do:
+			// keys as a req action, the layout through set-rail, the size
+			// through a split. A viewer is gated by effect, not by frame type.
+			if cl.role == wire.RoleViewer && s.viewerReqRefused(cl, m) {
 				break
 			}
 			s.handleReq(cl, m)

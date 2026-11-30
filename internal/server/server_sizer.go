@@ -1,8 +1,6 @@
 package server
 
 import (
-	"errors"
-
 	"dm/internal/wire"
 )
 
@@ -76,28 +74,6 @@ func (s *server) pushSizer() {
 		sizing := t.sizing
 		t.cl.deliver(wire.Msg{Type: "sizer", Sizing: &sizing})
 	}
-}
-
-// The one line a viewer reads when its role refuses what it asked for. Each
-// names the role and what it may do instead, so a renderer's operator reads a
-// refusal rather than a silence.
-const (
-	refuseViewerSize = "viewer refused the pane size claim: a viewer does not size the session, " +
-		"attach as the sizing client"
-	// refuseViewerScreen is the bare resize: the client's own screen, which
-	// sizes the session for every other role.
-	refuseViewerScreen = "viewer refused the resize: a viewer does not size the session, " +
-		"attach as the sizing client"
-	refuseViewerKeys = "viewer refused the keys: a read-only viewer may not type, " +
-		"attach with input rights"
-	refuseViewerFocus = "viewer refused the focus: a read-only viewer may not focus, " +
-		"attach with input rights"
-)
-
-// refuseViewer answers a frame the viewer role does not allow: one reply line
-// naming the role, and nothing else changes. The caller holds no lock.
-func (s *server) refuseViewer(cl *client, m wire.Msg, line string) {
-	s.reply(cl, m, nil, errors.New(line))
 }
 
 // claimPaneSize records one layout pane's claimed size from the sizing client

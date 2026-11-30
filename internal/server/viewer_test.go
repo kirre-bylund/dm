@@ -152,6 +152,9 @@ func TestViewerAttachMovesNoSize(t *testing.T) {
 	viewer := f.viewer(t, 200, 60, false)
 	snap := viewer.waitSnapshot(t)
 	f.waitClients(t, 2)
+	if snap.Version != wire.StreamVersion {
+		t.Fatalf("the attach snapshot carries version %d, want %d", snap.Version, wire.StreamVersion)
+	}
 	if snap.Cols != cols || snap.Rows != rows {
 		t.Fatalf("the viewer's snapshot is %dx%d, the session is %dx%d", snap.Cols, snap.Rows, cols, rows)
 	}
@@ -427,8 +430,8 @@ func TestStalledViewerResyncsSizerKeepsBytes(t *testing.T) {
 			t.Fatalf("viewer frame %d is %q, want the resync snapshot", i, m.Type)
 		}
 	}
-	if snap.Snap == nil || !wire.StreamVersionOK(snap.Snap.Version) {
-		t.Fatalf("resync snapshot %+v", snap.Snap)
+	if snap.Snap == nil || snap.Snap.Version != wire.StreamVersion {
+		t.Fatalf("resync snapshot version %d, want %d", snap.Snap.Version, wire.StreamVersion)
 	}
 	screens := map[string]bool{}
 	for i := 0; i < 2; i++ {
@@ -445,4 +448,212 @@ func TestStalledViewerResyncsSizerKeepsBytes(t *testing.T) {
 		t.Fatalf("the viewer's resync screens = %v, want one per pane", screens)
 	}
 	t.Logf("stalled viewer resynced: 1 snapshot, %d screens; sizer took %d byte frames", len(screens), frames)
+}
+
+// waitShelf waits until the shelf holds n members.
+func (f *sizerFixture) waitShelf(t *testing.T, n int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		f.s.mu.Lock()
+		got := len(f.s.st.Shelf)
+		f.s.mu.Unlock()
+		if got == n {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("the shelf never held %d members", n)
+}
+
+// TestViewerInputRefusedThroughRequests: the request path reaches the same
+// input the keys frame does, so a read-only viewer is refused there too.
+func TestViewerInputRefusedThroughRequests(t *testing.T) {
+	t.Parallel()
+	f := newSizerFixture(t, "viewerreqinput")
+	tui := f.client(t, 100, 30)
+	if !tui.waitSizer(t, true) {
+		t.Fatal("the first client to attach was not made the sizing client")
+	}
+	f.waitClients(t, 1)
+	ra := rectOf(t, f.s, f.a)
+	f.waitSize(t, f.a, ra.W, ra.H)
+
+	ro := f.viewer(t, 100, 30, false)
+	ro.waitSnapshot(t)
+	f.waitClients(t, 2)
+	ro.drainFrames(t, 150*time.Millisecond)
+
+	ro.send(t, wire.Msg{Type: "req", Action: "keys", Target: f.a, Keys: []byte("x")})
+	line := ro.waitError(t)
+	if !strings.Contains(line, wire.RoleViewer) || !strings.Contains(line, "input rights") {
+		t.Fatalf("the req keys refusal %q names neither the role nor the way out", line)
+	}
+	ro.send(t, wire.Msg{Type: "req", Action: "write-to", Target: f.a, Msg: "hi", Paste: true})
+	ro.waitError(t)
+	ro.send(t, wire.Msg{Type: "req", Action: "exec", Target: f.a, Msg: "id"})
+	ro.waitError(t)
+	if got := f.demons[f.a].written(); len(got) != 0 {
+		t.Fatalf("a read-only viewer typed through a request: %q", got)
+	}
+
+	// The same request from a viewer with input rights reaches the pane.
+	rw := f.viewer(t, 100, 30, true)
+	rw.waitSnapshot(t)
+	f.waitClients(t, 3)
+	rw.send(t, wire.Msg{Type: "req", Action: "keys", Target: f.a, Keys: []byte("k")})
+	if got := f.waitWrite(t, f.a, "k"); len(got) != 1 {
+		t.Fatalf("the pane took %q, want the one request write", got)
+	}
+	t.Logf("req keys refusal: %s", line)
+}
+
+// TestViewerLayoutRequestsRefused: a viewer changes neither the layout nor the
+// session's size through a request action.
+func TestViewerLayoutRequestsRefused(t *testing.T) {
+	t.Parallel()
+	f := newSizerFixture(t, "viewerreqlayout")
+	tui := f.client(t, 100, 30)
+	if !tui.waitSizer(t, true) {
+		t.Fatal("the first client to attach was not made the sizing client")
+	}
+	f.waitClients(t, 1)
+	ra := rectOf(t, f.s, f.a)
+	rb := rectOf(t, f.s, f.b)
+	f.waitSize(t, f.a, ra.W, ra.H)
+	f.waitSize(t, f.b, rb.W, rb.H)
+	before := snapshot(f.s)
+
+	viewer := f.viewer(t, 200, 60, false)
+	viewer.waitSnapshot(t)
+	f.waitClients(t, 2)
+	viewer.drainFrames(t, 150*time.Millisecond)
+
+	// set-rail changes the rail and resizes every pty.
+	viewer.send(t, wire.Msg{Type: "req", Action: "set-rail", Index: 0})
+	line := viewer.waitError(t)
+	if !strings.Contains(line, wire.RoleViewer) {
+		t.Fatalf("the set-rail refusal %q does not name the role", line)
+	}
+	// A split and a layout preset are topology.
+	viewer.send(t, wire.Msg{Type: "req", Action: "split", Target: f.a, Dir: "right"})
+	viewer.waitError(t)
+	viewer.send(t, wire.Msg{Type: "req", Action: "select-layout", Layout: "tiled"})
+	viewer.waitError(t)
+	// A focus move is input, so a read-only viewer does not move it either.
+	viewer.send(t, wire.Msg{Type: "req", Action: "next-pane"})
+	viewer.waitError(t)
+
+	f.expectNoResize(t, f.a, ra.W, ra.H)
+	f.expectNoResize(t, f.b, rb.W, rb.H)
+	after := snapshot(f.s)
+	if after.Rail != before.Rail || after.Focus != before.Focus || after.Zoom != before.Zoom {
+		t.Fatalf("the viewer moved the rail %d->%d, focus %q->%q, zoom %q->%q",
+			before.Rail, after.Rail, before.Focus, after.Focus, before.Zoom, after.Zoom)
+	}
+	if len(after.Panes) != len(before.Panes) {
+		t.Fatalf("the viewer split the window: %d panes, want %d", len(after.Panes), len(before.Panes))
+	}
+	if cols, rows := sessionSize(t, f.s); cols != 100 || rows != 30 {
+		t.Fatalf("the viewer moved the session to %dx%d", cols, rows)
+	}
+	t.Logf("layout requests refused: rail %d, focus %q, %d panes", after.Rail, after.Focus, len(after.Panes))
+}
+
+// TestViewerRoleFixedAtAttach: a second attach frame cannot move the role, so a
+// sizing client cannot become a viewer and keep its claim.
+func TestViewerRoleFixedAtAttach(t *testing.T) {
+	t.Parallel()
+	f := newSizerFixture(t, "viewerrolefix")
+	tui := f.client(t, 100, 30)
+	if !tui.waitSizer(t, true) {
+		t.Fatal("the first client to attach was not made the sizing client")
+	}
+	f.waitClients(t, 1)
+	tui.send(t, wire.Msg{Type: "resize", Target: f.a, Cols: 94, Rows: 24})
+	f.waitSize(t, f.a, 94, 24)
+	tui.drainFrames(t, 150*time.Millisecond)
+
+	tui.send(t, wire.Msg{Type: "attach", Cols: 100, Rows: 30, Role: wire.RoleViewer})
+	line := tui.waitError(t)
+	if !strings.Contains(line, "role") {
+		t.Fatalf("the role change refusal %q names no role", line)
+	}
+	f.expectNoResize(t, f.a, 94, 24)
+	f.s.mu.Lock()
+	sizer, claims := f.s.sizer, len(f.s.claims)
+	f.s.mu.Unlock()
+	if sizer == nil || claims != 1 {
+		t.Fatalf("the re-attach dropped the sizer %v or its claims (%d)", sizer != nil, claims)
+	}
+
+	// The reverse too: a viewer cannot become the sizing client.
+	viewer := f.viewer(t, 200, 60, false)
+	viewer.waitSnapshot(t)
+	f.waitClients(t, 2)
+	viewer.drainFrames(t, 150*time.Millisecond)
+	viewer.send(t, wire.Msg{Type: "attach", Cols: 200, Rows: 60})
+	if got := viewer.waitError(t); !strings.Contains(got, "role") {
+		t.Fatalf("the viewer's role change refusal %q names no role", got)
+	}
+	if cols, rows := sessionSize(t, f.s); cols != 100 || rows != 30 {
+		t.Fatalf("a re-attach moved the session to %dx%d", cols, rows)
+	}
+	t.Logf("role fixed: sizer kept its claim, session 100x30")
+}
+
+// TestUnknownRoleRefused: a mistyped role is not a sizing client.
+func TestUnknownRoleRefused(t *testing.T) {
+	t.Parallel()
+	f := newSizerFixture(t, "viewerbadrole")
+	cols, rows := sessionSize(t, f.s)
+	c := f.attach(t, wire.Msg{Type: "attach", Cols: 200, Rows: 60, Role: "admin"})
+	line := c.waitError(t)
+	if !strings.Contains(line, "role") {
+		t.Fatalf("the unknown role refusal %q names no role", line)
+	}
+	f.s.mu.Lock()
+	clients := len(f.s.clients)
+	f.s.mu.Unlock()
+	if clients != 0 {
+		t.Fatalf("a conn with an unknown role attached: %d clients", clients)
+	}
+	if gotCols, gotRows := sessionSize(t, f.s); gotCols != cols || gotRows != rows {
+		t.Fatalf("an unknown role sized the session to %dx%d, want %dx%d", gotCols, gotRows, cols, rows)
+	}
+	t.Logf("unknown role refused: %s", line)
+}
+
+// TestViewerShelvedResizeRefused: a viewer sizes no pty, a shelved pane's
+// included.
+func TestViewerShelvedResizeRefused(t *testing.T) {
+	t.Parallel()
+	f := newSizerFixture(t, "viewershelf")
+	tui := f.client(t, 100, 30)
+	if !tui.waitSizer(t, true) {
+		t.Fatal("the first client to attach was not made the sizing client")
+	}
+	f.waitClients(t, 1)
+	ra := rectOf(t, f.s, f.a)
+	f.waitSize(t, f.a, ra.W, ra.H)
+
+	tui.send(t, wire.Msg{Type: "req", Action: "shelve-pane", Target: f.b})
+	f.waitShelf(t, 1)
+	// The shelf changes the layout, so a grows into the freed room.
+	wide := rectOf(t, f.s, f.a)
+	f.waitSize(t, f.a, wide.W, wide.H)
+	bc, br := f.demons[f.b].size()
+
+	viewer := f.viewer(t, 200, 60, false)
+	viewer.waitSnapshot(t)
+	f.waitClients(t, 2)
+	viewer.drainFrames(t, 150*time.Millisecond)
+
+	viewer.send(t, wire.Msg{Type: "resize", Target: f.b, Cols: 40, Rows: 10})
+	line := viewer.waitError(t)
+	if !strings.Contains(line, wire.RoleViewer) {
+		t.Fatalf("the shelved pane refusal %q does not name the role", line)
+	}
+	f.expectNoResize(t, f.b, bc, br)
+	t.Logf("shelved pane %s stayed %dx%d; refusal: %s", f.b, bc, br, line)
 }

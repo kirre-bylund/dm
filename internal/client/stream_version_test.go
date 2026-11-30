@@ -1,10 +1,12 @@
 package client
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"dm/internal/layout"
 	"dm/internal/testutil"
@@ -30,8 +32,8 @@ func TestAttachConnChecksStreamVersion(t *testing.T) {
 				if err == nil {
 					t.Fatal("an unknown stream version was accepted")
 				}
-				if !strings.Contains(err.Error(), "version 2") {
-					t.Fatalf("the refusal %q does not name the version it saw", err)
+				if want := fmt.Sprintf("version %d", wire.StreamVersion+1); !strings.Contains(err.Error(), want) {
+					t.Fatalf("the refusal %q does not name %q", err, want)
 				}
 				return
 			}
@@ -73,10 +75,20 @@ func attachWithSnapshot(t *testing.T, version int) error {
 		// an accepted version ends on. A refused version never reads this far.
 		_ = serverConn.Close()
 	}
-	go server()
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		server()
+	}()
 
 	_, err := attachConn(&transport.Conn{Conn: clientConn}, Harness{
 		Out: out, Keys: keys, Winch: winch, Size: size.get, Session: "test",
 	}, &pacer{})
+	// Join the fake server, so a frame it sends lands inside the test.
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the fake server goroutine did not return")
+	}
 	return err
 }
