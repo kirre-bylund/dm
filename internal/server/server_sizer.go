@@ -24,8 +24,12 @@ type paneSize struct {
 // client changed. A nil cl means no client sizes the panes, so every pane falls
 // back to its layout rectangle. Every claim belongs to the outgoing client: a
 // new sizing client starts from the layout, never from sizes it never asked
-// for. The caller holds s.mu.
+// for. A viewer never wins the role, so a session with only viewers attached
+// has no sizing client at all. The caller holds s.mu.
 func (s *server) setSizerLocked(cl *client) bool {
+	if cl != nil && cl.role == wire.RoleViewer {
+		return false
+	}
 	if s.sizer == cl {
 		return false
 	}
@@ -34,13 +38,17 @@ func (s *server) setSizerLocked(cl *client) bool {
 	return true
 }
 
-// newestClientLocked is the client that attached last: the next sizing client
-// when the current one goes. Anonymous clients count with seq zero, so a caller
-// that registered a client without an attach frame still gets an answer. The
-// caller holds s.mu.
+// newestClientLocked is the sizing client that attached last: the next one when
+// the current one goes. A viewer is skipped: it never sizes the session, so a
+// session whose last client is a viewer has no sizing client. Anonymous clients
+// count with seq zero, so a caller that registered a client without an attach
+// frame still gets an answer. The caller holds s.mu.
 func (s *server) newestClientLocked() *client {
 	var best *client
 	for cl := range s.clients {
+		if cl.role == wire.RoleViewer {
+			continue
+		}
 		if best == nil || cl.seq > best.seq {
 			best = cl
 		}
@@ -70,9 +78,16 @@ func (s *server) pushSizer() {
 
 // claimPaneSize records one layout pane's claimed size from the sizing client
 // and pushes it into the pane's pty. A claim from any other client is refused:
-// it changes no claim, no pty and no client screen. The frame named a pane, so
-// it is never a client's own screen resize, and it is consumed either way.
-func (s *server) claimPaneSize(cl *client, id string, cols, rows int) {
+// it changes no claim, no pty and no client screen. A viewer's claim is refused
+// with one line, because its role is what forbids it; every other client is
+// refused in silence, as it always was. The frame named a pane, so it is never
+// a client's own screen resize, and it is consumed either way.
+func (s *server) claimPaneSize(cl *client, m wire.Msg) {
+	id, cols, rows := m.Target, m.Cols, m.Rows
+	if cl.role == wire.RoleViewer {
+		s.refuseViewer(cl, m, refuseViewerSize)
+		return
+	}
 	if cols < 1 || rows < 1 {
 		return
 	}

@@ -18,12 +18,17 @@ import (
 )
 
 // fitToClientsLocked takes the shared session size from the largest attached
-// client. Every client draws the same layout, but a small one, such as a dm
-// nested in one of this session's own panes, must not shrink the display of
-// the others. The caller holds s.mu and reports whether the size changed.
+// sizing client. Every client draws the same layout, but a small one, such as a
+// dm nested in one of this session's own panes, must not shrink the display of
+// the others. A viewer is no entry in this fit: it never sizes the session, so
+// with only viewers attached the size stays what it was. The caller holds s.mu
+// and reports whether the size changed.
 func (s *server) fitToClientsLocked() bool {
 	cols, rows := 0, 0
 	for cl := range s.clients {
+		if cl.role == wire.RoleViewer {
+			continue
+		}
 		if cl.cols > cols {
 			cols = cl.cols
 		}
@@ -123,6 +128,7 @@ func (s *server) snapshotLocked() *wire.Snapshot {
 	win := s.st.ActiveWindow()
 	rects := s.paneRectsLocked()
 	snap := &wire.Snapshot{
+		Version:      wire.StreamVersion,
 		Session:      s.st.Name,
 		Workspace:    s.st.ActiveWorkspace().Name,
 		Windows:      []wire.WindowInfo{},
@@ -908,6 +914,13 @@ func (s *server) serve(c net.Conn) {
 		}
 		switch m.Type {
 		case "attach":
+			// The role is fixed at the first attach frame and only the two
+			// roles exist. A second frame that moves it is refused, so a
+			// sizing client cannot re-attach as a viewer and hold a claim its
+			// role no longer allows.
+			if s.viewerAttachRefused(cl, m) {
+				break
+			}
 			registered = true
 			cl.attached = true
 			s.mu.Lock()
@@ -915,6 +928,13 @@ func (s *server) serve(c net.Conn) {
 			s.mu.Unlock()
 			s.attach(cl, m)
 		case "keys":
+			// A read-only viewer may not change what a program sees: keys,
+			// mouse reports and pastes all ride this frame, so one refusal
+			// covers all three.
+			if cl.role == wire.RoleViewer && !cl.input {
+				s.refuseViewer(cl, m, refuseViewerKeys)
+				break
+			}
 			// The keys go to the pane the message names: that is the row the
 			// dashboard's footer, preview and paste frame describe. An empty
 			// target is the pane the active window has focus. A target that
@@ -940,6 +960,17 @@ func (s *server) serve(c net.Conn) {
 			// off path keeps writing to the one named pane.
 			_ = s.sendKeys(id, m.Keys)
 		case "resize":
+			// A viewer sizes no pty at all: not the session, not a pane, not
+			// a shelved pane and not a float. A named target is a claim, an
+			// empty one is the client's own screen.
+			if cl.role == wire.RoleViewer {
+				if m.Target != "" {
+					s.refuseViewer(cl, m, refuseViewerSize)
+				} else {
+					s.refuseViewer(cl, m, refuseViewerScreen)
+				}
+				break
+			}
 			// A float is sized by its own frame and does not change the
 			// client's size, so the panes keep the room they had.
 			if s.floatFor(m.Target) != nil {
@@ -956,7 +987,14 @@ func (s *server) serve(c net.Conn) {
 			// claim rather than the client's own screen. A client that is not
 			// the sizing client is refused and changes nothing.
 			if m.Target != "" {
-				s.claimPaneSize(cl, m.Target, m.Cols, m.Rows)
+				s.claimPaneSize(cl, m)
+				break
+			}
+			// A bare resize is the client's own screen, which is how a sizing
+			// client sets the session's size. A viewer is refused it, so its
+			// screen never moves the session.
+			if cl.role == wire.RoleViewer {
+				s.refuseViewer(cl, m, refuseViewerScreen)
 				break
 			}
 			s.mu.Lock()
@@ -968,22 +1006,34 @@ func (s *server) serve(c net.Conn) {
 			s.syncSizes()
 			s.pushSnapshot()
 		case "req":
+			// The request path reaches the same effects the frames above do:
+			// keys as a req action, the layout through set-rail, the size
+			// through a split. A viewer is gated by effect, not by frame type.
+			if cl.role == wire.RoleViewer && s.viewerReqRefused(cl, m) {
+				break
+			}
 			s.handleReq(cl, m)
 		}
 	}
 }
 
 func (s *server) attach(cl *client, m wire.Msg) {
+	viewer := m.Role == wire.RoleViewer
 	s.mu.Lock()
-	if m.Cols > 20 && m.Rows > 5 {
+	// The role is fixed for the conn's life, and the input flag is only read
+	// for a viewer: a sizing client always has input.
+	cl.role = m.Role
+	cl.input = !viewer || m.Input
+	if !viewer && m.Cols > 20 && m.Rows > 5 {
 		cl.cols, cl.rows = m.Cols, m.Rows
 	}
 	s.attachSeq++
 	cl.seq = s.attachSeq
+	// A viewer contributes nothing to the size, so the fit skips it.
 	s.fitToClientsLocked()
 	// The client that attached last sizes the panes. A new one starts with no
 	// claims, so the panes it inherits go back to the layout under it until it
-	// claims otherwise.
+	// claims otherwise. A viewer never wins the role.
 	s.setSizerLocked(cl)
 	s.mu.Unlock()
 	s.pushSizer()
@@ -991,7 +1041,11 @@ func (s *server) attach(cl *client, m wire.Msg) {
 	// backlog: one snapshot, then one screen per pane.
 	cl.setResync(func() { s.resyncClient(cl) })
 	cl.pause()
-	s.syncSizes()
+	if !viewer {
+		// syncSizes pushes the session's size into every pty. A viewer moves
+		// no size, so its attach moves no pty either.
+		s.syncSizes()
+	}
 	s.mu.Lock()
 	snap := s.snapshotLocked()
 	ids := layout.AllPanes(s.st.ActiveWindow().Root)

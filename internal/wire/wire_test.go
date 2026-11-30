@@ -11,6 +11,73 @@ import (
 	"dm/internal/wire"
 )
 
+// TestAttachRoleRoundTrip proves the attach frame carries the role and the
+// input rights, and that a sizing client's frame leaves both out, so the TUI's
+// frame is the one it always sent.
+func TestAttachRoleRoundTrip(t *testing.T) {
+	viewer, err := wire.ReadMsg(bytes.NewReader(testutil.Frame(t,
+		`{"type":"attach","cols":100,"rows":30,"role":"viewer","input":true}`)))
+	if err != nil {
+		t.Fatalf("viewer attach: %v", err)
+	}
+	if viewer.Role != wire.RoleViewer || !viewer.Input {
+		t.Fatalf("viewer attach read back as role %q input %v", viewer.Role, viewer.Input)
+	}
+	sizer, err := wire.ReadMsg(bytes.NewReader(testutil.Frame(t,
+		`{"type":"attach","cols":100,"rows":30}`)))
+	if err != nil {
+		t.Fatalf("sizer attach: %v", err)
+	}
+	if sizer.Role != "" || sizer.Input {
+		t.Fatalf("sizer attach read back as role %q input %v", sizer.Role, sizer.Input)
+	}
+	b, err := json.Marshal(wire.Msg{Type: "attach", Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte("role")) || bytes.Contains(b, []byte("input")) {
+		t.Fatalf("a sizing client's attach frame grew a field: %s", b)
+	}
+}
+
+// TestStreamVersionRoundTrip: the snapshot carries the version, and a version
+// this build does not speak still parses with the number a client names.
+func TestStreamVersionRoundTrip(t *testing.T) {
+	b, err := json.Marshal(wire.Snapshot{Version: wire.StreamVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte(`"version":1`)) {
+		t.Fatalf("snapshot %s carries no version", b)
+	}
+	var got wire.Snapshot
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !wire.StreamVersionOK(got.Version) {
+		t.Fatalf("version %d is refused by the build that wrote it", got.Version)
+	}
+	// Zero is version 1: a snapshot built before the field existed.
+	if !wire.StreamVersionOK(0) {
+		t.Fatal("a snapshot with no version was refused")
+	}
+	unknown := wire.StreamVersion + 1
+	if wire.StreamVersionOK(unknown) {
+		t.Fatalf("version %d was accepted", unknown)
+	}
+	raw, err := json.Marshal(map[string]int{"version": unknown})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old wire.Snapshot
+	if err := json.Unmarshal(raw, &old); err != nil {
+		t.Fatal(err)
+	}
+	if wire.StreamVersionOK(old.Version) {
+		t.Fatalf("an unknown version reached a reader as %d", old.Version)
+	}
+}
+
 // A pane daemon outlives the server, so the read reply must keep its shape.
 func TestReadReplyStaysBackwardCompatible(t *testing.T) {
 	old, err := wire.ReadMsg(bytes.NewReader(testutil.Frame(t, `{"type":"resp","lines":["a","b"]}`)))

@@ -20,8 +20,8 @@ import (
 // winsize its pty would take, and answers the screen and reflow requests the
 // attach path asks for.
 
-// sizerDaemon is one fake pane daemon: its current size and the resize frames
-// it received, in order.
+// sizerDaemon is one fake pane daemon: its current size, the resize frames it
+// received, in order, and the keys written to it.
 type sizerDaemon struct {
 	id string
 
@@ -30,6 +30,7 @@ type sizerDaemon struct {
 	rows       int
 	sizes      [][2]int
 	reflowReqs [][2]int
+	writes     []string
 }
 
 func newSizerDaemon(t *testing.T, st *session.State, id string) *sizerDaemon {
@@ -71,6 +72,10 @@ func (d *sizerDaemon) serve(c net.Conn) {
 			d.mu.Lock()
 			d.cols, d.rows = m.Cols, m.Rows
 			d.sizes = append(d.sizes, [2]int{m.Cols, m.Rows})
+			d.mu.Unlock()
+		case "write":
+			d.mu.Lock()
+			d.writes = append(d.writes, string(m.Keys))
 			d.mu.Unlock()
 		case "reflow":
 			// The picture handshake: the server asks once per settled size
@@ -120,6 +125,13 @@ func (d *sizerDaemon) reflows() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return len(d.reflowReqs)
+}
+
+// written is the keys the server wrote to the pane, in order.
+func (d *sizerDaemon) written() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.writes...)
 }
 
 // sizerFixture is one server with two layout panes side by side, each behind a
@@ -201,6 +213,19 @@ type sizerClient struct {
 
 func (f *sizerFixture) client(t *testing.T, cols, rows int) *sizerClient {
 	t.Helper()
+	return f.attach(t, wire.Msg{Type: "attach", Cols: cols, Rows: rows})
+}
+
+// viewer attaches a client with the viewer role. input is the input rights its
+// attach frame carries: a viewer without them is read-only.
+func (f *sizerFixture) viewer(t *testing.T, cols, rows int, input bool) *sizerClient {
+	t.Helper()
+	return f.attach(t, wire.Msg{Type: "attach", Cols: cols, Rows: rows, Role: wire.RoleViewer, Input: input})
+}
+
+// attach runs the real serve loop for one conn and sends it m.
+func (f *sizerFixture) attach(t *testing.T, m wire.Msg) *sizerClient {
+	t.Helper()
 	srv, cli := net.Pipe()
 	served := &servedConn{Conn: srv, served: make(chan struct{})}
 	go f.s.serve(served)
@@ -217,7 +242,7 @@ func (f *sizerFixture) client(t *testing.T, cols, rows int) *sizerClient {
 			c.frames <- m
 		}
 	}()
-	if err := wire.WriteMsg(cli, wire.Msg{Type: "attach", Cols: cols, Rows: rows}); err != nil {
+	if err := wire.WriteMsg(cli, m); err != nil {
 		t.Fatalf("attach: %v", err)
 	}
 	return c

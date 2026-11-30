@@ -1044,6 +1044,12 @@ func attachConn(c *transport.Conn, h Harness, pace *pacer) (string, error) {
 			if !ok {
 				return "", nil
 			}
+			// The stream carries a version, and a client refuses one it does
+			// not know instead of painting a shape it cannot read. Zero is
+			// version 1: a snapshot built before the field existed.
+			if m.Type == "snapshot" && m.Snap != nil && !wire.StreamVersionOK(m.Snap.Version) {
+				return "", fmt.Errorf("stream version %d: this client speaks %d", m.Snap.Version, wire.StreamVersion)
+			}
 			t.apply(m)
 			t.wake(time.Now(), pace, sink)
 		case <-h.Winch:

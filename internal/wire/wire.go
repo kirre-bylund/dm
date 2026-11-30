@@ -81,6 +81,16 @@ type Msg struct {
 	// false survives the frame, the way Trust does; a client that never
 	// receives one keeps sizing its own terminals to the layout rect.
 	Sizing *bool `json:"sizing,omitempty"`
+	// Role rides the attach frame: empty is the sizing client, the TUI's
+	// role, which joins the session's size and may claim a pane's pty.
+	// RoleViewer subscribes instead: it receives the snapshot, the screens
+	// and the bytes, and never sizes the session.
+	Role string `json:"role,omitempty"`
+	// Input rides the attach frame beside a viewer role: true lets the
+	// viewer send keys, mouse reports, pastes and focus. A viewer without it
+	// is read-only and is refused those, the way dm web --read-only refuses
+	// writes. It means nothing to the sizing client, which always has input.
+	Input bool `json:"input,omitempty"`
 
 	Cols int `json:"cols,omitempty"`
 	Rows int `json:"rows,omitempty"`
@@ -158,6 +168,22 @@ type PaneInfo struct {
 // a client with a binary to exec hands the process over to it before it dials,
 // so one restart is where an upgrade lands on both sides of the socket.
 const CloseRestart = "restart"
+
+// RoleViewer is the attach frame's role for a subscription: the client
+// receives the session and never sizes it. An empty role is the sizing client,
+// which is the TUI's role and keeps the behaviour it always had.
+const RoleViewer = "viewer"
+
+// StreamVersion is the version of the session stream: the shape one attach
+// snapshot and every frame after it speak. Additive fields are allowed inside a
+// version; a breaking change bumps it, and a client refuses a version it does
+// not know and names the version it saw.
+const StreamVersion = 1
+
+// StreamVersionOK reports whether v is a version this build speaks. Zero is
+// version 1: a snapshot built before the version field existed carries the same
+// shape.
+func StreamVersionOK(v int) bool { return v == 0 || v == StreamVersion }
 
 // ShelfFoldTarget is the toggle-fold target of the rail's shelf section, the
 // way ProjectTargetPrefix marks a project name.
@@ -267,6 +293,10 @@ type WindowInfo struct {
 }
 
 type Snapshot struct {
+	// Version is the stream shape this snapshot speaks. The server stamps
+	// every snapshot with StreamVersion, and a client refuses a version it
+	// does not know.
+	Version   int          `json:"version,omitempty"`
 	Session   string       `json:"session"`
 	Workspace string       `json:"workspace"`
 	Windows   []WindowInfo `json:"windows"`

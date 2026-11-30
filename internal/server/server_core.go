@@ -236,6 +236,15 @@ type client struct {
 	// resync is the server's rebuild hook: one snapshot, then one screen per
 	// pane. It is nil until the client attaches.
 	resync func()
+	// role is the attach frame's role: empty for the sizing client, RoleViewer
+	// for a subscription. It fixes what this conn may do for its whole life:
+	// a viewer never sizes the session and never claims a pane's pty.
+	role string
+	// input is the viewer's input rights from the attach frame. A viewer
+	// without them is refused keys, mouse, paste and focus. A sizing client
+	// always has input, so the flag is only read for a viewer.
+	input bool
+
 	// attached says the conn sent its attach frame. It keeps the toggle and
 	// its like off the dm exec surface, so no script flips a switch meant
 	// for the operator's hand. It is a convenience gate, not a boundary: an
