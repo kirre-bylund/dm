@@ -238,21 +238,34 @@ func (v *Viewer) frame(m wire.Msg) error {
 	return nil
 }
 
-// snapshot replaces the state lane, sizes every pane's terminal to the grid the
-// session reports, and drops the terminals of panes the session no longer
+// snapshot replaces the state lane, sizes a pane's terminal only when the grid
+// it reports moved, and drops the terminals of panes the session no longer
 // lists. The size lives here, not in the picture: a picture the server refuses
 // as stale would otherwise leave the pane drawing at the old width for good.
+//
+// The guard is not an optimisation of the grid call alone. A same-size grid
+// resize reallocates every line, and a session snapshot arrives on every state
+// change, so an unchanged grid is never touched: thirty panes would otherwise
+// cost thirty reallocations per snapshot.
 func (v *Viewer) snapshot(snap *wire.Snapshot) error {
 	live := livePanes(snap)
 	v.mu.Lock()
 	v.snap = snap
+	for _, p := range snap.Panes {
+		if p.Shelf || p.Cols < 1 || p.Rows < 1 {
+			continue
+		}
+		term := v.terms[p.ID]
+		if term == nil {
+			continue
+		}
+		if cols, rows := term.Grid().Size(); cols != p.Cols || rows != p.Rows {
+			term.Grid().Resize(p.Cols, p.Rows)
+		}
+	}
 	for id := range v.terms {
 		if !live[id] {
 			delete(v.terms, id)
-			continue
-		}
-		if cols, rows, ok := v.paneGridLocked(id); ok {
-			v.terms[id].Grid().Resize(cols, rows)
 		}
 	}
 	v.mu.Unlock()
@@ -272,7 +285,9 @@ func (v *Viewer) screen(m wire.Msg) error {
 	term := v.termLocked(m.Target)
 	err := term.Restore(m.VTSnap)
 	if cols, rows, ok := v.paneGridLocked(m.Target); ok {
-		term.Grid().Resize(cols, rows)
+		if c, r := term.Grid().Size(); c != cols || r != rows {
+			term.Grid().Resize(cols, rows)
+		}
 	}
 	v.mu.Unlock()
 	if err != nil {
