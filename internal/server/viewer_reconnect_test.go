@@ -26,9 +26,7 @@ import (
 func paneOutput(t *testing.T, s *server, id string, frames [][]byte) {
 	t.Helper()
 	for _, data := range frames {
-		s.mu.Lock()
-		s.broadcastLocked(wire.Msg{Type: "bytes", Target: id, Data: data})
-		s.mu.Unlock()
+		s.broadcastBytes(id, data)
 	}
 }
 

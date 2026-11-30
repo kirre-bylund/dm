@@ -924,6 +924,12 @@ func (s *server) serve(c net.Conn) {
 			registered = true
 			cl.attached = true
 			s.mu.Lock()
+			// The role joins the registry in the same step as the client, so
+			// a pane byte that lands between the two never reaches a viewer
+			// as if it were the sizing client. attach sets the same values
+			// again.
+			cl.role = m.Role
+			cl.input = m.Role != wire.RoleViewer || m.Input
 			s.clients[cl] = true
 			s.mu.Unlock()
 			s.attach(cl, m)
@@ -1049,9 +1055,21 @@ func (s *server) attach(cl *client, m wire.Msg) {
 	s.mu.Lock()
 	snap := s.snapshotLocked()
 	ids := layout.AllPanes(s.st.ActiveWindow().Root)
+	if viewer {
+		// A viewer subscribes to the whole session, so its picture covers
+		// every pane in every workspace and every window, not the active
+		// window's. A quiet pane nobody is looking at still needs one.
+		ids = s.sessionPaneIDsLocked()
+	}
 	s.mu.Unlock()
 	cl.deliver(wire.Msg{Type: "snapshot", Snap: snap})
-	if s.sendScreens(ids, func(m wire.Msg) { cl.deliver(m) }) {
+	var changed bool
+	if viewer {
+		changed = s.subscribeScreens(cl, ids)
+	} else {
+		changed = s.sendScreens(ids, func(m wire.Msg) { cl.deliver(m) })
+	}
+	if changed {
 		// The pane's alt or mouse mode changed since the snapshot was built.
 		// Send a fresh one so the client's pane info is not one event stale.
 		s.mu.Lock()
@@ -1128,11 +1146,8 @@ func (s *server) sendScreens(ids []string, send func(wire.Msg)) (changed bool) {
 			continue
 		}
 		s.mu.Lock()
-		if pc := s.panes[id]; pc != nil {
-			if pc.alt != ps.alt || pc.mouse != ps.mouse || pc.paste != ps.paste {
-				changed = true
-			}
-			pc.alt, pc.mouse, pc.paste = ps.alt, ps.mouse, ps.paste
+		if s.notePaneModesLocked(id, ps) {
+			changed = true
 		}
 		s.mu.Unlock()
 		send(wire.Msg{Type: "screen", Target: id, VTSnap: ps.snap})
@@ -1140,10 +1155,25 @@ func (s *server) sendScreens(ids []string, send func(wire.Msg)) (changed bool) {
 	return changed
 }
 
+// notePaneModesLocked records the modes a screen carried and reports whether
+// they moved, so the caller can send a fresh snapshot. The caller holds s.mu.
+func (s *server) notePaneModesLocked(id string, ps paneScreen) (changed bool) {
+	pc := s.panes[id]
+	if pc == nil {
+		return false
+	}
+	if pc.alt != ps.alt || pc.mouse != ps.mouse || pc.paste != ps.paste {
+		changed = true
+	}
+	pc.alt, pc.mouse, pc.paste = ps.alt, ps.mouse, ps.paste
+	return changed
+}
+
 func (s *server) broadcastScreens(ids []string) {
 	s.sendScreens(ids, func(m wire.Msg) {
 		s.mu.Lock()
 		s.broadcastLocked(m)
+		s.markScreensLocked(m.Target)
 		s.mu.Unlock()
 	})
 }
@@ -1155,8 +1185,17 @@ func (s *server) resyncClient(cl *client) {
 	s.mu.Lock()
 	snap := s.snapshotLocked()
 	ids := layout.AllPanes(s.st.ActiveWindow().Root)
+	viewer := cl.role == wire.RoleViewer
+	if viewer {
+		ids = s.sessionPaneIDsLocked()
+		cl.resetScreensLocked()
+	}
 	s.mu.Unlock()
 	cl.deliver(wire.Msg{Type: "snapshot", Snap: snap})
+	if viewer {
+		s.subscribeScreens(cl, ids)
+		return
+	}
 	s.sendScreens(ids, func(m wire.Msg) { cl.deliver(m) })
 }
 

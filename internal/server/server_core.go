@@ -244,6 +244,16 @@ type client struct {
 	// without them is refused keys, mouse, paste and focus. A sizing client
 	// always has input, so the flag is only read for a viewer.
 	input bool
+	// screens is the set of panes this viewer holds a screen for. A byte for
+	// a pane outside it waits for the picture that must precede it, so the
+	// lane stays ordered per viewer and per pane. fetching marks the panes
+	// whose picture is in flight, and pending holds the frames that arrived
+	// first, whole and in order. All three are guarded by s.mu.
+	screens  map[string]bool
+	fetching map[string]*screenFetch
+	pending  map[string][][]byte
+	// pendingBytes bounds what waited: a viewer never queues without bound.
+	pendingBytes int
 
 	// attached says the conn sent its attach frame. It keeps the toggle and
 	// its like off the dm exec surface, so no script flips a switch meant
@@ -1269,9 +1279,9 @@ func (s *server) watchConn(id string, pc *paneConn) (exit bool) {
 		}
 		switch m.Type {
 		case "bytes":
-			s.mu.Lock()
-			s.broadcastLocked(wire.Msg{Type: "bytes", Target: id, Data: m.Data})
-			s.mu.Unlock()
+			// A viewer takes the output only once it holds the pane's
+			// screen, so the broadcast gates the stream per viewer.
+			s.broadcastBytes(id, m.Data)
 		case "scrub":
 			// The pane rewrote its ring and its picture after a redaction
 			// toggle came back on. The snapshot is the repaired screen, so
