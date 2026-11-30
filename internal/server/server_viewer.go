@@ -112,10 +112,12 @@ func (s *server) viewerAttachRefused(cl *client, m wire.Msg) bool {
 // closes once the fetch has queued the screen and the bytes that waited on it.
 type screenFetch struct {
 	done chan struct{}
-	// pc is the pane conn this fetch started under. A picture from a daemon
-	// the server has since replaced counts against a stream that is gone, so
-	// it is dropped.
-	pc *paneConn
+	// pc is the pane conn this fetch started under, and gen the daemon
+	// generation at that moment. A redial installs a new conn for the same
+	// daemon and keeps the generation, so the picture stays valid; an adopt
+	// installs a new daemon and bumps it, so the picture is dropped.
+	pc  *paneConn
+	gen uint64
 	// changed reports that the picture moved a pane's alt, mouse or paste
 	// mode, so the attach sends a fresh snapshot. It is written under s.mu
 	// before done closes.
@@ -174,7 +176,7 @@ func (s *server) ensureScreenLocked(cl *client, id string) *screenFetch {
 	if f := cl.fetching[id]; f != nil {
 		return f
 	}
-	f := &screenFetch{done: make(chan struct{}), pc: s.panes[id]}
+	f := &screenFetch{done: make(chan struct{}), pc: s.panes[id], gen: s.paneGen[id]}
 	cl.fetching[id] = f
 	go s.fetchScreen(cl, id, f)
 	return f
@@ -191,10 +193,10 @@ func (s *server) fetchScreen(cl *client, id string, f *screenFetch) {
 	if cl.fetching[id] == f {
 		delete(cl.fetching, id)
 	}
-	if f.pc != s.panes[id] {
-		// The daemon this fetch dialled has been replaced, and its count
-		// orders a stream that is gone. The adopt cleared every viewer's
-		// picture of the pane, so the next byte fetches its new one.
+	if f.gen != s.paneGen[id] || (f.pc != nil && s.panes[id] == nil) {
+		// An adopt installed a new daemon, whose count orders a stream the
+		// old picture cannot sort, or the pane has gone. A redial keeps the
+		// generation, so a picture read from the same daemon survives it.
 		close(f.done)
 		s.mu.Unlock()
 		return
@@ -288,6 +290,37 @@ func (s *server) bufferByteLocked(cl *client, m wire.Msg) {
 	cl.mu.Unlock()
 }
 
+// panesOutside returns the ids in all that are not in active, in the order all
+// gives them.
+func panesOutside(all, active []string) []string {
+	seen := make(map[string]bool, len(active))
+	for _, id := range active {
+		seen[id] = true
+	}
+	var out []string
+	for _, id := range all {
+		if !seen[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// broadcastViewerScreens sends one pane picture to every viewer and to no
+// sizing client. A viewer subscribes to the whole session, so a resync pictures
+// every pane it holds; the TUI's burst stays the active window's.
+func (s *server) broadcastViewerScreens(ids []string) {
+	s.sendScreens(ids, func(m wire.Msg) {
+		s.mu.Lock()
+		for cl := range s.clients {
+			if cl.role == wire.RoleViewer {
+				s.deliverPictureLocked(cl, m)
+			}
+		}
+		s.mu.Unlock()
+	})
+}
+
 // broadcastPictureLocked hands one pane picture to every client. A viewer takes
 // it through deliverPictureLocked, so the picture spends the frames it carries
 // and a picture older than what the client already drew is refused. The caller
@@ -361,10 +394,10 @@ func (s *server) flushBufferedLocked(cl *client, id string) {
 
 // resetPaneSeqLocked forgets every viewer's picture of a pane after the server
 // installs a daemon for that id: a fresh process counts its forwards from zero,
-// so the counts a viewer holds from the old one no longer order its frames. The
-// next byte buffers and fetches the picture that carries it, and a fetch still
-// in flight is dropped, because it dialled the old daemon. The caller holds
-// s.mu.
+// so the counts a viewer holds from the old one no longer order its frames. A
+// fetch still in flight is dropped by its generation, and every viewer starts
+// one for the new daemon, so a quiet pane is drawn with no byte to trigger it.
+// The caller holds s.mu.
 func (s *server) resetPaneSeqLocked(id string) {
 	for cl := range s.clients {
 		if cl.role != wire.RoleViewer {
@@ -377,6 +410,9 @@ func (s *server) resetPaneSeqLocked(id string) {
 		delete(cl.buffered, id)
 		delete(cl.delivered, id)
 		delete(cl.fetching, id)
+		// The new daemon is quiet until it prints. Fetch its picture now, so
+		// the viewer is pictured even when no byte ever comes to trigger it.
+		s.ensureScreenLocked(cl, id)
 	}
 }
 

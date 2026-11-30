@@ -96,3 +96,52 @@ func TestSnapshotResizesOnlyOnAChange(t *testing.T) {
 	}
 	t.Logf("steady snapshot %.0f allocs, two resizes %.0f allocs", steadyAllocs, resizeAllocs)
 }
+
+// pictureAt is a pane picture of one grid, with text so a restore and a resize
+// both have content to keep.
+func pictureAt(cols, rows int) *vt.Snapshot {
+	term := vt.NewTerm(cols, rows)
+	term.Write([]byte("AB"))
+	term.Flush()
+	return term.Snapshot()
+}
+
+// TestScreenResizeIsGuarded proves the screen path does not resize a grid the
+// state lane already set: a same-size grid resize clears the cursor's pending
+// wrap, so the flag is the witness that the guard skipped the call. A picture
+// at another grid still resizes to the state lane's, and the content survives.
+func TestScreenResizeIsGuarded(t *testing.T) {
+	// AllocsPerRun cannot run beside a parallel test.
+	state := gridSnap(1, 80, 24)
+	v := allocViewer(state)
+	_ = v.snapshot(state)
+
+	// A picture at the state grid, with a pending wrap: a resize at the same
+	// size would clear it, and the guard must leave the picture's state whole.
+	pic := vt.NewTerm(80, 24)
+	pic.Write([]byte("AB"))
+	pic.Flush()
+	pic.Grid().SetWrapNext(true)
+	_ = v.screen(wire.Msg{Type: "screen", Target: "w1p1", VTSnap: pic.Snapshot()})
+	screen := v.PaneScreen("w1p1")
+	if !screen.Cursor.WrapNext {
+		t.Fatal("the matching picture was resized: the pending wrap is gone")
+	}
+	if got := v.PaneText("w1p1"); len(got) == 0 || got[0] != "AB" {
+		t.Fatalf("the pane text = %v, want the picture's AB", got)
+	}
+
+	// A picture at another grid still resizes to the state lane's grid.
+	moved := vt.NewTerm(90, 30)
+	moved.Write([]byte("AB"))
+	moved.Flush()
+	_ = v.screen(wire.Msg{Type: "screen", Target: "w1p1", VTSnap: moved.Snapshot()})
+	screen = v.PaneScreen("w1p1")
+	if screen.Cols != 80 || screen.Rows != 24 {
+		t.Fatalf("the pane is %dx%d after a 90x30 picture, want the state lane's 80x24",
+			screen.Cols, screen.Rows)
+	}
+	if got := v.PaneText("w1p1"); len(got) == 0 || got[0] != "AB" {
+		t.Fatalf("the pane text = %v, want the picture's AB kept", got)
+	}
+}

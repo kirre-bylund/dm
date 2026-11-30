@@ -65,13 +65,24 @@ func newScopeFixture(t *testing.T, name string) (*sizerFixture, []string) {
 // fake daemon behind it, so a byte for it has a picture to fetch.
 func (f *sizerFixture) addPane(t *testing.T) string {
 	t.Helper()
+	return f.addPaneWith(t, nil)
+}
+
+// addPaneWith appends one pane like addPane and runs configure on its daemon
+// before the server adopts it, so a test can start the pane muted or with a
+// picture held.
+func (f *sizerFixture) addPaneWith(t *testing.T, configure func(*sizerDaemon)) string {
+	t.Helper()
 	f.s.mu.Lock()
 	win := f.s.st.ActiveWindow()
 	id := win.NewPaneID()
 	f.s.st.Panes[id] = &session.PaneState{}
 	layout.SplitLeaf(win.Root, f.b, "right", id, 0)
 	f.s.mu.Unlock()
-	f.newDaemon(t, id)
+	d := f.newDaemon(t, id)
+	if configure != nil {
+		configure(d)
+	}
 	if err := f.s.ensurePane(id); err != nil {
 		t.Fatalf("ensurePane %s: %v", id, err)
 	}
@@ -300,10 +311,10 @@ func TestViewerSubscribeCoversEveryWindow(t *testing.T) {
 	t.Logf("viewer screens %v; sizing client screens %v", viewerScreens, tuiScreens)
 }
 
-// TestViewerNewPaneScreenBeforeBytes: a pane created after the viewer attaches,
-// with output already waiting, gets one picture that carries that output, then
-// the live bytes. The viewer's text draws each line once.
-func TestViewerNewPaneScreenBeforeBytes(t *testing.T) {
+// TestViewerNewPaneAdoptPicturesIt: a pane created after the viewer attaches
+// is pictured at once, while it is still quiet, and its first output is live on
+// that picture's far side. The viewer draws each line once.
+func TestViewerNewPaneAdoptPicturesIt(t *testing.T) {
 	t.Parallel()
 	f := newSizerFixture(t, "viewernewpane")
 	f.settleFixtureClient(t)
@@ -314,25 +325,32 @@ func TestViewerNewPaneScreenBeforeBytes(t *testing.T) {
 		t.Fatalf("the viewer's attach screens = %v, want both panes", got)
 	}
 
-	// The session grows a pane after the subscription. The pane writes its
-	// first line to its terminal, then forwards it; the viewer has no picture,
-	// so the frame waits and the fetch that it triggers is taken after it.
+	// The session grows a pane after the subscription. The adopt fetches its
+	// picture at once, even though the new pane has nothing to say yet.
 	id := f.addPane(t)
-	f.output(t, id, [][]byte{[]byte("hello\r\n")})
-
 	view := newPaneView()
 	lane := readLane(t, viewer, id, view, func(lane []string) bool { return len(lane) == 1 })
 	if len(lane) != 1 || lane[0] != "screen" {
-		t.Fatalf("the new pane's lane = %v, want one picture and no byte", lane)
+		t.Fatalf("the new pane's lane = %v, want its quiet picture", lane)
+	}
+	if got := view.row(0); got != "" {
+		t.Fatalf("the quiet pane's row 0 = %q, want empty", got)
+	}
+
+	// Its first output is live on the picture's far side.
+	f.output(t, id, [][]byte{[]byte("hello\r\n")})
+	lane = readLane(t, viewer, id, view, func(lane []string) bool { return len(lane) == 1 })
+	if len(lane) != 1 || lane[0] != "bytes" {
+		t.Fatalf("the first output's lane = %v, want one byte frame", lane)
 	}
 	if got := view.row(0); got != "hello" {
 		t.Fatalf("the viewer's first row = %q, want the line once", got)
 	}
-	if extra := drainLane(t, viewer, id, view, 200*time.Millisecond); len(extra) != 0 {
-		t.Fatalf("frames after the picture = %v, want none: the spent byte came back", extra)
+	if got := view.row(1); got != "" {
+		t.Fatalf("the viewer's second row = %q: the line was drawn twice", got)
 	}
 
-	// The live lane resumes on the picture's far side, whole and in order.
+	// The lane continues whole and in order.
 	f.output(t, id, [][]byte{[]byte("world\r\n"), []byte("again\r\n")})
 	lane = readLane(t, viewer, id, view, func(lane []string) bool { return len(lane) == 2 })
 	if len(lane) != 2 || lane[0] != "bytes" || lane[1] != "bytes" {
@@ -343,7 +361,7 @@ func TestViewerNewPaneScreenBeforeBytes(t *testing.T) {
 			t.Fatalf("the viewer's row %d = %q, want %q", i, got, want)
 		}
 	}
-	t.Logf("new pane %s: %v, rows hello/world/again", id, lane)
+	t.Logf("new pane %s: quiet picture, then %v", id, lane)
 }
 
 // TestViewerAttachKeepsGapOutput is the attach-path window: the pane takes its
@@ -445,9 +463,8 @@ func TestViewerBroadcastScreenSpendsWaitingByte(t *testing.T) {
 	f.waitClients(t, 2)
 	collectScreens(t, viewer, 200*time.Millisecond)
 
-	id := f.addPane(t)
+	id := f.addPaneWith(t, func(d *sizerDaemon) { d.setNoPicture(true) })
 	d := f.demons[id]
-	d.setNoPicture(true)
 	// The pane writes the line and forwards it. The viewer has no picture, so
 	// the frame waits, and the fetch it triggers fails.
 	f.output(t, id, [][]byte{[]byte("old\r\n")})
@@ -499,9 +516,8 @@ func TestViewerFailedFetchRetriedByNextByte(t *testing.T) {
 	f.waitClients(t, 2)
 	collectScreens(t, viewer, 200*time.Millisecond)
 
-	id := f.addPane(t)
+	id := f.addPaneWith(t, func(d *sizerDaemon) { d.setNoPicture(true) })
 	d := f.demons[id]
-	d.setNoPicture(true)
 	f.output(t, id, [][]byte{[]byte("first\r\n")})
 	f.waitFetchSettled(t, id)
 
@@ -593,13 +609,23 @@ func TestViewerPaneRestartRedrawsFromZero(t *testing.T) {
 		t.Fatalf("ensurePane %s: %v", f.a, err)
 	}
 
-	// The new process writes its first line and forwards it as count 1. The
-	// viewer's pictures were dropped with the old process, so the line brings
-	// a fresh picture that carries it.
-	f.output(t, f.a, [][]byte{[]byte("new\r\n")})
+	// The adopt clears the counts the old process left and fetches the new
+	// pane's picture at once, so a quiet restart is drawn with no byte.
 	lane := readLane(t, viewer, f.a, view, func(lane []string) bool { return len(lane) == 1 })
 	if len(lane) != 1 || lane[0] != "screen" {
 		t.Fatalf("the restart lane = %v, want the fresh picture", lane)
+	}
+	if got := view.row(0); got != "" {
+		t.Fatalf("the new pane's row 0 = %q, want the old line gone", got)
+	}
+
+	// The new process writes its first line and forwards it as count 1. The
+	// viewer's pictures were dropped with the old process, so the line is live
+	// on the new count rather than spent on the old one.
+	f.output(t, f.a, [][]byte{[]byte("new\r\n")})
+	lane = readLane(t, viewer, f.a, view, func(lane []string) bool { return len(lane) == 1 })
+	if len(lane) != 1 || lane[0] != "bytes" {
+		t.Fatalf("the restart lane = %v, want the line live", lane)
 	}
 	if got := view.row(0); got != "new" {
 		t.Fatalf("the viewer's first row = %q after the restart, want new", got)
@@ -723,4 +749,119 @@ func TestViewerSpendsLiveFrameThePictureCovers(t *testing.T) {
 		t.Fatalf("the viewer's second row = %q: the spent frame was drawn", got)
 	}
 	t.Logf("spent frame at count %d dropped: rows once/empty", view.seq)
+}
+
+// TestViewerRedialKeepsHeldPicture is H1's repro. A viewer attaches while the
+// picture fetch for a pane in a non-active window is held. The pane's conn is
+// redialled: a new conn to the same daemon, whose publish count continues. The
+// held picture must survive, and the redial's resync must picture the pane
+// again, so the viewer ends pictured with the pane's text.
+func TestViewerRedialKeepsHeldPicture(t *testing.T) {
+	t.Parallel()
+	f, outside := newScopeFixture(t, "viewerredial")
+	f.settleFixtureClient(t)
+	near := outside[0]
+	f.output(t, near, [][]byte{[]byte("old\r\n")})
+
+	taken, release := f.demons[near].holdNextScreen()
+	viewer := f.viewer(t, 200, 60, false)
+	waitTaken(t, taken)
+
+	// The attach's fetch for the non-active pane is in flight. Redial the conn
+	// while it is, the way the watcher does after a lost connection.
+	f.s.mu.Lock()
+	old := f.s.panes[near]
+	f.s.mu.Unlock()
+	if _, err := f.s.redialPane(near, old); err != nil {
+		t.Fatalf("redialPane %s: %v", near, err)
+	}
+	release()
+
+	viewer.waitSnapshot(t)
+	f.waitClients(t, 2)
+	view := newPaneView()
+	lane := readLane(t, viewer, near, view, func(lane []string) bool { return len(lane) >= 1 })
+	if !view.pictured {
+		t.Fatalf("the viewer took frames for %s but no picture: lane %v", near, lane)
+	}
+	if got := view.row(0); got != "old" {
+		t.Fatalf("the viewer's first row = %q after the redial, want the pane's line", got)
+	}
+	if got := view.row(1); got != "" {
+		t.Fatalf("the viewer's second row = %q: the line was drawn twice", got)
+	}
+	t.Logf("redial kept %s pictured: lane %v, rows old/", near, lane)
+}
+
+// TestViewerInFlightPictureSurvivesAConnReplacement proves the generation is
+// what tells a redial from an adopt: a new conn to the same daemon keeps the
+// generation, so the picture a fetch already read is delivered even though the
+// conn pointer moved. No resync helps here on purpose.
+func TestViewerInFlightPictureSurvivesAConnReplacement(t *testing.T) {
+	t.Parallel()
+	f, outside := newScopeFixture(t, "viewergen")
+	f.settleFixtureClient(t)
+	near := outside[0]
+	f.output(t, near, [][]byte{[]byte("old\r\n")})
+
+	taken, release := f.demons[near].holdNextScreen()
+	viewer := f.viewer(t, 200, 60, false)
+	waitTaken(t, taken)
+
+	// Replace the conn with a fresh dial to the same daemon, the install half
+	// of a redial, without the resync that a redial runs.
+	c, err := net.DialTimeout("unix", f.s.st.PaneSock(near), time.Second)
+	if err != nil {
+		t.Fatalf("dial %s: %v", near, err)
+	}
+	f.s.mu.Lock()
+	old := f.s.panes[near]
+	f.s.panes[near] = &paneConn{id: near, c: c, st: old.status(),
+		sendTimeout: paneSendTimeout, installedAt: time.Now()}
+	f.s.mu.Unlock()
+	_ = old.c.Close()
+	release()
+
+	viewer.waitSnapshot(t)
+	f.waitClients(t, 2)
+	view := newPaneView()
+	lane := readLane(t, viewer, near, view, func(lane []string) bool { return len(lane) >= 1 })
+	if got := view.row(0); got != "old" {
+		t.Fatalf("the viewer's first row = %q after the conn replacement, want the pane's line", got)
+	}
+	t.Logf("conn replacement kept the in-flight picture: lane %v", lane)
+}
+
+// TestViewerResyncCoversTheSession proves a viewer's resync pictures every pane
+// of the session, not only the active window's. A quiet pane in another window
+// has no byte to trigger a fetch, so the resync is its only picture.
+func TestViewerResyncCoversTheSession(t *testing.T) {
+	t.Parallel()
+	f, outside := newScopeFixture(t, "viewerresync")
+	tui := f.settleFixtureClient(t)
+	viewer := f.viewer(t, 200, 60, false)
+	viewer.waitSnapshot(t)
+	f.waitClients(t, 2)
+	view := newPaneView()
+	readLane(t, viewer, f.a, view, func(lane []string) bool { return len(lane) == 1 })
+	drainLane(t, viewer, outside[0], newPaneView(), 200*time.Millisecond)
+
+	// The TUI keeps the active window's burst.
+	collectScreens(t, tui, 200*time.Millisecond)
+	f.s.resync()
+
+	near := outside[0]
+	view = newPaneView()
+	lane := readLane(t, viewer, near, view, func(lane []string) bool { return len(lane) == 1 })
+	if len(lane) != 1 || lane[0] != "screen" {
+		t.Fatalf("the resync lane for %s = %v, want its picture", near, lane)
+	}
+	// The sizing client's burst is still the active window's.
+	extra := collectScreens(t, tui, 200*time.Millisecond)
+	for _, id := range outside {
+		if extra[id] {
+			t.Fatalf("the resync sent the sizing client a picture for %s", id)
+		}
+	}
+	t.Logf("resync pictured the non-active pane %s; sizing client screens %v", near, extra)
 }

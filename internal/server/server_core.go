@@ -685,6 +685,12 @@ type server struct {
 	sizer     *client
 	attachSeq int64
 	claims    map[string]paneSize
+	// paneGen counts the daemons the server has installed for each pane id. An
+	// adopt installs a new daemon, whose publish count starts over, and bumps
+	// the generation, so a picture a fetch read from the old daemon is invalid.
+	// A redial keeps the same daemon, whose count continues, and leaves the
+	// generation alone, so the picture stays valid. Guarded by mu.
+	paneGen map[string]uint64
 
 	// secretPush serialises the redaction pushes: collecting the set and
 	// sending it are one step, so a push can never interleave between
@@ -1152,8 +1158,14 @@ func (s *server) adoptPane(id string, c net.Conn) error {
 	s.panes[id] = pc
 	delete(s.paneWatch, id)
 	// A daemon just installed for this id is a new stream: its forward count
-	// starts over, so every viewer's picture of the pane is dropped and the
-	// next byte fetches the one that carries it.
+	// starts over, so every picture fetched from the old one is invalid and a
+	// fetch still in flight must be dropped. The generation says so.
+	if s.paneGen == nil {
+		s.paneGen = map[string]uint64{}
+	}
+	s.paneGen[id]++
+	// Every viewer's counts are cleared and its picture re-fetched, so a quiet
+	// new pane is still drawn: a byte may never come to trigger the retry.
 	s.resetPaneSeqLocked(id)
 	tc := s.termColours
 	s.mu.Unlock()
