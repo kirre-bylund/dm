@@ -314,6 +314,33 @@ func paneGrid(t *testing.T, st *session.State, id string) (int, int) {
 	return got.VTSnap.Cols, got.VTSnap.Rows
 }
 
+// waitPaneGrid waits until the pane daemon's grid is cols x rows and returns
+// it. A screen read is a snapshot of the daemon's own state, not proof that it
+// has taken the resize the server sent: the server writes the resize on the
+// pane's conn and the daemon reads it on its own loop, so under load one read
+// catches the grid the resize is about to leave. It polls the way waitSize
+// does, and reports every grid it saw when the bound runs out.
+func waitPaneGrid(t *testing.T, st *session.State, id string, cols, rows int) (int, int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var seen []string
+	last := ""
+	for time.Now().Before(deadline) {
+		c, r := paneGrid(t, st, id)
+		got := strconv.Itoa(c) + "x" + strconv.Itoa(r)
+		if got != last {
+			seen = append(seen, got)
+			last = got
+		}
+		if c == cols && r == rows {
+			return c, r
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("pane %s is %s, want %dx%d; it held %s", id, last, cols, rows, strings.Join(seen, ", "))
+	return 0, 0
+}
+
 // TestSizeClampsAtThePTYCap proves 66000x6 ends at maxWinCols rather than
 // wrapping through the pty's uint16 winsize: the reply, the state, the pane's
 // grid and a stty size read through the pty all carry a value the pty can hold.
@@ -340,10 +367,7 @@ func TestSizeClampsAtThePTYCap(t *testing.T) {
 	// The pane's grid is the layout rectangle inside the session, so it sits at
 	// or below the cap: the pty's winsize can hold it whole.
 	rect := rectOf(t, f.s, f.a)
-	cols, rows := paneGrid(t, f.s.st, f.a)
-	if cols != rect.W || rows != rect.H {
-		t.Fatalf("the pane grid is %dx%d, want the rect %dx%d", cols, rows, rect.W, rect.H)
-	}
+	cols, rows := waitPaneGrid(t, f.s.st, f.a, rect.W, rect.H)
 	if cols > maxWinCols || rows > maxWinRows {
 		t.Fatalf("the pane grid is %dx%d, past the %dx%d cap", cols, rows, maxWinCols, maxWinRows)
 	}
