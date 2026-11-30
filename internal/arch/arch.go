@@ -51,6 +51,7 @@ var Layers = []Layer{
 			"dm/internal/proxy",
 			"dm/internal/server",
 			"dm/internal/transport",
+			"dm/internal/viewer",
 			"dm/internal/websession",
 			"dm/internal/webui",
 		},
