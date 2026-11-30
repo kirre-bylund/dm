@@ -62,13 +62,14 @@ func TestLLMSCommandWritesFile(t *testing.T) {
 // one pass. The budget rose from 480 to 500 when the ask verbs and their
 // actions joined the page, to 510 when the copy section did, to 512 when the
 // restart word took a command row and a keymap row, to 520 when the form verbs
-// and their actions joined, and to 540 when the form payload did: a caller
-// cannot write a document from the verb rows alone. Each section carries its
-// own lines, so the page still reads in one pass.
+// and their actions joined, to 540 when the form payload did, and to 560 when
+// the watch verb took a command row: a caller cannot write a document from the
+// verb rows alone. Each section carries its own lines, so the page still reads
+// in one pass.
 func TestLLMSTextStaysOnePass(t *testing.T) {
 	t.Parallel()
-	if n := strings.Count(clidoc.LLMsText(), "\n"); n >= 540 {
-		t.Fatalf("llms.txt is %d lines, want under 540", n)
+	if n := strings.Count(clidoc.LLMsText(), "\n"); n >= 560 {
+		t.Fatalf("llms.txt is %d lines, want under 560", n)
 	}
 }
 

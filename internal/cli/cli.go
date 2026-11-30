@@ -547,6 +547,17 @@ func Run(argv []string) error {
 		}
 		return runSize(c)
 
+	case "watch":
+		c := newFlagsAt(root, "watch")
+		if err := c.parse(argv[1:]); err != nil {
+			return err
+		}
+		// The session may be the positional word or -s, the way kill reads it.
+		if err := c.extraArg(1); err != nil {
+			return err
+		}
+		return runWatch(c)
+
 	case "ls", "list-sessions":
 		c := newFlagsAt(root, "ls")
 		if err := c.parse(argv[1:]); err != nil {
