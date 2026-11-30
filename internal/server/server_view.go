@@ -18,12 +18,17 @@ import (
 )
 
 // fitToClientsLocked takes the shared session size from the largest attached
-// client. Every client draws the same layout, but a small one, such as a dm
-// nested in one of this session's own panes, must not shrink the display of
-// the others. The caller holds s.mu and reports whether the size changed.
+// sizing client. Every client draws the same layout, but a small one, such as a
+// dm nested in one of this session's own panes, must not shrink the display of
+// the others. A viewer is no entry in this fit: it never sizes the session, so
+// with only viewers attached the size stays what it was. The caller holds s.mu
+// and reports whether the size changed.
 func (s *server) fitToClientsLocked() bool {
 	cols, rows := 0, 0
 	for cl := range s.clients {
+		if cl.role == wire.RoleViewer {
+			continue
+		}
 		if cl.cols > cols {
 			cols = cl.cols
 		}
@@ -123,6 +128,7 @@ func (s *server) snapshotLocked() *wire.Snapshot {
 	win := s.st.ActiveWindow()
 	rects := s.paneRectsLocked()
 	snap := &wire.Snapshot{
+		Version:      wire.StreamVersion,
 		Session:      s.st.Name,
 		Workspace:    s.st.ActiveWorkspace().Name,
 		Windows:      []wire.WindowInfo{},
@@ -915,6 +921,13 @@ func (s *server) serve(c net.Conn) {
 			s.mu.Unlock()
 			s.attach(cl, m)
 		case "keys":
+			// A read-only viewer may not change what a program sees: keys,
+			// mouse reports and pastes all ride this frame, so one refusal
+			// covers all three.
+			if cl.role == wire.RoleViewer && !cl.input {
+				s.refuseViewer(cl, m, refuseViewerKeys)
+				break
+			}
 			// The keys go to the pane the message names: that is the row the
 			// dashboard's footer, preview and paste frame describe. An empty
 			// target is the pane the active window has focus. A target that
@@ -956,7 +969,14 @@ func (s *server) serve(c net.Conn) {
 			// claim rather than the client's own screen. A client that is not
 			// the sizing client is refused and changes nothing.
 			if m.Target != "" {
-				s.claimPaneSize(cl, m.Target, m.Cols, m.Rows)
+				s.claimPaneSize(cl, m)
+				break
+			}
+			// A bare resize is the client's own screen, which is how a sizing
+			// client sets the session's size. A viewer is refused it, so its
+			// screen never moves the session.
+			if cl.role == wire.RoleViewer {
+				s.refuseViewer(cl, m, refuseViewerScreen)
 				break
 			}
 			s.mu.Lock()
@@ -968,22 +988,34 @@ func (s *server) serve(c net.Conn) {
 			s.syncSizes()
 			s.pushSnapshot()
 		case "req":
+			// Focus is input: it changes the pane a program takes keys in, not
+			// the layout. A read-only viewer is refused it like its keys.
+			if cl.role == wire.RoleViewer && !cl.input && (m.Action == "focus" || m.Action == "focus-dir") {
+				s.refuseViewer(cl, m, refuseViewerFocus)
+				break
+			}
 			s.handleReq(cl, m)
 		}
 	}
 }
 
 func (s *server) attach(cl *client, m wire.Msg) {
+	viewer := m.Role == wire.RoleViewer
 	s.mu.Lock()
-	if m.Cols > 20 && m.Rows > 5 {
+	// The role is fixed for the conn's life, and the input flag is only read
+	// for a viewer: a sizing client always has input.
+	cl.role = m.Role
+	cl.input = !viewer || m.Input
+	if !viewer && m.Cols > 20 && m.Rows > 5 {
 		cl.cols, cl.rows = m.Cols, m.Rows
 	}
 	s.attachSeq++
 	cl.seq = s.attachSeq
+	// A viewer contributes nothing to the size, so the fit skips it.
 	s.fitToClientsLocked()
 	// The client that attached last sizes the panes. A new one starts with no
 	// claims, so the panes it inherits go back to the layout under it until it
-	// claims otherwise.
+	// claims otherwise. A viewer never wins the role.
 	s.setSizerLocked(cl)
 	s.mu.Unlock()
 	s.pushSizer()
@@ -991,7 +1023,11 @@ func (s *server) attach(cl *client, m wire.Msg) {
 	// backlog: one snapshot, then one screen per pane.
 	cl.setResync(func() { s.resyncClient(cl) })
 	cl.pause()
-	s.syncSizes()
+	if !viewer {
+		// syncSizes pushes the session's size into every pty. A viewer moves
+		// no size, so its attach moves no pty either.
+		s.syncSizes()
+	}
 	s.mu.Lock()
 	snap := s.snapshotLocked()
 	ids := layout.AllPanes(s.st.ActiveWindow().Root)
