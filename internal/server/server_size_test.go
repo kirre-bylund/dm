@@ -399,28 +399,66 @@ func TestSizeClampsAtThePTYCap(t *testing.T) {
 	t.Fatalf("no stty size answer reached the pane's screen; last read: %q", lines)
 }
 
-// ptySizeLine reads the rows and cols out of the "ROWS COLS" line stty size
-// prints, or nil for any other line. The shell's prompt can follow the answer
-// on the same row, so each token only has to start with its number.
+// ptySizeLine reads the rows and cols out of the "ROWS COLS" pair stty size
+// prints, or nil for any other line. In a pane a few rows tall the prompt can
+// stand on either side of the answer and share its row, so the pair is found
+// anywhere in the line and each token only has to start with its number.
 func ptySizeLine(line string) []int {
 	fields := strings.Fields(line)
-	if len(fields) < 2 {
-		return nil
+	for i := 0; i+1 < len(fields); i++ {
+		rows, ok := ptySizeCount(fields[i])
+		if !ok {
+			continue
+		}
+		cols, ok := ptySizeCount(fields[i+1])
+		if !ok {
+			continue
+		}
+		return []int{rows, cols}
 	}
-	out := make([]int, 2)
-	for i := 0; i < 2; i++ {
-		digits := 0
-		for digits < len(fields[i]) && fields[i][digits] >= '0' && fields[i][digits] <= '9' {
-			digits++
-		}
-		if digits == 0 {
-			return nil
-		}
-		n, err := strconv.Atoi(fields[i][:digits])
-		if err != nil {
-			return nil
-		}
-		out[i] = n
+	return nil
+}
+
+// ptySizeCount reads the leading digits of one token, or reports false when the
+// token starts with anything else. A prompt the shell redrew before the answer
+// is what that false is for, in a line like "$ 2 65499".
+func ptySizeCount(field string) (int, bool) {
+	digits := 0
+	for digits < len(field) && field[digits] >= '0' && field[digits] <= '9' {
+		digits++
 	}
-	return out
+	if digits == 0 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(field[:digits])
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// TestSizeLineReadsTheAnswerBehindThePrompt pins the CI shape that timed out:
+// a pane two rows tall redraws the prompt before stty's answer, so the pair
+// arrives as "$ 2 65499" rather than at the start of the row.
+func TestSizeLineReadsTheAnswerBehindThePrompt(t *testing.T) {
+	cases := []struct {
+		line string
+		want []int
+	}{
+		{"2 65499", []int{2, 65499}},
+		{"$ 2 65499", []int{2, 65499}},
+		{"2 65499$ ", []int{2, 65499}},
+		{"$ 2 65499 $", []int{2, 65499}},
+		{"$ stty size", nil},
+		{"$", nil},
+		{"2", nil},
+		{"2 four", nil},
+		{"", nil},
+	}
+	for _, c := range cases {
+		got := ptySizeLine(c.line)
+		if len(got) != len(c.want) || (len(got) == 2 && (got[0] != c.want[0] || got[1] != c.want[1])) {
+			t.Errorf("ptySizeLine(%q) = %v, want %v", c.line, got, c.want)
+		}
+	}
 }
