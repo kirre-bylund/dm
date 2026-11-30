@@ -865,3 +865,61 @@ func TestViewerResyncCoversTheSession(t *testing.T) {
 	}
 	t.Logf("resync pictured the non-active pane %s; sizing client screens %v", near, extra)
 }
+
+// manyOutsideFixture is the sizer fixture with a second, non-active window of n
+// panes, each behind a fake daemon, so a test can count what a mutation dials
+// outside the active window.
+func manyOutsideFixture(t *testing.T, n int) (*sizerFixture, []string) {
+	t.Helper()
+	f := newSizerFixture(t, "vieweroutside")
+	f.s.mu.Lock()
+	st := f.s.st
+	w := &session.Window{ID: st.NewWindowID(), Name: "two"}
+	ids := make([]string, 0, n)
+	kids := make([]*layout.Node, 0, n)
+	for i := 0; i < n; i++ {
+		id := w.NewPaneID()
+		ids = append(ids, id)
+		kids = append(kids, &layout.Node{Pane: id})
+		st.Panes[id] = &session.PaneState{}
+	}
+	w.Root = &layout.Node{Dir: "row", Kids: kids}
+	w.Focus = ids[0]
+	st.ActiveWorkspace().Windows = append(st.ActiveWorkspace().Windows, w)
+	f.s.mu.Unlock()
+	for _, id := range ids {
+		f.newDaemon(t, id)
+		if err := f.s.ensurePane(id); err != nil {
+			t.Fatalf("ensurePane %s: %v", id, err)
+		}
+	}
+	return f, ids
+}
+
+// TestResyncWithNoViewerDialsNothing is I1: a resync runs on every focus, split,
+// close, window switch and zoom, and a TUI-only session must not dial the panes
+// outside the active window for a viewer that is not there. The time is logged
+// so the cost of the dials shows when the guard is removed.
+func TestResyncWithNoViewerDialsNothing(t *testing.T) {
+	t.Parallel()
+	const outsidePanes = 12
+	f, outside := manyOutsideFixture(t, outsidePanes)
+	f.settleFixtureClient(t)
+	before := make(map[string]int, len(outside))
+	for _, id := range outside {
+		before[id] = f.demons[id].dials()
+	}
+
+	start := time.Now()
+	f.s.resync()
+	elapsed := time.Since(start)
+
+	extra := 0
+	for _, id := range outside {
+		extra += f.demons[id].dials() - before[id]
+	}
+	t.Logf("resync with no viewer: %d non-active panes dialled, %v", extra, elapsed)
+	if extra != 0 {
+		t.Fatalf("a resync with no viewer dialled %d non-active panes, want 0", extra)
+	}
+}

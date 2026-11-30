@@ -309,7 +309,28 @@ func panesOutside(all, active []string) []string {
 // broadcastViewerScreens sends one pane picture to every viewer and to no
 // sizing client. A viewer subscribes to the whole session, so a resync pictures
 // every pane it holds; the TUI's burst stays the active window's.
+//
+// Nothing is dialled unless a viewer is attached. A resync runs on every focus,
+// split, close, window switch and zoom, and the extra pictures are for a
+// subscription: on a TUI-only session every dial and reply would be thrown
+// away, at a socket dial per pane outside the active window, per mutation. The
+// client set is read under s.mu before the first dial.
 func (s *server) broadcastViewerScreens(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	s.mu.Lock()
+	attached := false
+	for cl := range s.clients {
+		if cl.role == wire.RoleViewer {
+			attached = true
+			break
+		}
+	}
+	s.mu.Unlock()
+	if !attached {
+		return
+	}
 	s.sendScreens(ids, func(m wire.Msg) {
 		s.mu.Lock()
 		for cl := range s.clients {
