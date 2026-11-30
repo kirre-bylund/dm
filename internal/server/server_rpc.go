@@ -365,6 +365,11 @@ func (s *server) handleReq(cl *client, m wire.Msg) {
 		s.mu.Unlock()
 		s.reply(cl, m, map[string]any{"pad": pad}, nil)
 
+	case "size":
+		// The session's size as state: print it, or set it while no sizing
+		// client owns it. The body lives in server_size.go.
+		s.handleSize(cl, m)
+
 	case "restart":
 		// The operator wants the binary on disk to own the session again: an
 		// upgrade, or a wedged server. The reply leaves first, then the server
