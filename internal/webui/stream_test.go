@@ -47,11 +47,15 @@ func streamSession(t *testing.T, sock string, frames ...wire.Msg) (closed <-chan
 	return gone
 }
 
-// streamSnapshot is a session state lane naming one pane, with the version this
-// build speaks.
-func streamSnapshot(id string) *wire.Snapshot {
+// streamSnapshot is a session state lane naming one pane, stamped with the
+// version this build speaks.
+func streamSnapshot(id string) *wire.Snapshot { return snapshotAt(wire.StreamVersion, id) }
+
+// snapshotAt is a session state lane stamped with version, so a test can play a
+// session of a version this build does not know.
+func snapshotAt(version int, id string) *wire.Snapshot {
 	return &wire.Snapshot{
-		Version: wire.StreamVersion,
+		Version: version,
 		Session: "main",
 		Panes:   []wire.PaneInfo{{ID: id, Rect: layout.Rect{W: 20, H: 3}}},
 	}
@@ -165,10 +169,83 @@ func TestStreamStartsWithTheSnapshot(t *testing.T) {
 		t.Fatal("the first event carries no snapshot")
 	}
 	if f.Snapshot.Version != wire.StreamVersion {
-		t.Fatalf("version %d, want %d", f.Snapshot.Version, wire.StreamVersion)
+		t.Fatalf("snapshot version %d, want %d", f.Snapshot.Version, wire.StreamVersion)
 	}
-	if !wire.StreamVersionOK(f.Snapshot.Version) {
-		t.Fatalf("a browser would refuse version %d", f.Snapshot.Version)
+	if f.Version != wire.StreamVersion {
+		t.Fatalf("event version %d, want the version this route speaks %d", f.Version, wire.StreamVersion)
+	}
+	if f.SessionVersion != wire.StreamVersion {
+		t.Fatalf("sessionVersion %d, want the version the session answered %d", f.SessionVersion, wire.StreamVersion)
+	}
+	if !wire.StreamVersionOK(f.SessionVersion) {
+		t.Fatalf("a browser would refuse version %d", f.SessionVersion)
+	}
+}
+
+// TestStreamNoSessionEndsWithTheVersion proves a session that is not there still
+// names both versions in fields: the one this route speaks, and no session
+// version at all, because the session answered nothing. No client parses reason.
+func TestStreamNoSessionEndsWithTheVersion(t *testing.T) {
+	cfg := Config{Session: "main", Root: root(t, "main"), Token: "t"}
+	srv := httptest.NewServer(handler(cfg))
+	defer srv.Close()
+
+	res := get(t, srv.URL, "/api/stream?t=t")
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", res.StatusCode)
+	}
+	ev := readSSE(t, res.Body, 1)[0]
+	if ev.name != "end" {
+		t.Fatalf("first event is %q, want the stream to end: no session answers", ev.name)
+	}
+	f := decodeFrame(t, ev)
+	if f.Version != wire.StreamVersion {
+		t.Fatalf("version %d, want %d: the end frame carries the version this route speaks", f.Version, wire.StreamVersion)
+	}
+	if f.SessionVersion != 0 {
+		t.Fatalf("sessionVersion %d, want none: no session answered", f.SessionVersion)
+	}
+	if strings.Contains(ev.data, "sessionVersion") {
+		t.Fatalf("a version field was sent for a session that answered nothing: %s", ev.data)
+	}
+	if !strings.Contains(f.Reason, "no such file") && !strings.Contains(f.Reason, "connection refused") {
+		t.Fatalf("reason %q does not name the missing socket", f.Reason)
+	}
+}
+
+// TestStreamUnknownVersionEndsWithTheVersion proves a session this build cannot
+// read ends the stream with an end frame naming both versions in fields, so a
+// client refuses the one it saw without parsing reason.
+func TestStreamUnknownVersionEndsWithTheVersion(t *testing.T) {
+	session := "main"
+	dir := root(t, session)
+	const theySpeak = wire.StreamVersion + 98
+	streamSession(t, paths.ServerSockAt(dir, session),
+		wire.Msg{Type: "snapshot", Snap: snapshotAt(theySpeak, "w1p1")},
+	)
+
+	srv := httptest.NewServer(handler(Config{Session: session, Root: dir, Token: "t"}))
+	defer srv.Close()
+
+	res := get(t, srv.URL, "/api/stream?t=t")
+	defer func() { _ = res.Body.Close() }()
+	ev := readSSE(t, res.Body, 1)[0]
+	if ev.name != "end" {
+		t.Fatalf("first event is %q, want the stream to end on an unknown version", ev.name)
+	}
+	f := decodeFrame(t, ev)
+	if f.Version != wire.StreamVersion {
+		t.Fatalf("version %d, want %d: the end frame names the version this route speaks", f.Version, wire.StreamVersion)
+	}
+	if f.SessionVersion != theySpeak {
+		t.Fatalf("sessionVersion %d, want %d: the end frame names the version the session answered", f.SessionVersion, theySpeak)
+	}
+	if wire.StreamVersionOK(f.SessionVersion) {
+		t.Fatalf("a browser would accept version %d", f.SessionVersion)
+	}
+	if !strings.Contains(f.Reason, "99") {
+		t.Fatalf("reason %q does not name the refused version", f.Reason)
 	}
 }
 
@@ -217,6 +294,9 @@ func TestStreamCarriesScreenAndBytes(t *testing.T) {
 	live := decodeFrame(t, evs[2])
 	if live.Pane != "w1p1" {
 		t.Fatalf("bytes pane %q", live.Pane)
+	}
+	if live.SessionVersion != wire.StreamVersion {
+		t.Fatalf("bytes sessionVersion %d, want %d: every frame after the snapshot repeats it", live.SessionVersion, wire.StreamVersion)
 	}
 	b, err := base64.StdEncoding.DecodeString(live.Data)
 	if err != nil {

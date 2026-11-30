@@ -98,15 +98,27 @@ a second view of it.
 
 | event | payload |
 | --- | --- |
-| `snapshot` | the whole session state, with the stream version |
+| `snapshot` | the whole session state |
 | `screen` | one pane's starting picture, base64 of its vt snapshot JSON |
 | `bytes` | one pane's live output after that screen, base64 |
 | `exit` | a pane that died |
 | `end` | why the stream stopped |
 
-The first event is always `snapshot`. It carries the stream version, so a client
-refuses a version it does not know and names the one it saw. Then a screen
-arrives for each pane, then live bytes, in the order the stream carries them.
+Every event carries two version fields. `version` is the stream version this
+route speaks. `sessionVersion` is the version the session answered, and it is
+absent while the session has said nothing. Read them before anything else: a
+client refuses a version it does not know and names the one it saw.
+
+When the session answers, the first event is `snapshot` and its `sessionVersion`
+matches the snapshot's own version. A screen follows for each pane, then live
+bytes, in the order the stream carries them.
+
+When the session cannot answer, there is no snapshot. The first and only event
+is then `end`, and it carries both fields: `version` is still what this route
+speaks, and `sessionVersion` is what the session answered, when it answered
+anything. That covers a session with no daemon, where `sessionVersion` is
+absent, and a session of a version this build does not speak, where it is the
+version that was refused. Read `version` before assuming a snapshot arrived.
 
 The payload is the shape `dm watch` prints, so one decoder serves the CLI and a
 browser. Bytes are base64 in JSON.

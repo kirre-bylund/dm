@@ -37,9 +37,16 @@ type streamFrame struct {
 	// Type is the wire frame's own name: snapshot, screen, bytes or exit. It
 	// repeats as the event: line's name, so a client may read either.
 	Type string `json:"type"`
-	// Snapshot is the state lane, and the first frame of every subscription.
-	// It carries wire.StreamVersion, so a client refuses a version it does not
-	// know and names the one it saw.
+	// Version is the stream version this route speaks. Every frame carries it,
+	// the end frame included, so a client refuses a version it does not know
+	// from a field and never from a sentence.
+	Version int `json:"version"`
+	// SessionVersion is the version the session answered, once it has answered
+	// one: the snapshot's own version. It rides the snapshot event and the end
+	// frame, and it is absent while the session has said nothing.
+	SessionVersion int `json:"sessionVersion,omitempty"`
+	// Snapshot is the state lane, and the first frame of a subscription the
+	// session answered. A stream that ends before one sends only the end frame.
 	Snapshot *wire.Snapshot `json:"snapshot,omitempty"`
 	// Pane is the pane a screen, bytes or exit frame belongs to.
 	Pane string `json:"pane,omitempty"`
@@ -63,6 +70,12 @@ type streamFrame struct {
 // the subscription ends and the stream sends one final end event naming why; the
 // client reconnects and takes a fresh snapshot and screens, which is what the
 // specification says a dropped viewer gets.
+//
+// Every frame carries the version this route speaks, and the session's own
+// version once the session answered one. A stream that ends before any snapshot,
+// because the socket is absent or because the session speaks a version this
+// build does not, still ends with an end frame carrying both, so a client reads
+// a field to refuse a version instead of parsing the text of reason.
 func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
@@ -104,19 +117,63 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	fl.Flush()
 
+	// answered is the version the session last said it speaks. Every event
+	// repeats it while the session has one, so a client that missed the
+	// snapshot still reads a field rather than the prose of reason.
+	answered := 0
 	for {
 		frames, done, reason, err := q.take(subCtx)
 		if err != nil {
 			return
 		}
 		for _, f := range frames {
+			if f.SessionVersion != 0 {
+				answered = f.SessionVersion
+			}
+			// Once the session answered, every frame repeats the version, so a
+			// client reads it from whichever event it handles first.
+			f.SessionVersion = answered
 			if err := sendStream(w, fl, f); err != nil {
 				return
 			}
 		}
 		if done {
-			_ = sendStream(w, fl, streamFrame{Type: "end", Reason: reason})
+			end := streamFrame{Type: "end", Version: wire.StreamVersion, Reason: reason}
+			if answered == 0 {
+				// The subscription stopped before any snapshot, so the viewer
+				// refused the session's answer and kept its number to itself.
+				// Ask the same socket once more, read only, so the end frame
+				// still names the version the session gave.
+				answered, _ = sessionVersion(sock)
+			}
+			end.SessionVersion = answered
+			_ = sendStream(w, fl, end)
 			return
+		}
+	}
+}
+
+// sessionVersion reads the version a session stamps on its first snapshot. It
+// attaches as a read only viewer and closes at once: it is used only after a
+// subscription ended with no snapshot, so a stream the session answered never
+// pays for it. A session that does not answer reports ok false.
+func sessionVersion(sock string) (int, bool) {
+	c, err := net.DialTimeout("unix", sock, streamDialTimeout)
+	if err != nil {
+		return 0, false
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(streamDialTimeout))
+	if err := wire.WriteMsg(c, wire.Msg{Type: "attach", Role: wire.RoleViewer}); err != nil {
+		return 0, false
+	}
+	for {
+		m, err := wire.ReadMsg(c)
+		if err != nil {
+			return 0, false
+		}
+		if m.Type == "snapshot" && m.Snap != nil {
+			return m.Snap.Version, true
 		}
 	}
 }
@@ -223,10 +280,13 @@ func (q *streamQueue) signal() {
 
 // frameOf renders one lane event as the frame the client decodes.
 func frameOf(ev viewer.Event) (streamFrame, error) {
-	f := streamFrame{Type: ev.Type, Pane: ev.Pane}
+	f := streamFrame{Type: ev.Type, Pane: ev.Pane, Version: wire.StreamVersion}
 	switch ev.Type {
 	case viewer.EventSnapshot:
 		f.Snapshot = ev.Snap
+		if ev.Snap != nil {
+			f.SessionVersion = ev.Snap.Version
+		}
 	case viewer.EventScreen:
 		b, err := json.Marshal(ev.Screen)
 		if err != nil {
