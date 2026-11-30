@@ -112,6 +112,10 @@ func (s *server) viewerAttachRefused(cl *client, m wire.Msg) bool {
 // closes once the fetch has queued the screen and the bytes that waited on it.
 type screenFetch struct {
 	done chan struct{}
+	// pc is the pane conn this fetch started under. A picture from a daemon
+	// the server has since replaced counts against a stream that is gone, so
+	// it is dropped.
+	pc *paneConn
 	// changed reports that the picture moved a pane's alt, mouse or paste
 	// mode, so the attach sends a fresh snapshot. It is written under s.mu
 	// before done closes.
@@ -139,7 +143,7 @@ func (s *server) subscribeScreens(cl *client, ids []string) (changed bool) {
 	s.mu.Lock()
 	fetches := make([]*screenFetch, 0, len(ids))
 	for _, id := range ids {
-		if cl.screens[id] {
+		if _, pictured := cl.covered[id]; pictured {
 			continue
 		}
 		fetches = append(fetches, s.ensureScreenLocked(cl, id))
@@ -158,11 +162,11 @@ func (s *server) subscribeScreens(cl *client, ids []string) (changed bool) {
 
 // ensureScreenLocked starts one picture fetch for a viewer and a pane, or
 // returns the one already in flight, so every byte that arrives during the
-// dial is covered by the same picture and costs no extra fetch. The caller
-// holds s.mu.
+// dial waits on the same picture and costs no extra fetch. The caller holds
+// s.mu.
 func (s *server) ensureScreenLocked(cl *client, id string) *screenFetch {
-	if cl.screens == nil {
-		cl.screens = map[string]bool{}
+	if cl.covered == nil {
+		cl.covered = map[string]uint64{}
 	}
 	if cl.fetching == nil {
 		cl.fetching = map[string]*screenFetch{}
@@ -170,61 +174,197 @@ func (s *server) ensureScreenLocked(cl *client, id string) *screenFetch {
 	if f := cl.fetching[id]; f != nil {
 		return f
 	}
-	f := &screenFetch{done: make(chan struct{})}
+	f := &screenFetch{done: make(chan struct{}), pc: s.panes[id]}
 	cl.fetching[id] = f
 	go s.fetchScreen(cl, id, f)
 	return f
 }
 
-// fetchScreen asks the pane for its screen without holding s.mu, then queues
-// the picture and marks the pane served in one locked step, so no byte of that
-// pane can reach the viewer before its picture. A fetch that fails leaves the
-// pane unserved, so the next byte for that pane retries it. The caller's frames
-// for a closed viewer go nowhere; its writer has already stopped.
+// fetchScreen asks the pane for its screen without holding s.mu, then hands the
+// picture to the viewer in one locked step, so no byte of that pane can pass
+// its picture. A fetch that fails leaves the pane unpictured, so the next byte
+// for that pane retries it. The caller's frames for a closed viewer go
+// nowhere; its writer has already stopped.
 func (s *server) fetchScreen(cl *client, id string, f *screenFetch) {
 	ps := readPaneScreen(s.st, id)
 	s.mu.Lock()
-	delete(cl.fetching, id)
+	if cl.fetching[id] == f {
+		delete(cl.fetching, id)
+	}
+	if f.pc != s.panes[id] {
+		// The daemon this fetch dialled has been replaced, and its count
+		// orders a stream that is gone. The adopt cleared every viewer's
+		// picture of the pane, so the next byte fetches its new one.
+		close(f.done)
+		s.mu.Unlock()
+		return
+	}
 	f.changed = s.notePaneModesLocked(id, ps)
-	if ps.ok && cl.deliver(wire.Msg{Type: "screen", Target: id, VTSnap: ps.snap}) {
-		cl.screens[id] = true
+	if ps.ok {
+		s.deliverPictureLocked(cl, wire.Msg{Type: "screen", Target: id, Seq: ps.seq, VTSnap: ps.snap})
 	}
 	close(f.done)
 	s.mu.Unlock()
 }
 
 // broadcastBytes hands one pane's output to every client. A sizing client
-// takes it as it always has. A viewer takes it only once it holds a picture of
-// the pane, because a pane writes every byte to its VT before it forwards it
-// (internal/pane publishLocked). A byte the server receives before that
-// viewer's picture lands is covered by the picture: the picture is drawn after
-// the byte was written to the VT, so it carries the byte's effect. Such a byte
-// is spent. It is dropped, never replayed on top of the picture, and the fetch
-// it triggers redraws the pane whole. The fetch dials off s.mu, so a wedged
-// pane stalls neither the session nor the broadcast.
-func (s *server) broadcastBytes(id string, data []byte) {
+// takes it as it always has. A viewer takes it only behind a picture that
+// provably covers it, and the pane's publish count says which picture that is:
+// the pane writes a frame to its VT, then forwards it, and a picture carries
+// the count it was taken at under the same lock (internal/pane
+// publishLocked, and the screen reply's Seq). So a frame at or before the
+// viewer's picture count was written before that picture and is spent; a
+// frame after it is live and must be kept, even while the fetch is in flight.
+// A frame with no count is unprovable and is kept. The fetch dials off s.mu,
+// so a wedged pane stalls neither the session nor the broadcast.
+func (s *server) broadcastBytes(m wire.Msg) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for cl := range s.clients {
-		if cl.role != wire.RoleViewer || cl.screens[id] {
-			cl.deliver(wire.Msg{Type: "bytes", Target: id, Data: data})
+		if cl.role != wire.RoleViewer {
+			cl.deliver(m)
 			continue
 		}
-		s.ensureScreenLocked(cl, id)
+		s.byteToViewerLocked(cl, m)
 	}
 }
 
-// markScreensLocked records that every viewer holds a picture of the pane the
-// frame was for, so its later bytes flow to them. The caller holds s.mu.
-func (s *server) markScreensLocked(id string) {
+// byteToViewerLocked hands one frame to a viewer, or holds it until the picture
+// that sorts it lands. The caller holds s.mu.
+func (s *server) byteToViewerLocked(cl *client, m wire.Msg) {
+	cover, pictured := cl.covered[m.Target]
+	if pictured {
+		if m.Seq > 0 && m.Seq <= cover {
+			// The picture was taken after the pane wrote this frame, so it
+			// already carries it. Delivering it would draw its effect twice.
+			return
+		}
+		cl.noteDeliveredLocked(m.Target, m.Seq)
+		cl.deliver(m)
+		return
+	}
+	// No picture yet: hold the frame, whole and in order, and fetch the one
+	// picture that will sort it. The frame may be in that picture or after it,
+	// and only the picture's count can say which.
+	s.bufferByteLocked(cl, m)
+	s.ensureScreenLocked(cl, m.Target)
+}
+
+// noteDeliveredLocked records the newest byte count the client has been handed,
+// so a picture older than its drawn state is refused. The caller holds s.mu.
+func (cl *client) noteDeliveredLocked(id string, seq uint64) {
+	if seq <= cl.delivered[id] {
+		return
+	}
+	if cl.delivered == nil {
+		cl.delivered = map[string]uint64{}
+	}
+	cl.delivered[id] = seq
+}
+
+// bufferByteLocked holds a frame that arrived before its pane's picture,
+// within the stream's bound. Past that bound the waited frames go and the
+// client owes itself a repair: a viewer is dropped or resynced, never waited
+// for, so none of this queues without bound. The repair's pictures carry the
+// pane's state at the later moment, so the service continues whole. The caller
+// holds s.mu.
+func (s *server) bufferByteLocked(cl *client, m wire.Msg) {
+	if cl.buffered == nil {
+		cl.buffered = map[string][]wire.Msg{}
+	}
+	cl.buffered[m.Target] = append(cl.buffered[m.Target], m)
+	cl.bufferedBytes += len(m.Data)
+	if cl.bufferedBytes <= outboundBytes {
+		return
+	}
+	for id, frames := range cl.buffered {
+		for _, f := range frames {
+			cl.bufferedBytes -= len(f.Data)
+		}
+		delete(cl.buffered, id)
+	}
+	cl.mu.Lock()
+	cl.armResyncLocked()
+	cl.mu.Unlock()
+}
+
+// broadcastPictureLocked hands one pane picture to every client. A viewer takes
+// it through deliverPictureLocked, so the picture spends the frames it carries
+// and a picture older than what the client already drew is refused. The caller
+// holds s.mu.
+func (s *server) broadcastPictureLocked(m wire.Msg) {
+	for cl := range s.clients {
+		if cl.role == wire.RoleViewer {
+			s.deliverPictureLocked(cl, m)
+			continue
+		}
+		cl.deliver(m)
+	}
+}
+
+// deliverPictureLocked queues one pane picture to a viewer and settles the
+// frames that waited on it: the ones its count covers are spent, the rest
+// follow it in order. A picture older than the counts the client already drew
+// is refused, because it would repaint an older screen under newer output.
+// The caller holds s.mu.
+func (s *server) deliverPictureLocked(cl *client, m wire.Msg) {
+	id := m.Target
+	cover, pictured := cl.covered[id]
+	if m.Seq > 0 && pictured {
+		if m.Seq < cover || m.Seq < cl.delivered[id] {
+			return
+		}
+	}
+	if !cl.deliver(m) {
+		return
+	}
+	if !pictured || m.Seq > cover {
+		if cl.covered == nil {
+			cl.covered = map[string]uint64{}
+		}
+		cl.covered[id] = m.Seq
+	}
+	s.flushBufferedLocked(cl, id)
+}
+
+// flushBufferedLocked hands over the frames that waited on a picture, in order,
+// and spends a frame only when the picture's count covers it. The caller holds
+// s.mu.
+func (s *server) flushBufferedLocked(cl *client, id string) {
+	frames := cl.buffered[id]
+	if len(frames) == 0 {
+		return
+	}
+	delete(cl.buffered, id)
+	cover := cl.covered[id]
+	for _, f := range frames {
+		cl.bufferedBytes -= len(f.Data)
+		if f.Seq > 0 && f.Seq <= cover {
+			continue
+		}
+		cl.noteDeliveredLocked(id, f.Seq)
+		cl.deliver(f)
+	}
+}
+
+// resetPaneSeqLocked forgets every viewer's picture of a pane after the server
+// installs a daemon for that id: a fresh process counts its forwards from zero,
+// so the counts a viewer holds from the old one no longer order its frames. The
+// next byte buffers and fetches the picture that carries it, and a fetch still
+// in flight is dropped, because it dialled the old daemon. The caller holds
+// s.mu.
+func (s *server) resetPaneSeqLocked(id string) {
 	for cl := range s.clients {
 		if cl.role != wire.RoleViewer {
 			continue
 		}
-		if cl.screens == nil {
-			cl.screens = map[string]bool{}
+		for _, f := range cl.buffered[id] {
+			cl.bufferedBytes -= len(f.Data)
 		}
-		cl.screens[id] = true
+		delete(cl.covered, id)
+		delete(cl.buffered, id)
+		delete(cl.delivered, id)
+		delete(cl.fetching, id)
 	}
 }
 
@@ -233,5 +373,8 @@ func (s *server) markScreensLocked(id string) {
 // fetch already in flight still lands: its picture is newer than the reset.
 // The caller holds s.mu.
 func (cl *client) resetScreensLocked() {
-	cl.screens = nil
+	cl.covered = nil
+	cl.buffered = nil
+	cl.delivered = nil
+	cl.bufferedBytes = 0
 }

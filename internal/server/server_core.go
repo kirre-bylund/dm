@@ -244,11 +244,19 @@ type client struct {
 	// without them is refused keys, mouse, paste and focus. A sizing client
 	// always has input, so the flag is only read for a viewer.
 	input bool
-	// screens is the set of panes this viewer holds a picture of. A byte for
-	// a pane outside it is covered by the picture the fetch behind it draws,
-	// so it is dropped and never replayed. fetching marks the panes whose
-	// picture is in flight. Both maps are guarded by s.mu.
-	screens  map[string]bool
+	// covered is the newest picture this viewer holds, per pane: the value is
+	// the pane's publish count at the moment the picture was taken. Every byte
+	// at or before it is in that picture and is spent; every byte after it is
+	// live. buffered holds the frames that arrived while the picture was in
+	// flight, whole and in order, until its count sorts them. delivered is the
+	// newest byte count the client has been handed, so a picture older than
+	// what it already drew is refused. All are guarded by s.mu.
+	covered   map[string]uint64
+	buffered  map[string][]wire.Msg
+	delivered map[string]uint64
+	// bufferedBytes bounds what waited: a viewer never queues without bound.
+	bufferedBytes int
+	// fetching marks the panes whose picture is in flight. Guarded by s.mu.
 	fetching map[string]*screenFetch
 
 	// attached says the conn sent its attach frame. It keeps the toggle and
@@ -1143,6 +1151,10 @@ func (s *server) adoptPane(id string, c net.Conn) error {
 	pc := &paneConn{id: id, c: c, st: wire.Status{State: "unknown"}, sendTimeout: paneSendTimeout, installedAt: time.Now()}
 	s.panes[id] = pc
 	delete(s.paneWatch, id)
+	// A daemon just installed for this id is a new stream: its forward count
+	// starts over, so every viewer's picture of the pane is dropped and the
+	// next byte fetches the one that carries it.
+	s.resetPaneSeqLocked(id)
 	tc := s.termColours
 	s.mu.Unlock()
 	// A daemon that outlived a server keeps the colours it was born with,
@@ -1275,9 +1287,11 @@ func (s *server) watchConn(id string, pc *paneConn) (exit bool) {
 		}
 		switch m.Type {
 		case "bytes":
-			// A viewer takes the output only once it holds the pane's
-			// screen, so the broadcast gates the stream per viewer.
-			s.broadcastBytes(id, m.Data)
+			// A viewer takes the output only once it holds a picture that
+			// provably covers it, so the broadcast gates the stream per
+			// viewer on the pane's publish count.
+			m.Target = id
+			s.broadcastBytes(m)
 		case "scrub":
 			// The pane rewrote its ring and its picture after a redaction
 			// toggle came back on. The snapshot is the repaired screen, so
@@ -1285,7 +1299,9 @@ func (s *server) watchConn(id string, pc *paneConn) (exit bool) {
 			// to drop a cached scrollback ring: the pane's copy is the only
 			// one that was scrubbed.
 			s.mu.Lock()
-			s.broadcastLocked(wire.Msg{Type: "scrub", Target: id, VTSnap: m.VTSnap})
+			// A scrub is a picture of the pane's whole screen, so it sets the
+			// same boundary as a screen frame for every viewer.
+			s.broadcastPictureLocked(wire.Msg{Type: "scrub", Target: id, Seq: m.Seq, VTSnap: m.VTSnap})
 			s.mu.Unlock()
 		case "status":
 			if m.St != nil {

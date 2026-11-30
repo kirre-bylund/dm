@@ -28,18 +28,27 @@ type sizerDaemon struct {
 	id string
 
 	mu         sync.Mutex
+	ln         net.Listener
 	cols       int
 	rows       int
 	sizes      [][2]int
 	reflowReqs [][2]int
 	writes     []string
 	term       *vt.Term
-	// screenDelay holds the screen reply back, so a test can put output on
-	// the pane while its picture is in flight.
-	screenDelay time.Duration
+	// published counts the frames the daemon has forwarded, the pane's publish
+	// count. A picture carries the count it was taken at.
+	published uint64
 	// noPicture answers no screen request: the connection closes, which is a
 	// fetch that fails.
 	noPicture bool
+	// legacy answers with no publish count, the way a pane that predates the
+	// field does, so the server cannot prove any byte spent.
+	legacy bool
+	// taken and release are one held picture: taken is signalled once the
+	// snapshot and its count are in hand, and the reply waits for release.
+	// That is the window the pane's handler leaves open before the write.
+	taken   chan struct{}
+	release chan struct{}
 }
 
 func newSizerDaemon(t *testing.T, st *session.State, id string) *sizerDaemon {
@@ -55,6 +64,7 @@ func newSizerDaemon(t *testing.T, st *session.State, id string) *sizerDaemon {
 		t.Fatalf("listen %s: %v", sock, err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
+	d.ln = ln
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -108,23 +118,37 @@ func (d *sizerDaemon) serve(c net.Conn) {
 	}
 }
 
-// answerScreen serialises the pane's terminal as the picture. The plain screen
-// request honours screenDelay and noPicture, so a test can hold a picture back
-// or fail the fetch; the reflow handshake never waits.
+// answerScreen serialises the pane's terminal as the picture, the way the pane
+// does: the snapshot and its publish count are taken under the lock, then the
+// lock is released, and only then is the reply written. A test can hold that
+// window open with holdNextScreen, or fail the fetch with noPicture.
 func (d *sizerDaemon) answerScreen(c net.Conn, m wire.Msg, plain bool) (drop bool) {
 	d.mu.Lock()
-	delay, mute := d.screenDelay, d.noPicture
+	mute := d.noPicture
+	taken, release := d.taken, d.release
+	if plain {
+		d.taken, d.release = nil, nil
+	} else {
+		// Only the plain screen request is a test's held picture. A reflow
+		// handshake answers at once, or a settle would wait on a test.
+		taken, release = nil, nil
+	}
 	d.mu.Unlock()
 	if plain && mute {
 		return true
 	}
-	if plain && delay > 0 {
-		time.Sleep(delay)
-	}
 	d.mu.Lock()
 	snap := d.termLocked().Snapshot()
+	seq := d.published
+	if d.legacy {
+		seq = 0
+	}
 	d.mu.Unlock()
-	_ = wire.WriteMsg(c, wire.Msg{Type: "screen", ID: m.ID, Target: d.id, VTSnap: snap})
+	if taken != nil {
+		taken <- struct{}{}
+		<-release
+	}
+	_ = wire.WriteMsg(c, wire.Msg{Type: "screen", ID: m.ID, Target: d.id, Seq: seq, VTSnap: snap})
 	return false
 }
 
@@ -148,14 +172,6 @@ func (d *sizerDaemon) termLocked() *vt.Term {
 	return d.term
 }
 
-// setScreenDelay holds the plain screen reply back, so a test can put output
-// on the pane while its picture is in flight.
-func (d *sizerDaemon) setScreenDelay(dur time.Duration) {
-	d.mu.Lock()
-	d.screenDelay = dur
-	d.mu.Unlock()
-}
-
 // setNoPicture makes the daemon answer no screen request, so the fetch fails.
 func (d *sizerDaemon) setNoPicture(on bool) {
 	d.mu.Lock()
@@ -164,14 +180,51 @@ func (d *sizerDaemon) setNoPicture(on bool) {
 }
 
 // write feeds output to the pane's terminal the way the pty does: the pane
-// writes the chunk to its VT first, then forwards the same bytes. A picture
-// taken after the write carries it.
-func (d *sizerDaemon) write(data []byte) {
+// writes the chunk to its VT first, then forwards it with its publish count. A
+// picture taken after the write carries it.
+func (d *sizerDaemon) write(data []byte) uint64 {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	term := d.termLocked()
 	term.Write(data)
 	term.Flush()
+	d.published++
+	if d.legacy {
+		return 0
+	}
+	return d.published
+}
+
+// holdNextScreen makes the next plain screen reply stop once it has taken the
+// picture and its count, until release is closed. taken is signalled at that
+// moment, so a test can publish in the window the pane's real order leaves
+// open: snapshot under the lock, then marshal and write the reply.
+func (d *sizerDaemon) holdNextScreen() (taken <-chan struct{}, release func()) {
+	takenCh := make(chan struct{}, 1)
+	releaseCh := make(chan struct{})
+	d.mu.Lock()
+	d.taken, d.release = takenCh, releaseCh
+	d.mu.Unlock()
+	return takenCh, func() { close(releaseCh) }
+}
+
+// stop closes the daemon's listener, so a test can put a fresh process on the
+// same socket.
+func (d *sizerDaemon) stop() {
+	d.mu.Lock()
+	ln := d.ln
+	d.mu.Unlock()
+	if ln != nil {
+		_ = ln.Close()
+	}
+}
+
+// setLegacy makes the daemon answer like a pane that predates the publish
+// count: every frame and every picture carries 0.
+func (d *sizerDaemon) setLegacy(on bool) {
+	d.mu.Lock()
+	d.legacy = on
+	d.mu.Unlock()
 }
 
 func (d *sizerDaemon) size() (int, int) {
@@ -265,8 +318,8 @@ func (f *sizerFixture) output(t *testing.T, id string, frames [][]byte) {
 		t.Fatalf("no daemon behind pane %s", id)
 	}
 	for _, data := range frames {
-		d.write(data)
-		f.s.broadcastBytes(id, data)
+		seq := d.write(data)
+		f.s.broadcastBytes(wire.Msg{Type: "bytes", Target: id, Seq: seq, Data: data})
 	}
 }
 

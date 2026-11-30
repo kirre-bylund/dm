@@ -104,6 +104,14 @@ type Msg struct {
 	// Data stays the replay action's raw ring, while a screen reply carries
 	// the snapshot. The server passes it through untouched.
 	VTSnap *vt.Snapshot `json:"vtsnap,omitempty"`
+	// Seq is the pane's publish count. A bytes frame carries the count after
+	// its own forward; a picture carries the count it had when it was taken,
+	// under the same lock, so the two are comparable. A receiver may drop a
+	// byte only when its Seq is at or before the picture's: then the picture
+	// was taken after the pane wrote the byte to its VT and already carries
+	// it. A byte after the picture's Seq is live and must be delivered. Zero
+	// is a pane that predates the field, where nothing is provable.
+	Seq uint64 `json:"seq,omitempty"`
 	// Range rides a replay reply: the slice of the pane's ring the frame
 	// carries. It is nil when the request asked for the whole ring, so that
 	// reply stays the frame it always was.

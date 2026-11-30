@@ -806,7 +806,7 @@ func (s *server) settleReflow() {
 		if pc := s.panes[a.id]; pc != nil {
 			pc.alt, pc.mouse = a.ps.alt, a.ps.mouse
 		}
-		s.broadcastLocked(wire.Msg{Type: "screen", Target: a.id, VTSnap: a.ps.snap})
+		s.broadcastPictureLocked(wire.Msg{Type: "screen", Target: a.id, Seq: a.ps.seq, VTSnap: a.ps.snap})
 		s.mu.Unlock()
 	}
 }
@@ -1088,7 +1088,10 @@ func (s *server) attach(cl *client, m wire.Msg) {
 // paneScreen is the pane's visible screen as the VT snapshot. It is the
 // picture; the ring below is history.
 type paneScreen struct {
-	snap  *vt.Snapshot
+	snap *vt.Snapshot
+	// seq is the pane's publish count when it took the picture, so the server
+	// can tell which frames the picture carries.
+	seq   uint64
 	alt   bool
 	mouse bool
 	paste bool
@@ -1127,7 +1130,9 @@ func paneScreenRequest(st *session.State, id string, m wire.Msg) paneScreen {
 			Paste bool `json:"paste"`
 		}
 		_ = json.Unmarshal(m.Res, &extra)
-		ps.snap, ps.alt, ps.mouse, ps.paste, ps.ok = m.VTSnap, extra.Alt, extra.Mouse, extra.Paste, true
+		ps.snap, ps.seq = m.VTSnap, m.Seq
+		ps.alt, ps.mouse, ps.paste = extra.Alt, extra.Mouse, extra.Paste
+		ps.ok = true
 		return ps
 	}
 }
@@ -1150,7 +1155,7 @@ func (s *server) sendScreens(ids []string, send func(wire.Msg)) (changed bool) {
 			changed = true
 		}
 		s.mu.Unlock()
-		send(wire.Msg{Type: "screen", Target: id, VTSnap: ps.snap})
+		send(wire.Msg{Type: "screen", Target: id, Seq: ps.seq, VTSnap: ps.snap})
 	}
 	return changed
 }
@@ -1172,8 +1177,7 @@ func (s *server) notePaneModesLocked(id string, ps paneScreen) (changed bool) {
 func (s *server) broadcastScreens(ids []string) {
 	s.sendScreens(ids, func(m wire.Msg) {
 		s.mu.Lock()
-		s.broadcastLocked(m)
-		s.markScreensLocked(m.Target)
+		s.broadcastPictureLocked(m)
 		s.mu.Unlock()
 	})
 }
