@@ -104,6 +104,10 @@ type Msg struct {
 	// Data stays the replay action's raw ring, while a screen reply carries
 	// the snapshot. The server passes it through untouched.
 	VTSnap *vt.Snapshot `json:"vtsnap,omitempty"`
+	// Range rides a replay reply: the slice of the pane's ring the frame
+	// carries. It is nil when the request asked for the whole ring, so that
+	// reply stays the frame it always was.
+	Range *ReplayRange `json:"range,omitempty"`
 
 	OK    bool   `json:"ok,omitempty"`
 	Error string `json:"error,omitempty"`
@@ -125,9 +129,26 @@ type Msg struct {
 	// History is the set-history request: the ring budget in bytes the pane
 	// must resize to. The pane validates it against its own range and refuses
 	// anything outside, so a stale server cannot talk it past the limit.
-	History int             `json:"history,omitempty"`
-	St      *Status         `json:"st,omitempty"`
-	Res     json.RawMessage `json:"res,omitempty"`
+	History int `json:"history,omitempty"`
+	// Offset is the replay request: the byte offset in the pane's stream to
+	// start from. It is a pointer because nil asks for the whole ring while
+	// an explicit 0 is a real offset, the pane's first byte.
+	Offset *int            `json:"offset,omitempty"`
+	St     *Status         `json:"st,omitempty"`
+	Res    json.RawMessage `json:"res,omitempty"`
+}
+
+// ReplayRange is the slice of a pane's ring a replay reply carries.
+type ReplayRange struct {
+	// Offset is the absolute byte index in the pane's stream where the
+	// returned bytes start. It is 0 for the pane's first byte.
+	Offset int `json:"offset"`
+	// Bytes is how many bytes the reply carries from that offset.
+	Bytes int `json:"bytes"`
+	// Clamped is true when the request named an offset older than the ring
+	// still holds: the reply starts at the oldest retained byte, so the
+	// viewer knows it missed the stream before it.
+	Clamped bool `json:"clamped,omitempty"`
 }
 
 type Status struct {
