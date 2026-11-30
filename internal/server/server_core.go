@@ -244,6 +244,10 @@ type client struct {
 	// without them is refused keys, mouse, paste and focus. A sizing client
 	// always has input, so the flag is only read for a viewer.
 	input bool
+	// control is the viewer's topology right from the attach frame. A viewer
+	// without it may read and, with input, type, but not split, close or
+	// select. It never allows a size.
+	control bool
 	// covered is the newest picture this viewer holds, per pane: the value is
 	// the pane's publish count at the moment the picture was taken. Every byte
 	// at or before it is in that picture and is spent; every byte after it is

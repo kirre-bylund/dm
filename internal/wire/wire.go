@@ -91,6 +91,12 @@ type Msg struct {
 	// is read-only and is refused those, the way dm web --read-only refuses
 	// writes. It means nothing to the sizing client, which always has input.
 	Input bool `json:"input,omitempty"`
+	// Control rides the attach frame beside a viewer role: true lets the
+	// viewer run the topology and selection actions a multiplexer exposes,
+	// split, close, new window, select window, rename and zoom. It never
+	// allows a size: the bare resize, a pane claim and resize-split stay
+	// refused for every viewer.
+	Control bool `json:"control,omitempty"`
 
 	Cols int `json:"cols,omitempty"`
 	Rows int `json:"rows,omitempty"`

@@ -96,6 +96,13 @@ func unixPair(t *testing.T) (net.Conn, net.Conn) {
 // The empty role is the sizing client, which always has input.
 func (f *allowFixture) attach(t *testing.T, role string, input bool) *allowClient {
 	t.Helper()
+	return f.attachRights(t, role, input, false)
+}
+
+// attachRights attaches a client with the viewer role and its two independent
+// rights. The empty role is the sizing client, which always has input.
+func (f *allowFixture) attachRights(t *testing.T, role string, input, control bool) *allowClient {
+	t.Helper()
 	srv, cli := unixPair(t)
 	// The server side stays a bare unix conn and the caller waits for serve to
 	// return: connGone reads only a bare unix conn, so a wrapper would park any
@@ -122,7 +129,7 @@ func (f *allowFixture) attach(t *testing.T, role string, input bool) *allowClien
 			c.frames <- m
 		}
 	}()
-	c.send(t, wire.Msg{Type: "attach", Cols: 100, Rows: 30, Role: role, Input: input})
+	c.send(t, wire.Msg{Type: "attach", Cols: 100, Rows: 30, Role: role, Input: input, Control: control})
 	return c
 }
 

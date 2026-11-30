@@ -32,7 +32,8 @@ const (
 	refuseRoleUnknown = "role refused: empty is the sizing client, " + wire.RoleViewer + " is a subscription"
 	// refuseRoleChange keeps a conn's role fixed, so a sizing client cannot
 	// re-attach as a viewer and hold a claim the role no longer allows.
-	refuseRoleChange = "role refused: the role is fixed for the connection, reconnect to change it"
+	refuseRoleChange   = "role refused: the role is fixed for the connection, reconnect to change it"
+	refuseRightsChange = "rights refused: the input and control rights are fixed for the connection, reconnect to change them"
 )
 
 // viewerReads are the request actions a viewer may run: the reads, the pictures
@@ -59,6 +60,20 @@ var viewerInputs = map[string]bool{
 	"ask-answer": true, "form-answer": true,
 }
 
+// viewerControls are the request actions that change the session's topology or
+// selection: the multiplexer's own gestures. A viewer runs them only with its
+// control right. They are not input: they change the tree every client sees,
+// and a split resizes the panes from dm's own layout. A size is not among them
+// and never can be.
+var viewerControls = map[string]bool{
+	"split": true, "split-right": true,
+	"close-pane": true, "close-window": true,
+	"new-window": true, "new-workspace": true,
+	"next-window": true, "prev-window": true, "select-window": true,
+	"next-workspace": true, "prev-workspace": true,
+	"rename-workspace": true, "zoom-pane": true,
+}
+
 // refuseViewer answers a frame the viewer role does not allow: one reply line
 // naming the role, and nothing else changes. The caller holds no lock.
 func (s *server) refuseViewer(cl *client, m wire.Msg, line string) {
@@ -80,6 +95,13 @@ func (s *server) viewerReqRefused(cl *client, m wire.Msg) bool {
 		s.refuseViewer(cl, m, refuseViewerInput)
 		return true
 	}
+	if viewerControls[m.Action] {
+		if cl.control {
+			return false
+		}
+		s.refuseViewer(cl, m, refuseViewerLayout)
+		return true
+	}
 	s.refuseViewer(cl, m, refuseViewerLayout)
 	return true
 }
@@ -94,6 +116,10 @@ func (s *server) viewerAttachRefused(cl *client, m wire.Msg) bool {
 	}
 	if cl.attached && m.Role != cl.role {
 		s.refuseViewer(cl, m, refuseRoleChange)
+		return true
+	}
+	if cl.attached && m.Role == wire.RoleViewer && (m.Input != cl.input || m.Control != cl.control) {
+		s.refuseViewer(cl, m, refuseRightsChange)
 		return true
 	}
 	return false

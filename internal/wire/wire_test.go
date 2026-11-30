@@ -11,25 +11,25 @@ import (
 	"dm/internal/wire"
 )
 
-// TestAttachRoleRoundTrip proves the attach frame carries the role and the
-// input rights, and that a sizing client's frame leaves both out, so the TUI's
-// frame is the one it always sent.
+// TestAttachRoleRoundTrip proves the attach frame carries the role, the input
+// rights and the control right, and that a sizing client's frame leaves all
+// three out, so the TUI's frame is the one it always sent.
 func TestAttachRoleRoundTrip(t *testing.T) {
 	viewer, err := wire.ReadMsg(bytes.NewReader(testutil.Frame(t,
-		`{"type":"attach","cols":100,"rows":30,"role":"viewer","input":true}`)))
+		`{"type":"attach","cols":100,"rows":30,"role":"viewer","input":true,"control":true}`)))
 	if err != nil {
 		t.Fatalf("viewer attach: %v", err)
 	}
-	if viewer.Role != wire.RoleViewer || !viewer.Input {
-		t.Fatalf("viewer attach read back as role %q input %v", viewer.Role, viewer.Input)
+	if viewer.Role != wire.RoleViewer || !viewer.Input || !viewer.Control {
+		t.Fatalf("viewer attach read back as role %q input %v control %v", viewer.Role, viewer.Input, viewer.Control)
 	}
 	sizer, err := wire.ReadMsg(bytes.NewReader(testutil.Frame(t,
 		`{"type":"attach","cols":100,"rows":30}`)))
 	if err != nil {
 		t.Fatalf("sizer attach: %v", err)
 	}
-	if sizer.Role != "" || sizer.Input {
-		t.Fatalf("sizer attach read back as role %q input %v", sizer.Role, sizer.Input)
+	if sizer.Role != "" || sizer.Input || sizer.Control {
+		t.Fatalf("sizer attach read back as role %q input %v control %v", sizer.Role, sizer.Input, sizer.Control)
 	}
 	b, err := json.Marshal(wire.Msg{Type: "attach", Cols: 100, Rows: 30})
 	if err != nil {

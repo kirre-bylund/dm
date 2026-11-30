@@ -931,6 +931,7 @@ func (s *server) serve(c net.Conn) {
 			// again.
 			cl.role = m.Role
 			cl.input = m.Role != wire.RoleViewer || m.Input
+			cl.control = m.Role != wire.RoleViewer || m.Control
 			s.clients[cl] = true
 			s.mu.Unlock()
 			s.attach(cl, m)
