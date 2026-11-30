@@ -11,7 +11,7 @@ The model is the layer data in `internal/arch/arch.go#Layers`. Top to bottom:
 that reads the model and the package graph, and no package imports it.
 
 A layer may import itself and the layers below it, never upward. The tree holds
-53 packages, 49 of them under `internal/`, and 169 import edges between them.
+56 packages, 52 of them under `internal/`, and 180 import edges between them.
 
 ```mermaid
 flowchart TD
@@ -30,7 +30,7 @@ no edge, because the model lets a tool read domain types and no tool does.
 | Layer | May import | Packages |
 | --- | --- | --- |
 | entry | entry, services, presentation, domain, leaf, tooling | `dm`, `cmd/dm-wasm`, `cmd/esctest-harness` |
-| services | services, presentation, domain, leaf | `internal/cli`, `internal/client`, `internal/pane`, `internal/proxy`, `internal/server`, `internal/transport`, `internal/websession`, `internal/webui` |
+| services | services, presentation, domain, leaf | `internal/cli`, `internal/client`, `internal/pane`, `internal/proxy`, `internal/server`, `internal/transport`, `internal/viewer`, `internal/websession`, `internal/webui` |
 | presentation | presentation, domain, leaf | `internal/boxview`, `internal/clidoc`, `internal/configdoc`, `internal/esctest`, `internal/hintbar`, `internal/keymapview`, `internal/palette`, `internal/panel`, `internal/rail`, `internal/segment`, `internal/shot`, `internal/switcher`, `internal/testutil`, `internal/ui` |
 | domain | domain, leaf | `internal/ask`, `internal/box`, `internal/form`, `internal/keymap`, `internal/layout`, `internal/layoutdoc`, `internal/notify`, `internal/osc`, `internal/secrets`, `internal/session`, `internal/theme`, `internal/vt`, `internal/wire` |
 | leaf | nothing | `blackbox`, `internal/browser`, `internal/cells`, `internal/configwrite`, `internal/kdl`, `internal/lesson`, `internal/paths`, `internal/provision`, `internal/ptyspawn`, `internal/push`, `internal/redact`, `internal/release`, `internal/version`, `internal/webshell`, `internal/wlabel` |
@@ -55,9 +55,10 @@ and nothing native. Entry may import anything, so its row lists the whole stack.
 A service owns the things that block. `internal/server` accepts the socket,
 `internal/pane` owns a child process and a pty, and `internal/client` renders
 into a terminal. `internal/cli` parses the command line, and `internal/transport`
-dials the session socket. `internal/proxy` serves the loopback capability
-endpoint, and `internal/webui` serves the phone page. No package below entry
-imports a service.
+dials the session socket. `internal/viewer` dials the same socket to watch a
+session: it holds one terminal per pane and never sizes the session.
+`internal/proxy` serves the loopback capability endpoint, and `internal/webui`
+serves the phone page. No package below entry imports a service.
 
 A service may not import entry either. `main.go#main` and
 `cmd/esctest-harness/main.go#main` are `package main`, so the go tool refuses
