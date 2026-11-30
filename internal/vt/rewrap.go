@@ -37,6 +37,9 @@ func (g *Grid) Rewrap(cols, rows int) bool {
 	if !full {
 		return false
 	}
+	// Every row is re-cut at the new width, so the rows a log beside the grid
+	// holds no longer name what the screen shows.
+	g.lost("reflow")
 	old := g.cursor
 
 	// Collect the logical lines: runs of rows joined by autowrap, each with

@@ -492,3 +492,100 @@ func TestStateLaneSizesTheTerminal(t *testing.T) {
 	// A snapshot moves the grid with no picture after it.
 	waitPaneSize(t, v, "w1p1", 40, 6)
 }
+
+// TestRecordsAsksForTheStreamAndCarriesItWhole proves the record mode: the
+// viewer sends record-sub after its attach frame, and every record frame reaches
+// the consumer as the session sent it, untouched.
+func TestRecordsAsksForTheStreamAndCarriesItWhole(t *testing.T) {
+	t.Parallel()
+	f := &fakeSession{t: t}
+	asked := make(chan wire.Msg, 1)
+	f.scripts = []func(net.Conn){func(c net.Conn) {
+		if _, ok := readAttach(t, c); !ok {
+			return
+		}
+		// The pipe is unbuffered, so the request is read before the snapshot is
+		// written: a real server reads in one goroutine and writes in another.
+		m, err := wire.ReadMsg(c)
+		if err != nil {
+			return
+		}
+		asked <- m
+		writeFrames(c, wire.Msg{Type: "snapshot", Snap: testSnapshot(wire.StreamVersion, "w1p1")})
+		writeFrames(c, wire.Msg{Type: "resp", Action: "record-sub", ID: m.ID, OK: true})
+		writeFrames(c, wire.Msg{Type: "record", Target: "w1p1",
+			Rec: []byte(`{"v":1,"t":"line","seq":2,"w":"hard","s":[[0,"one record"]]}`)})
+		// Hold the connection: the test reads the frame it wanted.
+		_, _ = wire.ReadMsg(c)
+	}}
+	var records []Event
+	var mu sync.Mutex
+	v, err := New(Config{Dial: f.dial, Records: true, OnEvent: func(ev Event) error {
+		if ev.Type == EventRecord {
+			mu.Lock()
+			records = append(records, ev)
+			mu.Unlock()
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatalf("viewer.New: %v", err)
+	}
+	stop := runIn(t, v)
+	defer stop()
+
+	select {
+	case m := <-asked:
+		if m.Type != "req" || m.Action != "record-sub" {
+			t.Fatalf("the viewer sent %+v, want the record subscription", m)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the viewer never asked for records")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		mu.Lock()
+		got := append([]Event(nil), records...)
+		mu.Unlock()
+		if len(got) > 0 {
+			if got[0].Pane != "w1p1" {
+				t.Errorf("the record event names %q, want the pane", got[0].Pane)
+			}
+			if want := `{"v":1,"t":"line","seq":2,"w":"hard","s":[[0,"one record"]]}`; string(got[0].Rec) != want {
+				t.Errorf("the record event carries %s, want %s", got[0].Rec, want)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no record event arrived")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestCellModeSendsNoRequest proves the default viewer still sends one frame: the
+// record subscription belongs to the mode that asked for it.
+func TestCellModeSendsNoRequest(t *testing.T) {
+	t.Parallel()
+	f := &fakeSession{t: t}
+	f.scripts = []func(net.Conn){func(c net.Conn) {
+		if _, ok := readAttach(t, c); !ok {
+			return
+		}
+		writeFrames(c, wire.Msg{Type: "snapshot", Snap: testSnapshot(wire.StreamVersion, "w1p1")})
+		// Whatever arrives next is not the attach: a second frame is the bug.
+		c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		if m, err := wire.ReadMsg(c); err == nil {
+			t.Errorf("the cell viewer sent a second frame: %+v", m)
+		}
+	}}
+	v, err := New(Config{Dial: f.dial})
+	if err != nil {
+		t.Fatalf("viewer.New: %v", err)
+	}
+	stop := runIn(t, v)
+	defer stop()
+	// Let the script's own check run before the cleanup cancels the run.
+	time.Sleep(400 * time.Millisecond)
+}

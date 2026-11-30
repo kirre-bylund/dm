@@ -327,6 +327,14 @@ func (s *server) paneExited(id string) {
 	if pc != nil {
 		exitBody = pc.status().Message
 	}
+	// The pane's record conn goes with it: nothing on the other end will speak
+	// again, and a client that asked for records is owed the exit frame only.
+	if rc := s.recPanes[id]; rc != nil {
+		delete(s.recPanes, id)
+		if rc.c != nil {
+			_ = rc.c.Close()
+		}
+	}
 	delete(s.panes, id)
 	delete(s.st.Panes, id)
 	delete(s.statusChangedAt, id)
@@ -883,6 +891,9 @@ func (s *server) serve(c net.Conn) {
 		s.mu.Lock()
 		delete(s.conns, cl)
 		s.mu.Unlock()
+		// A client that leaves takes the lane with it, and the last one closes
+		// every pane conn the lane held.
+		s.releaseRecordClient(cl)
 		if registered {
 			s.mu.Lock()
 			delete(s.clients, cl)

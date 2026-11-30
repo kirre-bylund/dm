@@ -248,6 +248,11 @@ type client struct {
 	// without it may read and, with input, type, but not split, close or
 	// select. It never allows a size.
 	control bool
+	// recs is true once this client asked for the record lane. It then draws
+	// from records: no bytes frame and no picture is sent to it, and a queue
+	// that cannot take the next record evicts it instead of dropping into a
+	// picture resync. Guarded by s.mu.
+	recs bool
 	// covered is the newest picture this viewer holds, per pane: the value is
 	// the pane's publish count at the moment the picture was taken. Every byte
 	// at or before it is in that picture and is spent; every byte after it is
@@ -322,6 +327,12 @@ func (c *client) enqueueLocked(m wire.Msg) (bool, error) {
 	if c.closed {
 		return false, errClientGone
 	}
+	if c.recs && m.Type == "screen" {
+		// A record client draws the pane's content from the record lane, and a
+		// picture is the same content in the pane's own width: it is not sent
+		// one, whether it arrives from an attach, a resync or a broadcast.
+		return false, nil
+	}
 	ctrl := controlFrame(m)
 	if c.stale && m.Type == "bytes" {
 		// The client already owes itself a picture. Queueing more output
@@ -347,6 +358,13 @@ func (c *client) enqueueLocked(m wire.Msg) (bool, error) {
 		return true, nil
 	}
 	if c.qbytes+n > outboundBytes {
+		if c.recs {
+			// A record client is a stream, not a picture that can be rebuilt:
+			// the pane's own rule applies, evict the client and let it
+			// re-subscribe for a fresh screen.
+			c.evictLocked()
+			return false, errClientGone
+		}
 		// Every queued output frame is a backlog, and the resync below sends
 		// a screen per pane, so the backlog goes.
 		c.dropBytesLocked()
@@ -561,6 +579,24 @@ func (c *client) resume() {
 	c.mu.Unlock()
 }
 
+// evictLocked closes a client the server cannot keep up with: the queue goes,
+// the writer stops, and the socket closes so the client reconnects and
+// re-subscribes for a fresh screen. The caller holds c.mu.
+func (c *client) evictLocked() {
+	c.closed = true
+	c.queue = nil
+	c.costs = nil
+	c.ctrl = nil
+	c.qbytes = 0
+	c.cbytes = 0
+	if c.cond != nil {
+		c.cond.Broadcast()
+	}
+	if c.c != nil {
+		_ = c.c.Close()
+	}
+}
+
 // shutdown stops the writer. A frame already on the wire finishes or fails on
 // the closed connection.
 func (c *client) shutdown() {
@@ -607,7 +643,7 @@ func controlFrame(m wire.Msg) bool {
 // the same way and by the same function; the split is in what the price
 // spends, not in how it is counted.
 func msgBytes(m wire.Msg) int {
-	n := 64 + len(m.Data) + len(m.Keys) + len(m.Msg) + len(m.Name) + len(m.Res)
+	n := 64 + len(m.Data) + len(m.Keys) + len(m.Msg) + len(m.Name) + len(m.Res) + len(m.Rec)
 	if m.Snap != nil {
 		if b, err := json.Marshal(m.Snap); err == nil {
 			n += len(b)
@@ -631,6 +667,12 @@ type server struct {
 	// sent an attach frame is not in clients, yet a restart still owes it its
 	// reply, so the drain reads this set and the broadcast reads clients.
 	conns map[*client]bool
+	// recClients are the clients on the record lane and recPanes are the record
+	// subscriptions the server holds for them, at most one per pane. Both are
+	// guarded by mu. Empty recClients is a lane nobody asked for: no conn, and
+	// so no emitter in any pane.
+	recClients map[*client]bool
+	recPanes   map[string]*recConn
 	// lock is the session lock this server took at startup, held for the
 	// process's whole life. endSession checks it still owns the path before it
 	// removes the directory. It is nil only for a server a test builds without
@@ -1161,6 +1203,13 @@ func (s *server) adoptPane(id string, c net.Conn) error {
 	pc := &paneConn{id: id, c: c, st: wire.Status{State: "unknown"}, sendTimeout: paneSendTimeout, installedAt: time.Now()}
 	s.panes[id] = pc
 	delete(s.paneWatch, id)
+	// A new daemon for this id is a new record stream: the conn the lane held
+	// points at the daemon that is gone, so it goes and the lane opens one for
+	// this daemon if a client still wants records.
+	staleRec := s.forgetRecordLocked(id)
+	if len(s.recClients) > 0 {
+		s.ensureRecordLocked(id)
+	}
 	// A daemon just installed for this id is a new stream: its forward count
 	// starts over, so every picture fetched from the old one is invalid and a
 	// fetch still in flight must be dropped. The generation says so.
@@ -1173,6 +1222,9 @@ func (s *server) adoptPane(id string, c net.Conn) error {
 	s.resetPaneSeqLocked(id)
 	tc := s.termColours
 	s.mu.Unlock()
+	if staleRec != nil {
+		_ = staleRec.Close()
+	}
 	// A daemon that outlived a server keeps the colours it was born with,
 	// so hand it the pair a client reported since.
 	if tc != nil {

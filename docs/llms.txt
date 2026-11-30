@@ -48,7 +48,8 @@ A command is the first word after `dm`. With no command, `dm` attaches to a sess
 | `dm dash` | `[-s name]` | print the palette rows | `dm dash` |
 | `dm peek` | `<id> [--lines N]` | print the screen a palette row lands on | `dm peek w1p1 --lines 10` |
 | `dm wait` | `<pane> [--timeout D]` | stream a pane's output until a command ends, the next one when nothing runs, then name the exit code | `dm wait w1p1 --timeout 10m` |
-| `dm watch` | `[session]` | stream the session as NDJSON on stdout: snapshots, screens, bytes and exits | `dm watch -s main \| jq .type` |
+| `dm watch` | `[session] [--raw]` | stream the session as NDJSON on stdout: one pane record per line, the whole session on --raw | `dm watch -s main \| jq .t` |
+| `dm watch session --raw` | `-` | print the snapshot, screen, bytes and exit frames | `dm watch session --raw` |
 | `dm read` | `<pane> [--lines N]` | print a pane's screen | `dm read w1p1 --lines 20` |
 | `dm read <pane> --scrollback N` | `-` | print N rows above the screen | `dm read w1p1 --scrollback 200` |
 | `dm yank` | `<pane> [--lines N]` | print a pane's output since the last Enter | `dm yank w1p1` |

@@ -91,6 +91,11 @@ func (t *Term) Write(b []byte) {
 	t.parser.write(t, b)
 }
 
+// CursorStyle returns the DECSCUSR cursor shape the application asked for:
+// 0 is the terminal default, 1 and 2 a block, 3 and 4 an underline, 5 and 6 a
+// bar, and the odd values blink.
+func (t *Term) CursorStyle() int { return t.cursorStyle }
+
 // Flush places the cluster under construction. A cluster is complete only when
 // the next rune proves it cannot extend it, so the last cluster of a Write
 // stays pending, exactly as a snapshot must carry it.

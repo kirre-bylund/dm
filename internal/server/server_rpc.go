@@ -14,6 +14,11 @@ import (
 	"dm/internal/wire"
 )
 
+// errRecordLaneScreen answers a screen request from a client that asked for
+// records: the lane it chose carries the pane's content as records, so no picture
+// will ever be sent to it.
+var errRecordLaneScreen = errors.New("this client is on the record lane: it draws from records, not from screens")
+
 func (s *server) handleReq(cl *client, m wire.Msg) {
 	switch m.Action {
 	case "ping":
@@ -106,7 +111,16 @@ func (s *server) handleReq(cl *client, m wire.Msg) {
 		// frame, forwarded as the replay case forwards its ring.
 		s.mu.Lock()
 		pc := s.panes[m.Target]
+		recs := cl.recs
 		s.mu.Unlock()
+		if recs {
+			// A client on the record lane draws from records: a picture is the
+			// same content in the pane's own width, and it is not sent to one.
+			// The request is refused rather than answered OK over a frame that
+			// never ships.
+			s.reply(cl, m, nil, errRecordLaneScreen)
+			return
+		}
 		if pc == nil {
 			s.reply(cl, m, nil, fmt.Errorf("no pane %q", m.Target))
 			return
@@ -122,6 +136,17 @@ func (s *server) handleReq(cl *client, m wire.Msg) {
 		}
 		s.sendPicture(cl, wire.Msg{Type: "screen", Target: m.Target, VTSnap: got.VTSnap, Res: got.Res},
 			m, map[string]any{"pane": m.Target})
+
+	case "record-sub":
+		// The pane's content as records, relayed on the socket the client
+		// already holds. The server keeps one record subscription per pane for
+		// every client that asked, so a viewer reads records without ever
+		// dialling a pane socket. It reads content and changes nothing.
+		s.mu.Lock()
+		already := s.recordSubLocked(cl)
+		panes := len(s.recPanes)
+		s.mu.Unlock()
+		s.reply(cl, m, map[string]any{"panes": panes, "subscribed": !already}, nil)
 
 	case "history":
 		lines, err := s.paneHistory(m.Target, m.Count)

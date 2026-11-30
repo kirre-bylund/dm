@@ -93,8 +93,8 @@ and the pane list below it stays the way in.
 ## The session stream
 
 `GET /api/stream` carries the session stream as server-sent events, behind the
-same token as every other `/api` route. It is the stream `dm watch` prints, not
-a second view of it.
+same token as every other `/api` route. It is the stream `dm watch --raw`
+prints, not a second view of it.
 
 | event | payload |
 | --- | --- |
@@ -120,8 +120,8 @@ anything. That covers a session with no daemon, where `sessionVersion` is
 absent, and a session of a version this build does not speak, where it is the
 version that was refused. Read `version` before assuming a snapshot arrived.
 
-The payload is the shape `dm watch` prints, so one decoder serves the CLI and a
-browser. Bytes are base64 in JSON.
+The payload is the shape `dm watch --raw` prints, so one decoder serves the CLI
+and a browser. Bytes are base64 in JSON.
 
 The route is read only by construction. It subscribes as a viewer with no input
 rights, so it never sends a key, a pane size claim or a resize, and

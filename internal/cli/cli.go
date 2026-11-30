@@ -69,6 +69,7 @@ type cmdFlags struct {
 	timeout      time.Duration
 	dry          bool
 	all          bool
+	raw          bool
 	force        bool
 	trust        bool
 	check        bool
@@ -332,6 +333,8 @@ func (c *cmdFlags) register(name, desc string) {
 		c.fs.BoolVar(&c.dry, "dry-run", false, desc)
 	case "all":
 		c.fs.BoolVar(&c.all, "all", false, desc)
+	case "raw":
+		c.fs.BoolVar(&c.raw, "raw", false, desc)
 	case "force":
 		c.fs.BoolVar(&c.force, "force", false, desc)
 	case "trust":
