@@ -283,6 +283,7 @@ func NewHandler(cfg Config) http.Handler {
 	mux.HandleFunc("GET /api/history", h.history)
 	mux.HandleFunc("GET /api/session", h.session)
 	mux.HandleFunc("GET /api/thumbs", h.thumbs)
+	mux.HandleFunc("GET /api/stream", h.stream)
 	mux.HandleFunc("GET /api/commands", h.commands)
 	mux.HandleFunc("POST /api/action", h.action)
 	mux.HandleFunc("POST /api/msg", h.msg)
