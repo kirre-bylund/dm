@@ -307,12 +307,12 @@ func (s *server) broadcastPictureLocked(m wire.Msg) {
 // follow it in order. A picture older than the counts the client already drew
 // is refused, because it would repaint an older screen under newer output.
 //
-// A refusal starts a follow-up fetch, because a picture is also the only way a
-// viewer learns a pane's new grid: a reflow picture that a live frame made
-// stale would leave the viewer drawing at the old size for good, and every
-// later byte would land in the wrong grid. The fetch is taken after the
-// refusal, so its count covers every frame the client drew and it is accepted.
-// The stale rule stays exact, and no older repaint is ever delivered.
+// A refusal does not refetch. A picture is not the only carrier of a pane's
+// grid: the state lane carries the grid size on every snapshot, so a picture
+// that a live frame made stale costs the viewer only the repaint it would have
+// duplicated, never its size. A refetch would be refused again by the next
+// frame that lands in its reply window, so on a pane under sustained output it
+// would dial without bound and the resize would never land.
 //
 // A zero count is a pane that predates the field, or one that has not forwarded
 // a frame yet. Once the client has drawn a counted frame the pane provably
@@ -324,7 +324,6 @@ func (s *server) deliverPictureLocked(cl *client, m wire.Msg) {
 	counted := m.Seq > 0 || cl.delivered[id] > 0
 	if counted && pictured {
 		if m.Seq < cover || m.Seq < cl.delivered[id] {
-			s.ensureScreenLocked(cl, id)
 			return
 		}
 	}

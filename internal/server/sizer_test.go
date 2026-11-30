@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -49,6 +50,16 @@ type sizerDaemon struct {
 	// That is the window the pane's handler leaves open before the write.
 	taken   chan struct{}
 	release chan struct{}
+	// always publishes a line in every picture reply window, the way a pane
+	// under sustained output does: the snapshot is taken, then the line is
+	// written and broadcast, then the older picture is written.
+	always bool
+	// conns counts the connections the daemon accepted, so a test can prove a
+	// refusal does not dial it without bound.
+	conns int
+	// srv is the server the daemon broadcasts a window publish through. The
+	// fixture sets it after the daemon is built.
+	srv *server
 }
 
 func newSizerDaemon(t *testing.T, st *session.State, id string) *sizerDaemon {
@@ -81,6 +92,9 @@ func newSizerDaemon(t *testing.T, st *session.State, id string) *sizerDaemon {
 // screen answers with a grid of that size, and anything else gets a good reply.
 func (d *sizerDaemon) serve(c net.Conn) {
 	defer func() { _ = c.Close() }()
+	d.mu.Lock()
+	d.conns++
+	d.mu.Unlock()
 	for {
 		m, err := wire.ReadMsg(c)
 		if err != nil {
@@ -143,7 +157,20 @@ func (d *sizerDaemon) answerScreen(c net.Conn, m wire.Msg, plain bool) (drop boo
 	if d.legacy {
 		seq = 0
 	}
+	always := d.always
+	var line []byte
+	if always {
+		// The reply window: the snapshot is taken, then the pane writes a
+		// line to its terminal and forwards it, then the older picture goes.
+		line = []byte(fmt.Sprintf("x%d\r\n", d.published+1))
+		d.termLocked().Write(line)
+		d.termLocked().Flush()
+		d.published++
+	}
 	d.mu.Unlock()
+	if always && d.srv != nil {
+		d.srv.broadcastBytes(wire.Msg{Type: "bytes", Target: d.id, Seq: seq + 1, Data: line})
+	}
 	if taken != nil {
 		taken <- struct{}{}
 		<-release
@@ -208,15 +235,6 @@ func (d *sizerDaemon) holdNextScreen() (taken <-chan struct{}, release func()) {
 	return takenCh, func() { close(releaseCh) }
 }
 
-// setSize makes the daemon's terminal the given size, the way a reflow leaves
-// it, and records the resize it took.
-func (d *sizerDaemon) setSize(cols, rows int) {
-	d.mu.Lock()
-	d.cols, d.rows = cols, rows
-	d.sizes = append(d.sizes, [2]int{cols, rows})
-	d.mu.Unlock()
-}
-
 // stop closes the daemon's listener, so a test can put a fresh process on the
 // same socket.
 func (d *sizerDaemon) stop() {
@@ -226,6 +244,33 @@ func (d *sizerDaemon) stop() {
 	if ln != nil {
 		_ = ln.Close()
 	}
+}
+
+// setAlways makes the daemon publish a line in every picture reply window.
+func (d *sizerDaemon) setAlways(on bool) {
+	d.mu.Lock()
+	d.always = on
+	d.mu.Unlock()
+}
+
+// dials reports how many connections the daemon has accepted.
+func (d *sizerDaemon) dials() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.conns
+}
+
+// lines reports the daemon's terminal text, top to bottom, at its own size.
+func (d *sizerDaemon) lines() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	term := d.termLocked()
+	_, h := term.Grid().Size()
+	out := make([]string, h)
+	for y := range out {
+		out[y] = term.Grid().Text(y)
+	}
+	return out
 }
 
 // setLegacy makes the daemon answer like a pane that predates the publish
@@ -288,7 +333,7 @@ func newSizerFixture(t *testing.T, name string) *sizerFixture {
 	f := &sizerFixture{s: railServer(st), a: a, b: b, demons: map[string]*sizerDaemon{}}
 	f.s.reflowSettle = 10 * time.Millisecond
 	for _, id := range []string{a, b} {
-		f.demons[id] = newSizerDaemon(t, st, id)
+		f.newDaemon(t, id)
 		if err := f.s.ensurePane(id); err != nil {
 			t.Fatalf("ensurePane %s: %v", id, err)
 		}
@@ -330,6 +375,17 @@ func (f *sizerFixture) output(t *testing.T, id string, frames [][]byte) {
 		seq := d.write(data)
 		f.s.broadcastBytes(wire.Msg{Type: "bytes", Target: id, Seq: seq, Data: data})
 	}
+}
+
+// newDaemon starts a fake daemon behind a pane and wires it to the fixture's
+// server, so a pane that publishes from inside a reply window can broadcast the
+// frame the way the real pane does.
+func (f *sizerFixture) newDaemon(t *testing.T, id string) *sizerDaemon {
+	t.Helper()
+	d := newSizerDaemon(t, f.s.st, id)
+	d.srv = f.s
+	f.demons[id] = d
+	return d
 }
 
 // servedConn is the server side of a client conn. The serve loop closes it as

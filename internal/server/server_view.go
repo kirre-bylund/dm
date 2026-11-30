@@ -163,6 +163,7 @@ func (s *server) snapshotLocked() *wire.Snapshot {
 		}
 		if ps := s.st.Panes[id]; ps != nil {
 			info.Name = ps.Name
+			info.Cols, info.Rows = ps.Cols, ps.Rows
 			if ps.Restarted {
 				info.Restart = true
 			}

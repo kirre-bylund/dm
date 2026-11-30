@@ -174,8 +174,15 @@ type PaneInfo struct {
 	Title   string      `json:"title,omitempty"`
 	Name    string      `json:"name,omitempty"`
 	Rect    layout.Rect `json:"rect"`
-	Dead    bool        `json:"dead,omitempty"`
-	Restart bool        `json:"restart,omitempty"`
+	// Cols and Rows are the pane's grid in cells: the size its bytes are
+	// encoded for. A sizing client's claim moves them without moving Rect, and
+	// a reflow moves them, so a viewer sizes its terminal from these and never
+	// from a picture. Zero means no grid is known, and a reader falls back to
+	// Rect.
+	Cols    int  `json:"cols,omitempty"`
+	Rows    int  `json:"rows,omitempty"`
+	Dead    bool `json:"dead,omitempty"`
+	Restart bool `json:"restart,omitempty"`
 	// Alt is true when the pane's program is on the alternate screen, so the
 	// terminal has no scrollback for it and the wheel belongs to the program.
 	Alt bool `json:"alt,omitempty"`

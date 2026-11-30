@@ -419,3 +419,76 @@ func TestFreshSnapshotForgetsAnUnlistedPane(t *testing.T) {
 		t.Fatalf("the viewer dialed %d times, want 2", n)
 	}
 }
+
+// waitPaneSize polls until the viewer's terminal for a pane is the given grid.
+func waitPaneSize(t *testing.T, v *Viewer, id string, cols, rows int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	var last *vt.Snapshot
+	for time.Now().Before(deadline) {
+		last = v.PaneScreen(id)
+		if last != nil && last.Cols == cols && last.Rows == rows {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if last == nil {
+		t.Fatalf("pane %s has no screen, want %dx%d", id, cols, rows)
+	}
+	t.Fatalf("pane %s is %dx%d, want %dx%d", id, last.Cols, last.Rows, cols, rows)
+}
+
+// TestStateLaneSizesTheTerminal proves a pane's grid is the state lane's: a
+// picture of an older grid must not shrink a terminal the snapshot already
+// sized, and a snapshot that moves the grid must resize it with no picture at
+// all. This is what lets the server refuse a stale picture instead of dialling
+// the pane again.
+func TestStateLaneSizesTheTerminal(t *testing.T) {
+	t.Parallel()
+	f := &fakeSession{t: t}
+	gate := make(chan struct{})
+	screenSeen := make(chan struct{}, 1)
+	f.scripts = []func(net.Conn){func(c net.Conn) {
+		if _, ok := readAttach(t, c); !ok {
+			return
+		}
+		snap := testSnapshot(1, "w1p1")
+		snap.Panes[0].Cols, snap.Panes[0].Rows = 30, 5
+		writeFrames(c,
+			wire.Msg{Type: "snapshot", Snap: snap},
+			wire.Msg{Type: "screen", Target: "w1p1", VTSnap: testScreen("AB")},
+		)
+		<-gate
+		grown := testSnapshot(1, "w1p1")
+		grown.Panes[0].Cols, grown.Panes[0].Rows = 40, 6
+		writeFrames(c, wire.Msg{Type: "snapshot", Snap: grown})
+		_, _ = wire.ReadMsg(c)
+	}}
+	v, err := New(Config{Dial: f.dial, OnEvent: func(ev Event) error {
+		if ev.Type == EventScreen {
+			select {
+			case screenSeen <- struct{}{}:
+			default:
+			}
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatalf("viewer.New: %v", err)
+	}
+	stop := runIn(t, v)
+	defer stop()
+	select {
+	case <-screenSeen:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the pane's screen never reached the viewer")
+	}
+	// The screen is 20x3 and the state lane says 30x5: the state lane wins.
+	waitPaneSize(t, v, "w1p1", 30, 5)
+	if got := v.PaneText("w1p1"); len(got) == 0 || got[0] != "AB" {
+		t.Fatalf("the pane text = %v, want the picture's AB", got)
+	}
+	close(gate)
+	// A snapshot moves the grid with no picture after it.
+	waitPaneSize(t, v, "w1p1", 40, 6)
+}

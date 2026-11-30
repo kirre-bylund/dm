@@ -1,11 +1,14 @@
 package server
 
 import (
+	"context"
+	"net"
 	"testing"
 	"time"
 
 	"dm/internal/layout"
 	"dm/internal/session"
+	"dm/internal/viewer"
 	"dm/internal/vt"
 	"dm/internal/wire"
 )
@@ -50,7 +53,7 @@ func newScopeFixture(t *testing.T, name string) (*sizerFixture, []string) {
 	f.s.mu.Unlock()
 
 	for _, id := range []string{near, far} {
-		f.demons[id] = newSizerDaemon(t, st, id)
+		f.newDaemon(t, id)
 		if err := f.s.ensurePane(id); err != nil {
 			t.Fatalf("ensurePane %s: %v", id, err)
 		}
@@ -68,7 +71,7 @@ func (f *sizerFixture) addPane(t *testing.T) string {
 	f.s.st.Panes[id] = &session.PaneState{}
 	layout.SplitLeaf(win.Root, f.b, "right", id, 0)
 	f.s.mu.Unlock()
-	f.demons[id] = newSizerDaemon(t, f.s.st, id)
+	f.newDaemon(t, id)
 	if err := f.s.ensurePane(id); err != nil {
 		t.Fatalf("ensurePane %s: %v", id, err)
 	}
@@ -241,6 +244,20 @@ func waitTaken(t *testing.T, taken <-chan struct{}) {
 	}
 }
 
+// waitSubscribed blocks until the real viewer has taken the session snapshot
+// and a picture of the pane, so a test starts from a known state.
+func waitSubscribed(t *testing.T, v *viewer.Viewer, id string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if v.Snapshot() != nil && v.PaneScreen(id) != nil {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("the viewer never took a picture of %s", id)
+}
+
 // TestViewerSubscribeCoversEveryWindow: a viewer's attach picture is every pane
 // in the session, the non-active window's included; the sizing client keeps
 // the active window's panes.
@@ -398,12 +415,12 @@ func TestViewerBroadcastScreenKeepsGapOutput(t *testing.T) {
 	<-done
 
 	// The viewer's own picture already carries "before", and the held picture
-	// is older than the "gap" frame, so it is refused. The refusal fetches a
-	// newer picture, which carries the gap line: the viewer keeps the line
-	// once and the stale repaint never lands.
+	// is older than the "gap" frame, so it is refused and nothing refetches
+	// it: the grid is the state lane's business, so a refused repaint costs
+	// nothing and the live line stands.
 	lane := drainLane(t, viewer, f.a, view, 300*time.Millisecond)
-	if len(lane) == 0 || lane[0] != "bytes" {
-		t.Fatalf("the broadcast gap lane = %v, want the live line first", lane)
+	if len(lane) != 1 || lane[0] != "bytes" {
+		t.Fatalf("the broadcast gap lane = %v, want the live line only", lane)
 	}
 	for i, want := range []string{"before", "gap"} {
 		if got := view.row(i); got != want {
@@ -571,7 +588,7 @@ func TestViewerPaneRestartRedrawsFromZero(t *testing.T) {
 	delete(f.s.panes, f.a)
 	f.s.mu.Unlock()
 	f.demons[f.a].stop()
-	f.demons[f.a] = newSizerDaemon(t, f.s.st, f.a)
+	f.newDaemon(t, f.a)
 	if err := f.s.ensurePane(f.a); err != nil {
 		t.Fatalf("ensurePane %s: %v", f.a, err)
 	}
@@ -600,63 +617,78 @@ func TestViewerPaneRestartRedrawsFromZero(t *testing.T) {
 	t.Logf("pane restart: fresh picture, then %v", lane)
 }
 
-// TestViewerRefusedPictureRefetchesGrid is D1: a reflow picture is taken at the
-// pane's new grid, a live frame lands before the reply, and the reply is older
-// than that frame, so it is refused. The refusal must fetch a newer picture,
-// or the viewer keeps the old width while the pane draws at the new one. The
-// viewer's terminal must end at the pane's new size, with the line once.
-func TestViewerRefusedPictureRefetchesGrid(t *testing.T) {
+// TestViewerGridComesFromStateLane proves E1 with the reviewer's shape: a pane
+// publishes a line in every picture reply window, the sizing client claims a
+// new size, and the viewer must end at the pane's grid with the server's pane
+// dials bounded. The viewer is the real internal/viewer, not a mirror of it, so
+// the terminal and the text are the consumer's own.
+func TestViewerGridComesFromStateLane(t *testing.T) {
 	t.Parallel()
-	f := newSizerFixture(t, "viewerrefetch")
-	f.settleFixtureClient(t)
-	viewer := f.viewer(t, 200, 60, false)
-	viewer.waitSnapshot(t)
-	f.waitClients(t, 2)
-	view := newPaneView()
-	readLane(t, viewer, f.a, view, func(lane []string) bool { return len(lane) == 1 })
-	drainLane(t, viewer, f.a, view, 150*time.Millisecond)
+	f := newSizerFixture(t, "viewergrid")
+	tui := f.settleFixtureClient(t)
+	id := f.addPane(t)
 
-	cols0, rows0 := f.demons[f.a].size()
-	gotCols, gotRows := view.size()
-	if gotCols != cols0 || gotRows != rows0 {
-		t.Fatalf("the viewer's grid is %dx%d, the pane %dx%d", gotCols, gotRows, cols0, rows0)
+	// A real viewer subscribes through the server's own serve loop.
+	srv, cli := net.Pipe()
+	go f.s.serve(srv)
+	ctx, cancel := context.WithCancel(context.Background())
+	v, err := viewer.New(viewer.Config{Dial: func() (net.Conn, error) { return cli, nil }})
+	if err != nil {
+		t.Fatalf("viewer.New: %v", err)
 	}
-
-	// The pane reflows to a new grid. A layout picture is taken there, and a
-	// live frame lands before the reply, so the picture is older than what
-	// the viewer already drew.
-	newCols, newRows := cols0+5, rows0+2
-	f.demons[f.a].setSize(newCols, newRows)
-	taken, release := f.demons[f.a].holdNextScreen()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		f.s.broadcastScreens([]string{f.a})
-	}()
-	waitTaken(t, taken)
-	f.output(t, f.a, [][]byte{[]byte("live\r\n")})
-	release()
-	<-done
-
-	// The refused picture must be followed by a fetch whose count covers the
-	// live frame. That picture carries the pane's new grid.
-	lane := readLane(t, viewer, f.a, view, func(lane []string) bool {
-		cols, rows := view.size()
-		return cols == newCols && rows == newRows
+	done := make(chan error, 1)
+	go func() { done <- v.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		_ = cli.Close()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("the viewer did not stop")
+		}
 	})
-	if len(lane) == 0 || lane[len(lane)-1] != "screen" {
-		t.Fatalf("the refetch lane = %v, want the follow-up picture", lane)
+	waitSubscribed(t, v, id)
+	f.waitClients(t, 2)
+
+	d := f.demons[id]
+	if screen := v.PaneScreen(id); screen == nil || screen.Cols < 1 || screen.Rows < 1 {
+		t.Fatalf("the viewer has no picture of %s to start from", id)
 	}
-	if cols, rows := view.size(); cols != newCols || rows != newRows {
-		t.Fatalf("the viewer's grid is %dx%d, want the pane's new %dx%d", cols, rows, newCols, newRows)
+
+	// The pane publishes a line in every picture reply window, and the sizing
+	// client claims a new size. The claim moves the pane's grid; the state lane
+	// is what must carry it to the viewer.
+	d.setAlways(true)
+	before := d.dials()
+	tui.send(t, wire.Msg{Type: "resize", Target: id, Cols: 94, Rows: 24})
+	time.Sleep(400 * time.Millisecond)
+	d.setAlways(false)
+	dials := d.dials() - before
+
+	pcols, prows := d.size()
+	screen := v.PaneScreen(id)
+	vcols, vrows := screen.Cols, screen.Rows
+	t.Logf("400ms under sustained output: %d pane dials, viewer %dx%d, pane %dx%d",
+		dials, vcols, vrows, pcols, prows)
+
+	if dials > 20 {
+		t.Fatalf("%d pane dials in 400ms: a refused picture dialled the pane without bound", dials)
 	}
-	if got := view.row(0); got != "live" {
-		t.Fatalf("the viewer's first row = %q, want the line once", got)
+	if vcols != pcols || vrows != prows {
+		t.Fatalf("the viewer ends at %dx%d, the pane at %dx%d: the state lane did not size it",
+			vcols, vrows, pcols, prows)
 	}
-	if got := view.row(1); got != "" {
-		t.Fatalf("the viewer's second row = %q: the line was drawn twice", got)
+	// Each line the reply windows published is drawn once: the viewer's text
+	// is the pane's text, line for line.
+	got, want := v.PaneText(id), d.lines()
+	if len(got) != len(want) {
+		t.Fatalf("the viewer has %d lines, the pane %d", len(got), len(want))
 	}
-	t.Logf("refused picture refetched: grid %dx%d, lane %v", newCols, newRows, lane)
+	for y := range want {
+		if got[y] != want[y] {
+			t.Fatalf("line %d reads %q to the viewer and %q to the pane", y, got[y], want[y])
+		}
+	}
 }
 
 // TestViewerSpendsLiveFrameThePictureCovers is D2: a frame the viewer's picture
