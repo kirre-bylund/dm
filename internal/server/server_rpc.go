@@ -215,9 +215,18 @@ func (s *server) handleReq(cl *client, m wire.Msg) {
 		}, nil)
 
 	case "replay":
-		// The pane's history ring, on demand. Attach no longer pushes it.
-		rp := readPaneReplay(s.st, m.Target)
+		// The pane's history ring, on demand. Attach no longer pushes it. An
+		// offset in the request asks for the ring from that byte, so the pane
+		// answers with the tail and names the range it returned. A nil offset
+		// asks for the whole ring, unchanged.
+		rp := readPaneReplayAt(s.st, m.Target, m.Offset)
 		if !rp.ok {
+			if rp.err != "" {
+				// The pane refused the offset: one line naming the range its
+				// ring holds, forwarded as the action's failure.
+				s.reply(cl, m, nil, errors.New(rp.err))
+				return
+			}
 			s.reply(cl, m, nil, fmt.Errorf("no pane %q", m.Target))
 			return
 		}
@@ -229,8 +238,8 @@ func (s *server) handleReq(cl *client, m wire.Msg) {
 		// The ring is one picture: it may exceed the output bound, and a ring
 		// the wire cannot carry answers an error. A dropped ring with an OK
 		// reply is what left `dm history` silent.
-		s.sendPicture(cl, wire.Msg{Type: "replay", Target: m.Target, Data: rp.data, St: &rp.st},
-			m, map[string]any{"pane": m.Target})
+		s.sendPicture(cl, wire.Msg{Type: "replay", Target: m.Target, Data: rp.data,
+			St: &rp.st, Range: rp.rng}, m, map[string]any{"pane": m.Target})
 
 	case "status":
 		s.mu.Lock()

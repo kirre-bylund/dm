@@ -1161,8 +1161,12 @@ func (s *server) resyncClient(cl *client) {
 }
 
 type paneReplay struct {
-	data  []byte
-	st    wire.Status
+	data []byte
+	st   wire.Status
+	// rng is the slice of the ring the pane returned, nil for a whole-ring
+	// request. err is the pane's refusal, one line naming the range it holds.
+	rng   *wire.ReplayRange
+	err   string
 	title string
 	// sessionFile and sessionID are the pane's OSC 7502 report, so a server
 	// that adopts a running pane learns the session its agent is writing.
@@ -1175,6 +1179,12 @@ type paneReplay struct {
 }
 
 func readPaneReplay(st *session.State, id string) paneReplay {
+	return readPaneReplayAt(st, id, nil)
+}
+
+// readPaneReplayAt asks a pane for its ring from a byte offset. A nil offset
+// asks for the whole ring, the reply readPaneReplay has always made.
+func readPaneReplayAt(st *session.State, id string, offset *int) paneReplay {
 	var rp paneReplay
 	c, err := net.DialTimeout("unix", st.PaneSock(id), time.Second)
 	if err != nil {
@@ -1182,7 +1192,8 @@ func readPaneReplay(st *session.State, id string) paneReplay {
 	}
 	defer func() { _ = c.Close() }()
 	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if err := wire.WriteMsg(c, wire.Msg{Type: "req", Action: "replay", ID: 1}); err != nil {
+	req := wire.Msg{Type: "req", Action: "replay", ID: 1, Offset: offset}
+	if err := wire.WriteMsg(c, req); err != nil {
 		return rp
 	}
 	// A pane broadcasts bytes, status and cwd while the request is in flight.
@@ -1191,6 +1202,12 @@ func readPaneReplay(st *session.State, id string) paneReplay {
 	for {
 		m, err := wire.ReadMsg(c)
 		if err != nil {
+			return rp
+		}
+		if m.Type == "resp" {
+			// The pane refused the offset. Its line is the answer to the
+			// request, and the server forwards it as the action's failure.
+			rp.err = m.Error
 			return rp
 		}
 		if m.Type != "replay" {
@@ -1209,6 +1226,7 @@ func readPaneReplay(st *session.State, id string) paneReplay {
 		}
 		_ = json.Unmarshal(m.Res, &extra)
 		rp.data, rp.alt, rp.mouse, rp.paste, rp.ok = m.Data, extra.Alt, extra.Mouse, extra.Paste, true
+		rp.rng = m.Range
 		rp.title = extra.Title
 		rp.sessionFile, rp.sessionID = extra.SessionFile, extra.SessionID
 		return rp

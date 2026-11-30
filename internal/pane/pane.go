@@ -1594,15 +1594,21 @@ func (p *paneProc) serve(c net.Conn) {
 			})})
 		case "replay":
 			p.mu.Lock()
-			data := p.ring.Bytes()
+			data, rng, refuse := p.replayLocked(m.Offset)
 			st := p.st
 			dead := p.dead
 			title := p.scrub.redactText(p.vt.Title())
 			sessionFile, sessionID := p.sessionFile, p.sessionID
 			alt, mouse, paste := modeInfo(p.vt.Grid().Modes())
 			p.mu.Unlock()
+			if refuse != "" {
+				// One line naming the range the ring holds. The server forwards
+				// it as the action's failure.
+				_ = sc.send(wire.Msg{Type: "resp", ID: m.ID, Error: refuse})
+				continue
+			}
 			_ = sc.send(wire.Msg{
-				Type: "replay", Data: data, St: &st,
+				Type: "replay", Data: data, St: &st, Range: rng,
 				Res: jsonRaw(map[string]any{
 					"title": title, "dead": dead, "alt": alt, "mouse": mouse, "paste": paste,
 					"sessionFile": sessionFile, "sessionID": sessionID,
