@@ -224,10 +224,11 @@ func TestReplayCopyOutlivesTheRing(t *testing.T) {
 	}
 }
 
-// TestReplayWhileTheRingTrims runs a replay against a ring that keeps trimming
-// under it. Under -race it proves the copy takes the pane's lock, so a replay
-// never reads a half-written ring.
-func TestReplayWhileTheRingTrims(t *testing.T) {
+// TestReplayLockedIsStableUnderTrim calls replayLocked while another goroutine
+// publishes under the pane's lock. It pins the arithmetic of a replay taken
+// against a ring that keeps trimming; the lock itself is the caller's, so the
+// socket test below is what guards it.
+func TestReplayLockedIsStableUnderTrim(t *testing.T) {
 	t.Parallel()
 	p := &paneProc{
 		id: "w1p1", vt: vt.NewTerm(80, 24), ring: NewRing(ringMin),
@@ -266,6 +267,81 @@ func TestReplayWhileTheRingTrims(t *testing.T) {
 		if rng == nil || rng.Offset != oldest || rng.Bytes != len(data) || rng.Clamped {
 			t.Fatalf("replay %d range = %+v with %d bytes, want offset %d unclamped",
 				i, rng, len(data), oldest)
+		}
+	}
+
+	close(stop)
+	wg.Wait()
+}
+
+// TestReplayOffsetAtTheNewestByteIsAnEmptyTail pins the documented boundary:
+// the offset equal to produced is the end of the stream, so the reply is an
+// empty tail naming that offset, not a refusal.
+func TestReplayOffsetAtTheNewestByteIsAnEmptyTail(t *testing.T) {
+	t.Parallel()
+	stream := ringStream(t, 3*ringDefault)
+	_, cli, msgs := replayPane(t, stream)
+
+	offset := len(stream)
+	reply := replayRequest(t, cli, msgs, &offset)
+	if reply.Type != "replay" {
+		t.Fatalf("offset at the newest byte was refused: %q", reply.Error)
+	}
+	if len(reply.Data) != 0 {
+		t.Fatalf("offset at the newest byte carried %d bytes, want none", len(reply.Data))
+	}
+	if reply.Range == nil || reply.Range.Offset != offset || reply.Range.Bytes != 0 || reply.Range.Clamped {
+		t.Fatalf("offset at the newest byte range = %+v, want {offset %d, 0, unclamped}",
+			reply.Range, offset)
+	}
+}
+
+// TestReplayOverTheSocketWhileTheRingTrims drives the replay through serve, so
+// the lock in the replay case is what guards the copy. A ring that keeps
+// trimming under the socket reports a data race without it.
+func TestReplayOverTheSocketWhileTheRingTrims(t *testing.T) {
+	t.Parallel()
+	stream := ringStream(t, 2*ringDefault)
+	p, cli, msgs := replayPane(t, stream)
+
+	// A picture subscriber is skipped by the bytes broadcast, so a tight
+	// publisher cannot fill this test's queue and evict its connection.
+	paneRequest(t, cli, msgs, wire.Msg{Type: "req", Action: "screen-sub", ID: 1})
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		chunk := bytes.Repeat([]byte("t"), 4093)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			p.mu.Lock()
+			p.publishLocked(chunk)
+			p.mu.Unlock()
+		}
+	}()
+
+	// Offset 0 is older than the oldest retained byte after every publish, so
+	// each answer is the full ring, clamped, read off the socket while the
+	// publisher writes.
+	zero := 0
+	for i := 0; i < 50; i++ {
+		reply := replayRequest(t, cli, msgs, &zero)
+		if reply.Type != "replay" {
+			t.Fatalf("replay %d was refused: %q", i, reply.Error)
+		}
+		if reply.Range == nil || !reply.Range.Clamped || reply.Range.Bytes != ringDefault {
+			t.Fatalf("replay %d range = %+v, want the clamped %d byte ring",
+				i, reply.Range, ringDefault)
+		}
+		if len(reply.Data) != reply.Range.Bytes {
+			t.Fatalf("replay %d carried %d bytes, range says %d",
+				i, len(reply.Data), reply.Range.Bytes)
 		}
 	}
 
