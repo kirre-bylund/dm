@@ -104,6 +104,14 @@ type Msg struct {
 	// Data stays the replay action's raw ring, while a screen reply carries
 	// the snapshot. The server passes it through untouched.
 	VTSnap *vt.Snapshot `json:"vtsnap,omitempty"`
+	// Seq is the pane's publish count. A bytes frame carries the count after
+	// its own forward; a picture carries the count it had when it was taken,
+	// under the same lock, so the two are comparable. A receiver may drop a
+	// byte only when its Seq is at or before the picture's: then the picture
+	// was taken after the pane wrote the byte to its VT and already carries
+	// it. A byte after the picture's Seq is live and must be delivered. Zero
+	// is a pane that predates the field, where nothing is provable.
+	Seq uint64 `json:"seq,omitempty"`
 	// Range rides a replay reply: the slice of the pane's ring the frame
 	// carries. It is nil when the request asked for the whole ring, so that
 	// reply stays the frame it always was.
@@ -166,8 +174,15 @@ type PaneInfo struct {
 	Title   string      `json:"title,omitempty"`
 	Name    string      `json:"name,omitempty"`
 	Rect    layout.Rect `json:"rect"`
-	Dead    bool        `json:"dead,omitempty"`
-	Restart bool        `json:"restart,omitempty"`
+	// Cols and Rows are the pane's grid in cells: the size its bytes are
+	// encoded for. A sizing client's claim moves them without moving Rect, and
+	// a reflow moves them, so a viewer sizes its terminal from these and never
+	// from a picture. Zero means no grid is known, and a reader falls back to
+	// Rect.
+	Cols    int  `json:"cols,omitempty"`
+	Rows    int  `json:"rows,omitempty"`
+	Dead    bool `json:"dead,omitempty"`
+	Restart bool `json:"restart,omitempty"`
 	// Alt is true when the pane's program is on the alternate screen, so the
 	// terminal has no scrollback for it and the wheel belongs to the program.
 	Alt bool `json:"alt,omitempty"`

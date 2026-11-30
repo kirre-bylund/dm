@@ -119,4 +119,9 @@ func (s *server) claimPaneSize(cl *client, m wire.Msg) {
 	// syncSizes sends a resize only to the pane whose size moved, so a claim
 	// never touches a sibling's pty.
 	s.syncSizes()
+	// The claim moved the pane's grid. A viewer never resizes a terminal on
+	// its own, so it learns the new size from the state lane: without this
+	// snapshot the picture would be the only carrier, and a picture the server
+	// refuses as stale would leave the viewer at the old width.
+	s.pushSnapshot()
 }

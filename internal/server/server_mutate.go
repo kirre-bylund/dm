@@ -365,8 +365,13 @@ func (s *server) resync() {
 	// replay the rings as history.
 	s.mu.Lock()
 	ids := layout.AllPanes(s.st.ActiveWindow().Root)
+	all := s.sessionPaneIDsLocked()
 	s.mu.Unlock()
 	s.broadcastScreens(ids)
+	// A viewer subscribes to the whole session. A quiet pane in another window
+	// gets no byte to trigger a fetch, so the resync pictures it too, while the
+	// sizing client keeps the active window's burst.
+	s.broadcastViewerScreens(panesOutside(all, ids))
 	for _, id := range ids {
 		rp := readPaneReplay(s.st, id)
 		if !rp.ok {

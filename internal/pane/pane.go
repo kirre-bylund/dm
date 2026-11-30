@@ -100,6 +100,18 @@ type paneProc struct {
 	anchorSet bool
 	echo      []byte
 
+	// published counts the output frames the pane has forwarded. A bytes frame
+	// carries the count after its own forward, and a picture carries the count
+	// it was taken at, under mu with the snapshot. The pair is the lane's
+	// boundary: a picture carries every frame at or before its count, and no
+	// frame after it. Guarded by mu.
+	published uint64
+	// beforeScreenReply runs after a picture and its count are taken and
+	// before the reply is written, the window the marshal leaves open. Tests
+	// publish there; nil in production. Set once before the serve loop runs,
+	// read-only afterwards.
+	beforeScreenReply func()
+
 	// waiter is the pane's one in-flight wait action, nil when none runs. A
 	// second wait request is refused until it ends. Guarded by mu.
 	waiter *waitReq
@@ -1008,7 +1020,8 @@ func (p *paneProc) publishLocked(b []byte) {
 	p.vt.Write(b)
 	p.ring.Write(b)
 	p.produced += int64(len(b))
-	p.broadcastLocked(wire.Msg{Type: "bytes", Data: b})
+	p.published++
+	p.broadcastLocked(wire.Msg{Type: "bytes", Seq: p.published, Data: b})
 	p.schedulePicsLocked()
 	p.armFlushLocked()
 	m := p.vt.Grid().Modes()
@@ -1034,6 +1047,14 @@ func (p *paneProc) publishLocked(b []byte) {
 	}
 }
 
+// screenReplyWindow runs the test's publish seam, if one is set: the moment
+// after a picture and its count are taken and before the reply is written.
+func (p *paneProc) screenReplyWindow() {
+	if p.beforeScreenReply != nil {
+		p.beforeScreenReply()
+	}
+}
+
 // scrubPaintedLocked redacts what the pane already shows. The ring is every
 // read-back and the scrollback's only copy, and the grid is the pane's
 // picture; a switch-off reveal wrote the value into both, and the stream stage
@@ -1056,7 +1077,7 @@ func (p *paneProc) scrubPaintedLocked() {
 	// picture and in the snapshot the clients restore.
 	p.vt.Flush()
 	p.vt.Scrub(values)
-	p.broadcastLocked(wire.Msg{Type: "scrub", Target: p.id, VTSnap: p.vt.Snapshot()})
+	p.broadcastLocked(wire.Msg{Type: "scrub", Target: p.id, Seq: p.published, VTSnap: p.vt.Snapshot()})
 }
 
 // armFlushLocked restarts the quiet timer. The caller holds p.mu. A timer that
@@ -1141,9 +1162,10 @@ func (p *paneProc) pushPics() {
 	}
 	p.vt.Flush()
 	snap := p.vt.Snapshot()
+	seq := p.published
 	alt, mouse, paste := modeInfo(p.vt.Grid().Modes())
 	p.mu.Unlock()
-	m := wire.Msg{Type: "screen", VTSnap: snap, Res: modeRes(alt, mouse, paste)}
+	m := wire.Msg{Type: "screen", Seq: seq, VTSnap: snap, Res: modeRes(alt, mouse, paste)}
 	for _, sc := range subs {
 		_ = sc.sendPic(m)
 	}
@@ -1532,10 +1554,16 @@ func (p *paneProc) serve(c net.Conn) {
 			})
 		case "screen":
 			p.mu.Lock()
+			// A cluster the parser still holds was forwarded already, so it
+			// belongs on the picture: a receiver may drop every frame the
+			// picture's count covers, and a pending cluster would be lost.
+			p.vt.Flush()
 			snap := p.vt.Snapshot()
+			seq := p.published
 			alt, mouse, paste := modeInfo(p.vt.Grid().Modes())
 			p.mu.Unlock()
-			_ = sc.send(wire.Msg{Type: "screen", VTSnap: snap, Res: modeRes(alt, mouse, paste)})
+			p.screenReplyWindow()
+			_ = sc.send(wire.Msg{Type: "screen", Seq: seq, VTSnap: snap, Res: modeRes(alt, mouse, paste)})
 		case "reflow":
 			if m.Cols < 2 || m.Rows < 2 {
 				continue
@@ -1546,7 +1574,9 @@ func (p *paneProc) serve(c net.Conn) {
 			// the last width change, and broadcasts the answer to the clients.
 			// No output is replayed, so the screen is what the app painted and
 			// no scrollback ever returns to it.
+			p.vt.Flush()
 			snap := p.vt.Snapshot()
+			seq := p.published
 			alt, mouse, paste := modeInfo(p.vt.Grid().Modes())
 			// A reflow takes the in-flight wait's mark path away: the fallback
 			// poll takes over, and there an empty child sample alone ends the
@@ -1561,7 +1591,8 @@ func (p *paneProc) serve(c net.Conn) {
 			if demoted != nil {
 				go p.pollWaitChildren(demoted)
 			}
-			_ = sc.send(wire.Msg{Type: "screen", VTSnap: snap, Res: modeRes(alt, mouse, paste)})
+			p.screenReplyWindow()
+			_ = sc.send(wire.Msg{Type: "screen", Seq: seq, VTSnap: snap, Res: modeRes(alt, mouse, paste)})
 		case "screen-sub":
 			// A renderer that wants pictures, not bytes. It takes the pane's
 			// visible screen now, and a coalesced one after every burst of
@@ -1574,8 +1605,9 @@ func (p *paneProc) serve(c net.Conn) {
 			// so flush it the way the quiet timer would.
 			p.vt.Flush()
 			snap := p.vt.Snapshot()
+			seq := p.published
 			alt, mouse, paste := modeInfo(p.vt.Grid().Modes())
-			_ = sc.send(wire.Msg{Type: "screen", VTSnap: snap, Res: modeRes(alt, mouse, paste)})
+			_ = sc.send(wire.Msg{Type: "screen", Seq: seq, VTSnap: snap, Res: modeRes(alt, mouse, paste)})
 			_ = sc.send(wire.Msg{Type: "resp", ID: m.ID, OK: true})
 			p.mu.Unlock()
 		case "yank":

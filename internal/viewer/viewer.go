@@ -8,8 +8,10 @@
 //
 // The viewer holds the state lane (the snapshot, replaced by every snapshot
 // frame) and one internal/vt terminal per pane, fed by the pane lane: the screen
-// frame that starts a pane, then its live bytes in order. A caller reads a
-// pane's screen through the viewer and owns no terminal.
+// frame that starts a pane, then its live bytes in order. The state lane owns a
+// pane's grid size; the pane lane never resizes a terminal, so a screen the
+// server refuses as stale cannot leave a pane at the old width. A caller reads
+// a pane's screen through the viewer and owns no terminal.
 //
 // A close frame or a dropped socket is a reconnect, not an exit. The viewer
 // dials again, attaches again and takes the fresh snapshot and screens the
@@ -236,12 +238,31 @@ func (v *Viewer) frame(m wire.Msg) error {
 	return nil
 }
 
-// snapshot replaces the state lane and drops the terminals of panes the session
-// no longer lists.
+// snapshot replaces the state lane, sizes a pane's terminal only when the grid
+// it reports moved, and drops the terminals of panes the session no longer
+// lists. The size lives here, not in the picture: a picture the server refuses
+// as stale would otherwise leave the pane drawing at the old width for good.
+//
+// The guard is not an optimisation of the grid call alone. A same-size grid
+// resize reallocates every line, and a session snapshot arrives on every state
+// change, so an unchanged grid is never touched: thirty panes would otherwise
+// cost thirty reallocations per snapshot.
 func (v *Viewer) snapshot(snap *wire.Snapshot) error {
 	live := livePanes(snap)
 	v.mu.Lock()
 	v.snap = snap
+	for _, p := range snap.Panes {
+		if p.Shelf || p.Cols < 1 || p.Rows < 1 {
+			continue
+		}
+		term := v.terms[p.ID]
+		if term == nil {
+			continue
+		}
+		if cols, rows := term.Grid().Size(); cols != p.Cols || rows != p.Rows {
+			term.Grid().Resize(p.Cols, p.Rows)
+		}
+	}
 	for id := range v.terms {
 		if !live[id] {
 			delete(v.terms, id)
@@ -252,14 +273,22 @@ func (v *Viewer) snapshot(snap *wire.Snapshot) error {
 }
 
 // screen restores a pane's starting state into its terminal. Bytes that arrived
-// before the first screen started the terminal at the pane's rectangle, and the
-// screen replaces it whole.
+// before the first screen started the terminal at the pane's grid from the
+// state lane, and the screen replaces the contents whole. The grid size stays
+// the state lane's: a picture taken before a claim is stale state, not a size
+// the viewer should take.
 func (v *Viewer) screen(m wire.Msg) error {
 	if m.Target == "" || m.VTSnap == nil {
 		return nil
 	}
 	v.mu.Lock()
-	err := v.termLocked(m.Target).Restore(m.VTSnap)
+	term := v.termLocked(m.Target)
+	err := term.Restore(m.VTSnap)
+	if cols, rows, ok := v.paneGridLocked(m.Target); ok {
+		if c, r := term.Grid().Size(); c != cols || r != rows {
+			term.Grid().Resize(cols, rows)
+		}
+	}
 	v.mu.Unlock()
 	if err != nil {
 		// A snapshot this build cannot read leaves the pane's picture at the
@@ -300,23 +329,39 @@ func (v *Viewer) emit(ev Event) error {
 	return nil
 }
 
-// termLocked returns a pane's terminal, made on first use. An unknown pane
-// starts at the conventional 80 by 24, and its screen replaces that whole.
-// The caller holds v.mu.
+// termLocked returns a pane's terminal, made on first use at the grid the state
+// lane reports. A pane with no reported grid falls back to its rectangle, and
+// an unknown pane to the conventional 80 by 24. The caller holds v.mu.
 func (v *Viewer) termLocked(id string) *vt.Term {
 	if term := v.terms[id]; term != nil {
 		return term
 	}
 	cols, rows := 80, 24
-	for _, p := range v.panesLocked() {
-		if p.ID == id && p.Rect.W > 0 && p.Rect.H > 0 {
-			cols, rows = p.Rect.W, p.Rect.H
-			break
+	if c, r, ok := v.paneGridLocked(id); ok {
+		cols, rows = c, r
+	} else {
+		for _, p := range v.panesLocked() {
+			if p.ID == id && p.Rect.W > 0 && p.Rect.H > 0 {
+				cols, rows = p.Rect.W, p.Rect.H
+				break
+			}
 		}
 	}
 	term := vt.NewTerm(cols, rows)
 	v.terms[id] = term
 	return term
+}
+
+// paneGridLocked returns the grid the state lane reports for a pane. A shelved
+// pane reports none: it has no window to draw it in. The caller holds v.mu.
+func (v *Viewer) paneGridLocked(id string) (cols, rows int, ok bool) {
+	for _, p := range v.panesLocked() {
+		if p.ID != id || p.Shelf || p.Cols <= 0 || p.Rows <= 0 {
+			continue
+		}
+		return p.Cols, p.Rows, true
+	}
+	return 0, 0, false
 }
 
 // panesLocked returns the panes the last snapshot lists. The caller holds v.mu.
