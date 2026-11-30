@@ -310,3 +310,112 @@ func TestNewNeedsADialer(t *testing.T) {
 		t.Fatal("New accepted a Config with no Dial")
 	}
 }
+
+// TestFreshSnapshotForgetsAnUnlistedPane proves the state lane owns the set of
+// terminals: a reconnect's snapshot that no longer lists a pane drops that
+// pane's terminal, so a caller cannot read a picture the session has stopped
+// sending. It breaks if a stale terminal outlives its pane and a reader keeps
+// showing a window that is gone.
+func TestFreshSnapshotForgetsAnUnlistedPane(t *testing.T) {
+	t.Parallel()
+	// Every frame the viewer reports, in order. The test waits on this channel
+	// instead of polling, so no assertion depends on how long a step takes.
+	events := make(chan Event, 16)
+	first, hold := make(chan struct{}), make(chan struct{})
+	f := &fakeSession{t: t}
+	f.scripts = []func(net.Conn){
+		func(c net.Conn) {
+			if _, ok := readAttach(t, c); !ok {
+				return
+			}
+			writeFrames(c,
+				wire.Msg{Type: "snapshot", Snap: testSnapshot(1, "w1p1", "w1p2")},
+				wire.Msg{Type: "screen", Target: "w1p1", VTSnap: testScreen("one")},
+				wire.Msg{Type: "screen", Target: "w1p2", VTSnap: testScreen("two")},
+			)
+			// Hold the connection until the test has read both screens, so the
+			// drop it asks for is the one it saw.
+			<-first
+		},
+		func(c net.Conn) {
+			if _, ok := readAttach(t, c); !ok {
+				return
+			}
+			writeFrames(c,
+				wire.Msg{Type: "snapshot", Snap: testSnapshot(1, "w1p1")},
+				wire.Msg{Type: "screen", Target: "w1p1", VTSnap: testScreen("again")},
+			)
+			_, _ = wire.ReadMsg(c)
+			<-hold
+		},
+	}
+	v, err := New(Config{
+		Dial:    f.dial,
+		Backoff: time.Millisecond,
+		OnEvent: func(ev Event) error {
+			events <- ev
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("viewer.New: %v", err)
+	}
+	stop := runIn(t, v)
+	defer func() {
+		close(hold)
+		stop()
+	}()
+
+	// waitEvent takes frames until one matches, and fails on a budget no
+	// correct viewer reaches.
+	waitEvent := func(want string, match func(Event) bool) Event {
+		t.Helper()
+		deadline := time.After(2 * time.Second)
+		for {
+			select {
+			case ev := <-events:
+				if match(ev) {
+					return ev
+				}
+			case <-deadline:
+				t.Fatalf("the viewer reported no %s within 2s", want)
+			}
+		}
+	}
+
+	// Both panes carry a screen from the first connection, so each has a
+	// terminal to lose.
+	waitEvent("screen for w1p2", func(ev Event) bool {
+		return ev.Type == EventScreen && ev.Pane == "w1p2"
+	})
+	if got := v.PaneText("w1p2"); len(got) == 0 || got[0] != "two" {
+		t.Fatalf("pane w1p2 shows %q, want its first screen %q", got, "two")
+	}
+	if got := v.PaneText("w1p1"); len(got) == 0 || got[0] != "one" {
+		t.Fatalf("pane w1p1 shows %q, want its first screen %q", got, "one")
+	}
+
+	// The socket goes. The viewer dials again and the fresh snapshot lists
+	// w1p1 alone, so w1p2's terminal has no pane behind it any more.
+	close(first)
+	waitEvent("snapshot listing w1p1 alone", func(ev Event) bool {
+		return ev.Type == EventSnapshot && ev.Snap != nil &&
+			len(ev.Snap.Panes) == 1 && ev.Snap.Panes[0].ID == "w1p1"
+	})
+	if got := v.PaneText("w1p2"); got != nil {
+		t.Fatalf("pane w1p2 still shows %q after a snapshot dropped it, want nil", got)
+	}
+
+	waitEvent("screen for w1p1", func(ev Event) bool {
+		return ev.Type == EventScreen && ev.Pane == "w1p1"
+	})
+	if got := v.PaneText("w1p1"); len(got) == 0 || got[0] != "again" {
+		t.Fatalf("pane w1p1 shows %q, want the re-sent screen %q", got, "again")
+	}
+	if got := v.PaneText("w1p2"); got != nil {
+		t.Fatalf("pane w1p2 shows %q after the reconnect, want nil", got)
+	}
+	if n := f.dialsSeen(); n != 2 {
+		t.Fatalf("the viewer dialed %d times, want 2", n)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -17,6 +18,30 @@ type watchLine struct {
 	Snapshot map[string]any `json:"snapshot"`
 	Pane     string         `json:"pane"`
 	Data     string         `json:"data"`
+}
+
+// watchFrame is one line off stdout, or why the line is not one of the stream.
+// The reader goroutine cannot fail a test, so it hands the reason to the test
+// goroutine, which can.
+type watchFrame struct {
+	line watchLine
+	err  error
+}
+
+// parseWatchLine decodes one line dm watch printed. Stdout carries the stream
+// and nothing else, so a line that is not JSON, or whose type is not one of the
+// four the contract names, is an error. A reader in any language, jq included,
+// rejects such a stream, and so does this test.
+func parseWatchLine(raw []byte) (watchLine, error) {
+	var line watchLine
+	if err := json.Unmarshal(raw, &line); err != nil {
+		return line, fmt.Errorf("dm watch wrote a line to stdout that is not JSON %q: %w", raw, err)
+	}
+	switch line.Type {
+	case "snapshot", "screen", "bytes", "exit":
+		return line, nil
+	}
+	return line, fmt.Errorf("dm watch wrote a line to stdout of type %q, want snapshot, screen, bytes or exit: %q", line.Type, raw)
 }
 
 // TestWatchStreamsASession proves dm watch through the binary: it prints a
@@ -45,20 +70,45 @@ func TestWatchStreamsASession(t *testing.T) {
 		t.Fatalf("start dm watch: %v", err)
 	}
 
-	lines := make(chan watchLine, 64)
+	lines := make(chan watchFrame, 64)
 	go func() {
+		defer close(lines)
 		sc := bufio.NewScanner(stdout)
 		// A screen line carries a whole vt snapshot, so one line can be wide.
 		sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
 		for sc.Scan() {
-			var line watchLine
-			if err := json.Unmarshal(sc.Bytes(), &line); err != nil {
-				continue
+			// The scanner's buffer is only valid until the next Scan, so the
+			// line is decoded and its bytes copied into the error before the
+			// loop moves on.
+			line, err := parseWatchLine(sc.Bytes())
+			if err != nil {
+				lines <- watchFrame{err: err}
+				return
 			}
-			lines <- line
+			lines <- watchFrame{line: line}
 		}
-		close(lines)
 	}()
+
+	// next is the one way the test reads the stream. It fails the test on a
+	// line that is not a frame, so no read site can swallow a stray diagnostic
+	// the way a skip would.
+	next := func(ended, missing string, deadline <-chan time.Time) watchLine {
+		t.Helper()
+		for {
+			select {
+			case frame, ok := <-lines:
+				if !ok {
+					t.Fatalf("%s, stderr:\n%s", ended, stderr.String())
+				}
+				if frame.err != nil {
+					t.Fatalf("dm watch stream: %v", frame.err)
+				}
+				return frame.line
+			case <-deadline:
+				t.Fatalf("dm watch printed no %s within %s, stderr:\n%s", missing, waitBudget, stderr.String())
+			}
+		}
+	}
 
 	// The attach burst is the snapshot, then one screen per pane. Every pane
 	// the session lists must be named, in whatever order the server sends them.
@@ -68,22 +118,19 @@ func TestWatchStreamsASession(t *testing.T) {
 		want[id] = true
 	}
 	for len(want) > 0 {
-		select {
-		case line, ok := <-lines:
-			if !ok {
-				t.Fatalf("dm watch exited before its snapshot named every pane, stderr:\n%s", stderr.String())
-			}
-			if line.Type != "snapshot" || line.Snapshot == nil {
-				continue
-			}
-			raw, _ := line.Snapshot["panes"].([]any)
-			for _, p := range raw {
-				m, _ := p.(map[string]any)
-				id, _ := m["id"].(string)
-				delete(want, id)
-			}
-		case <-deadline:
-			t.Fatalf("dm watch printed no snapshot naming every pane within %s, stderr:\n%s", waitBudget, stderr.String())
+		line := next(
+			"dm watch exited before its snapshot named every pane",
+			"snapshot naming every pane",
+			deadline,
+		)
+		if line.Type != "snapshot" || line.Snapshot == nil {
+			continue
+		}
+		raw, _ := line.Snapshot["panes"].([]any)
+		for _, p := range raw {
+			m, _ := p.(map[string]any)
+			id, _ := m["id"].(string)
+			delete(want, id)
 		}
 	}
 
@@ -99,23 +146,19 @@ func TestWatchStreamsASession(t *testing.T) {
 	var out strings.Builder
 	deadline = time.After(waitBudget)
 	for !strings.Contains(out.String(), marker) {
-		select {
-		case line, ok := <-lines:
-			if !ok {
-				t.Fatalf("dm watch exited before the pane's output, got %q, stderr:\n%s", out.String(), stderr.String())
-			}
-			if line.Type != "bytes" {
-				continue
-			}
-			b, err := base64.StdEncoding.DecodeString(line.Data)
-			if err != nil {
-				t.Fatalf("bytes line carries bad base64 %q: %v", line.Data, err)
-			}
-			out.Write(b)
-		case <-deadline:
-			t.Fatalf("dm watch printed no bytes frame with %q within %s, got %q, stderr:\n%s",
-				marker, waitBudget, out.String(), stderr.String())
+		line := next(
+			"dm watch exited before the pane's output",
+			"bytes frame carrying the pane's output",
+			deadline,
+		)
+		if line.Type != "bytes" {
+			continue
 		}
+		b, err := base64.StdEncoding.DecodeString(line.Data)
+		if err != nil {
+			t.Fatalf("bytes line carries bad base64 %q: %v", line.Data, err)
+		}
+		out.Write(b)
 	}
 
 	// The session dies. A watch is a subscription, so it reports the reason it
@@ -134,5 +177,14 @@ func TestWatchStreamsASession(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "gave up") {
 		t.Fatalf("dm watch stderr = %q, want the reason it gave up", stderr.String())
+	}
+
+	// The stream is over, so the whole of it can be judged, not only the lines
+	// the assertions needed: a stray diagnostic after the pane's output is the
+	// same breach as one before it.
+	for frame := range lines {
+		if frame.err != nil {
+			t.Fatalf("dm watch stream: %v", frame.err)
+		}
 	}
 }
