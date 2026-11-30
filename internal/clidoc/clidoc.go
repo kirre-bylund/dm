@@ -374,6 +374,14 @@ var cliCommands = []cliCommand{
 		group:   groupObserve,
 	},
 	{
+		name:    "watch",
+		args:    "[session]",
+		summary: "stream the session as NDJSON on stdout: snapshots, screens, bytes and exits",
+		flags:   []cliFlag{{"s", "name", "session name"}},
+		example: `dm watch -s main | jq .type`,
+		group:   groupObserve,
+	},
+	{
 		name:    "read",
 		args:    "<pane> [--lines N]",
 		summary: "print a pane's screen",
