@@ -90,6 +90,48 @@ whole way a new build arrives. A tile in the grid is a link only when every tile
 is at least 44 points each way. A grid too dense for that is a screen snapshot,
 and the pane list below it stays the way in.
 
+## The session stream
+
+`GET /api/stream` carries the session stream as server-sent events, behind the
+same token as every other `/api` route. It is the stream `dm watch` prints, not
+a second view of it.
+
+| event | payload |
+| --- | --- |
+| `snapshot` | the whole session state |
+| `screen` | one pane's starting picture, base64 of its vt snapshot JSON |
+| `bytes` | one pane's live output after that screen, base64 |
+| `exit` | a pane that died |
+| `end` | why the stream stopped |
+
+Every event carries two version fields. `version` is the stream version this
+route speaks. `sessionVersion` is the version the session answered, and it is
+absent while the session has said nothing. Read them before anything else: a
+client refuses a version it does not know and names the one it saw.
+
+When the session answers, the first event is `snapshot` and its `sessionVersion`
+matches the snapshot's own version. A screen follows for each pane, then live
+bytes, in the order the stream carries them.
+
+When the session cannot answer, there is no snapshot. The first and only event
+is then `end`, and it carries both fields: `version` is still what this route
+speaks, and `sessionVersion` is what the session answered, when it answered
+anything. That covers a session with no daemon, where `sessionVersion` is
+absent, and a session of a version this build does not speak, where it is the
+version that was refused. Read `version` before assuming a snapshot arrived.
+
+The payload is the shape `dm watch` prints, so one decoder serves the CLI and a
+browser. Bytes are base64 in JSON.
+
+The route is read only by construction. It subscribes as a viewer with no input
+rights, so it never sends a key, a pane size claim or a resize, and
+`--read-only` changes nothing about it.
+
+A client that stops reading is dropped rather than waited for. When more than 64
+events wait for it, the stream sends one `end` event naming a slow reader, and
+the reconnect takes a fresh snapshot and screens. A slow client never stalls the
+session.
+
 ## Read only mode
 
 `dm web --read-only` refuses every write: pane input, the message log compose
