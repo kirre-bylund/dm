@@ -17,19 +17,6 @@ import (
 // The same conn cannot take another role, and a reconnect that tries is
 // refused.
 
-// paneOutput fans out the frames a pane's watcher sends for its output. The
-// fixture's fake daemon answers every request the attach and the picture
-// handshake make and never writes on its own, so the test runs the one call
-// watchConn makes for a byte frame: s.broadcastLocked under s.mu. The frames
-// then take the live path a reconnected client reads: the queue and the
-// writer.
-func paneOutput(t *testing.T, s *server, id string, frames [][]byte) {
-	t.Helper()
-	for _, data := range frames {
-		s.broadcastBytes(id, data)
-	}
-}
-
 // liveBatch is one burst of pane output: n frames, each tagged, so a missing or
 // reordered frame shows in the bytes the client took. It reports the frames to
 // send and the concatenation they owe the client.
@@ -246,7 +233,7 @@ func TestViewerReconnectResnapshots(t *testing.T) {
 	// Live bytes after the picture: the pane's output reaches the reconnected
 	// viewer whole and in order, with no repair in between.
 	frames, want := liveBatch('a', 6)
-	paneOutput(t, f.s, f.a, frames)
+	f.output(t, f.a, frames)
 	waitPaneStream(t, second, f.a, want)
 	waitBystanderStream(t, tui, f.a, want)
 
@@ -264,7 +251,7 @@ func TestViewerReconnectResnapshots(t *testing.T) {
 
 	// The refusal changed nothing, and the stream continues where it stopped.
 	frames, want = liveBatch('b', 6)
-	paneOutput(t, f.s, f.b, frames)
+	f.output(t, f.b, frames)
 	waitPaneStream(t, second, f.b, want)
 	waitBystanderStream(t, tui, f.b, want)
 

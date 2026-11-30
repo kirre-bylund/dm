@@ -21,7 +21,9 @@ import (
 // attach path asks for.
 
 // sizerDaemon is one fake pane daemon: its current size, the resize frames it
-// received, in order, and the keys written to it.
+// received, in order, the keys written to it, and a real terminal. The pane
+// writes every output chunk to that terminal before it forwards the bytes, the
+// order internal/pane uses, so a picture answers with what the pane has drawn.
 type sizerDaemon struct {
 	id string
 
@@ -31,6 +33,13 @@ type sizerDaemon struct {
 	sizes      [][2]int
 	reflowReqs [][2]int
 	writes     []string
+	term       *vt.Term
+	// screenDelay holds the screen reply back, so a test can put output on
+	// the pane while its picture is in flight.
+	screenDelay time.Duration
+	// noPicture answers no screen request: the connection closes, which is a
+	// fetch that fails.
+	noPicture bool
 }
 
 func newSizerDaemon(t *testing.T, st *session.State, id string) *sizerDaemon {
@@ -79,25 +88,17 @@ func (d *sizerDaemon) serve(c net.Conn) {
 			d.mu.Unlock()
 		case "reflow":
 			// The picture handshake: the server asks once per settled size
-			// and the answer is the screen the "screen" case already sends.
+			// and the answer is the picture the "screen" case already sends.
 			d.mu.Lock()
 			d.reflowReqs = append(d.reflowReqs, [2]int{m.Cols, m.Rows})
 			d.mu.Unlock()
-			fallthrough
+			d.answerScreen(c, m, false)
 		case "screen":
-			d.mu.Lock()
-			cols, rows := d.cols, d.rows
-			d.mu.Unlock()
-			if cols < 1 {
-				cols = 80
+			if d.answerScreen(c, m, true) {
+				// A muted picture closes the conn: the fetch fails at once
+				// instead of waiting out its read deadline.
+				return
 			}
-			if rows < 1 {
-				rows = 24
-			}
-			term := vt.NewTerm(cols, rows)
-			term.Write([]byte("pane " + d.id))
-			term.Flush()
-			_ = wire.WriteMsg(c, wire.Msg{Type: "screen", ID: m.ID, Target: d.id, VTSnap: term.Snapshot()})
 		case "replay":
 			st := wire.Status{State: "idle"}
 			_ = wire.WriteMsg(c, wire.Msg{Type: "replay", ID: m.ID, Target: d.id, Data: []byte("ring"), St: &st})
@@ -105,6 +106,72 @@ func (d *sizerDaemon) serve(c net.Conn) {
 			_ = wire.WriteMsg(c, wire.Msg{Type: "resp", ID: m.ID, OK: true, Cwd: os.TempDir()})
 		}
 	}
+}
+
+// answerScreen serialises the pane's terminal as the picture. The plain screen
+// request honours screenDelay and noPicture, so a test can hold a picture back
+// or fail the fetch; the reflow handshake never waits.
+func (d *sizerDaemon) answerScreen(c net.Conn, m wire.Msg, plain bool) (drop bool) {
+	d.mu.Lock()
+	delay, mute := d.screenDelay, d.noPicture
+	d.mu.Unlock()
+	if plain && mute {
+		return true
+	}
+	if plain && delay > 0 {
+		time.Sleep(delay)
+	}
+	d.mu.Lock()
+	snap := d.termLocked().Snapshot()
+	d.mu.Unlock()
+	_ = wire.WriteMsg(c, wire.Msg{Type: "screen", ID: m.ID, Target: d.id, VTSnap: snap})
+	return false
+}
+
+// termLocked returns the pane's terminal at the size its pty holds. The caller
+// holds d.mu.
+func (d *sizerDaemon) termLocked() *vt.Term {
+	cols, rows := d.cols, d.rows
+	if cols < 1 {
+		cols = 80
+	}
+	if rows < 1 {
+		rows = 24
+	}
+	if d.term == nil {
+		d.term = vt.NewTerm(cols, rows)
+		return d.term
+	}
+	if c, r := d.term.Grid().Size(); c != cols || r != rows {
+		d.term.Grid().Resize(cols, rows)
+	}
+	return d.term
+}
+
+// setScreenDelay holds the plain screen reply back, so a test can put output
+// on the pane while its picture is in flight.
+func (d *sizerDaemon) setScreenDelay(dur time.Duration) {
+	d.mu.Lock()
+	d.screenDelay = dur
+	d.mu.Unlock()
+}
+
+// setNoPicture makes the daemon answer no screen request, so the fetch fails.
+func (d *sizerDaemon) setNoPicture(on bool) {
+	d.mu.Lock()
+	d.noPicture = on
+	d.mu.Unlock()
+}
+
+// write feeds output to the pane's terminal the way the pty does: the pane
+// writes the chunk to its VT first, then forwards the same bytes. A picture
+// taken after the write carries it.
+func (d *sizerDaemon) write(data []byte) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	term := d.termLocked()
+	term.Write(data)
+	term.Flush()
 }
 
 func (d *sizerDaemon) size() (int, int) {
@@ -185,6 +252,22 @@ func newSizerFixture(t *testing.T, name string) *sizerFixture {
 		f.s.mu.Unlock()
 	})
 	return f
+}
+
+// output is one burst of pane output: the pane writes each frame to its
+// terminal, then forwards it. The order is the pane's own
+// (internal/pane publishLocked), so a picture taken after the burst carries
+// every byte in it.
+func (f *sizerFixture) output(t *testing.T, id string, frames [][]byte) {
+	t.Helper()
+	d := f.demons[id]
+	if d == nil {
+		t.Fatalf("no daemon behind pane %s", id)
+	}
+	for _, data := range frames {
+		d.write(data)
+		f.s.broadcastBytes(id, data)
+	}
 }
 
 // servedConn is the server side of a client conn. The serve loop closes it as

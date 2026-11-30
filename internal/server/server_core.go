@@ -244,16 +244,12 @@ type client struct {
 	// without them is refused keys, mouse, paste and focus. A sizing client
 	// always has input, so the flag is only read for a viewer.
 	input bool
-	// screens is the set of panes this viewer holds a screen for. A byte for
-	// a pane outside it waits for the picture that must precede it, so the
-	// lane stays ordered per viewer and per pane. fetching marks the panes
-	// whose picture is in flight, and pending holds the frames that arrived
-	// first, whole and in order. All three are guarded by s.mu.
+	// screens is the set of panes this viewer holds a picture of. A byte for
+	// a pane outside it is covered by the picture the fetch behind it draws,
+	// so it is dropped and never replayed. fetching marks the panes whose
+	// picture is in flight. Both maps are guarded by s.mu.
 	screens  map[string]bool
 	fetching map[string]*screenFetch
-	pending  map[string][][]byte
-	// pendingBytes bounds what waited: a viewer never queues without bound.
-	pendingBytes int
 
 	// attached says the conn sent its attach frame. It keeps the toggle and
 	// its like off the dm exec surface, so no script flips a switch meant
