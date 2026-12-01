@@ -175,8 +175,25 @@ func TestFontsAreServedForThePage(t *testing.T) {
 		if got := res.Header.Get("Content-Type"); got != "font/woff2" {
 			t.Errorf("%s: Content-Type %q", name, got)
 		}
-		if cc := res.Header.Get("Cache-Control"); !strings.Contains(cc, "max-age=") {
-			t.Errorf("%s: Cache-Control %q, want a life a phone can keep", name, cc)
+		cc := res.Header.Get("Cache-Control")
+		etag := res.Header.Get("ETag")
+		if cc != "no-cache" || etag == "" {
+			t.Errorf("%s: Cache-Control %q, ETag %q, want a revalidating cache", name, cc, etag)
+		}
+		// A rebuild must reach the phone on the next load: an unchanged font
+		// answers the conditional request with no body at all.
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/static/fonts/"+name+"?t=t", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("If-None-Match", etag)
+		again, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again.Body.Close()
+		if again.StatusCode != http.StatusNotModified {
+			t.Fatalf("%s: revalidated fetch status %d, want 304", name, again.StatusCode)
 		}
 		if len(body) < 4 || string(body[:4]) != "wOF2" {
 			t.Errorf("%s: not a woff2 font", name)

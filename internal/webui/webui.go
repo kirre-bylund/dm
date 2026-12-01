@@ -10,6 +10,7 @@ package webui
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
@@ -311,16 +312,26 @@ func NewHandler(cfg Config) http.Handler {
 	return root
 }
 
-// fontFile serves one embedded web font, with a cache header the no-op store
-// would refuse it: a font is the same bytes until a build changes them.
+// fontFile serves one embedded web font. A font is the same bytes until a build
+// changes them, so a phone may keep it, and a build must reach it on the next
+// load: no-cache asks the browser to check, and the ETag is the whole answer, so
+// an unchanged font costs a 304 and no body. A name-keyed cache with a day to
+// live served a stale face for a day after a rebuild, which read as a font bug.
 func fontFile(name string) http.Handler {
 	b, err := fs.ReadFile(staticFS, name)
 	if err != nil {
 		panic("webui: " + err.Error())
 	}
+	sum := sha256.Sum256(b)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", "no-cache")
+		if strings.Contains(r.Header.Get("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		w.Header().Set("Content-Type", "font/woff2")
-		w.Header().Set("Cache-Control", "public, max-age=86400")
 		_, _ = w.Write(b)
 	})
 }
