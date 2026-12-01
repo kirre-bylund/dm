@@ -11,7 +11,7 @@ The model is the layer data in `internal/arch/arch.go#Layers`. Top to bottom:
 that reads the model and the package graph, and no package imports it.
 
 A layer may import itself and the layers below it, never upward. The tree holds
-56 packages, 52 of them under `internal/`, and 180 import edges between them.
+62 packages, 57 of them under `internal/`, and 194 import edges between them.
 
 ```mermaid
 flowchart TD
@@ -29,10 +29,10 @@ no edge, because the model lets a tool read domain types and no tool does.
 
 | Layer | May import | Packages |
 | --- | --- | --- |
-| entry | entry, services, presentation, domain, leaf, tooling | `dm`, `cmd/dm-wasm`, `cmd/esctest-harness` |
-| services | services, presentation, domain, leaf | `internal/cli`, `internal/client`, `internal/pane`, `internal/proxy`, `internal/server`, `internal/transport`, `internal/viewer`, `internal/websession`, `internal/webui` |
-| presentation | presentation, domain, leaf | `internal/boxview`, `internal/clidoc`, `internal/configdoc`, `internal/esctest`, `internal/hintbar`, `internal/keymapview`, `internal/palette`, `internal/panel`, `internal/rail`, `internal/segment`, `internal/shot`, `internal/switcher`, `internal/testutil`, `internal/ui` |
-| domain | domain, leaf | `internal/ask`, `internal/box`, `internal/form`, `internal/keymap`, `internal/layout`, `internal/layoutdoc`, `internal/notify`, `internal/osc`, `internal/secrets`, `internal/session`, `internal/theme`, `internal/vt`, `internal/wire` |
+| entry | entry, services, presentation, domain, leaf, tooling | `dm`, `cmd/dm-wasm`, `cmd/dungeon`, `cmd/esctest-harness` |
+| services | services, presentation, domain, leaf | `internal/cli`, `internal/client`, `internal/dispatch`, `internal/dungeon`, `internal/fleet`, `internal/pane`, `internal/proxy`, `internal/server`, `internal/transport`, `internal/viewer`, `internal/websession`, `internal/webui` |
+| presentation | presentation, services, domain, leaf | `internal/boxview`, `internal/clidoc`, `internal/configdoc`, `internal/esctest`, `internal/hintbar`, `internal/keymapview`, `internal/palette`, `internal/panel`, `internal/planview`, `internal/rail`, `internal/segment`, `internal/shot`, `internal/switcher`, `internal/testutil`, `internal/ui` |
+| domain | domain, leaf | `internal/ask`, `internal/box`, `internal/form`, `internal/keymap`, `internal/layout`, `internal/layoutdoc`, `internal/notify`, `internal/osc`, `internal/plan`, `internal/secrets`, `internal/session`, `internal/theme`, `internal/vt`, `internal/wire` |
 | leaf | nothing | `blackbox`, `internal/browser`, `internal/cells`, `internal/configwrite`, `internal/kdl`, `internal/lesson`, `internal/paths`, `internal/provision`, `internal/ptyspawn`, `internal/push`, `internal/redact`, `internal/release`, `internal/version`, `internal/webshell`, `internal/wlabel` |
 | tooling | tooling, domain, leaf | `internal/arch`, `internal/archdoc` |
 
@@ -47,10 +47,12 @@ and the generated page counts every one.
 
 ## Layer placement
 
-The entry layer is the composition root. `main.go`, `cmd/dm-wasm` and
-`cmd/esctest-harness` decide which process starts and which packages run inside
-it. `cmd/dm-wasm` is the browser build: it runs the client with a fake session
-and nothing native. Entry may import anything, so its row lists the whole stack.
+The entry layer is the composition root. `main.go`, `cmd/dm-wasm`, `cmd/dungeon`
+and `cmd/esctest-harness` decide which process starts and which packages run
+inside it. `cmd/dm-wasm` is the browser build: it runs the client with a fake
+session and nothing native. `cmd/dungeon` is the plan tool's own binary: three
+lines that call `internal/dungeon`. Entry may import anything, so its row lists
+the whole stack.
 
 A service owns the things that block. `internal/server` accepts the socket,
 `internal/pane` owns a child process and a pty, and `internal/client` renders
@@ -58,33 +60,45 @@ into a terminal. `internal/cli` parses the command line, and `internal/transport
 dials the session socket. `internal/viewer` dials the same socket to watch a
 session: it holds one terminal per pane and never sizes the session.
 `internal/proxy` serves the loopback capability endpoint, and `internal/webui`
-serves the phone page. No package below entry imports a service.
+serves the phone page. `internal/fleet` is the multiplexer client, `internal/dispatch`
+is the engine that drives lanes through the client and through `internal/plan`
+(the plan model, a domain package), and `internal/dungeon` is the plan tool's
+router. No package below entry imports a service, except the plan view: see
+below.
 
 A service may not import entry either. `main.go#main` and
 `cmd/esctest-harness/main.go#main` are `package main`, so the go tool refuses
 that import. The model repeats the ban for a future entry point that is not a
 program.
 
-Presentation turns state into output. Eight packages draw the screen:
+Presentation turns state into output. Nine packages draw the screen:
 `internal/panel`, `internal/rail`, `internal/switcher`, `internal/boxview`,
-`internal/hintbar`, `internal/keymapview`, `internal/segment` and `internal/ui`.
+`internal/hintbar`, `internal/keymapview`, `internal/planview`,
+`internal/segment` and `internal/ui`.
 The other six do not draw. `internal/clidoc` renders the help, man and llms text,
 and `internal/configdoc` holds the config surface as plain data.
 `internal/esctest` drives the escape harness, `internal/palette` filters the
 command palette rows, and `internal/shot` rasterises a cell grid to a PNG.
 `internal/testutil` holds the test helpers.
 
-A presentation package may not import a service. A view that would dial the
-socket is a build failure, not a review comment. Services may import
-presentation, because `internal/client` paints the rows that `internal/palette`
-filters (`internal/client/command_palette.go#paintPaletteRows`) and renders with
+A presentation package may not import a service, with one exception:
+`internal/planview` drives the plan tool's own engine (`internal/dispatch`) and
+its multiplexer client (`internal/fleet`), because the keys that spawn, stop and
+focus a lane are the view's own. That is why the presentation row lists
+`services`. A view that dials the session socket itself is still a build failure,
+not a review comment. Services may import presentation, because `internal/client`
+paints the rows that `internal/palette` filters
+(`internal/client/command_palette.go#paintPaletteRows`) and renders with
 `internal/boxview` and `internal/ui`.
 
 Domain holds the state, the data types and the rules that need no screen:
 `internal/wire`, `internal/session`, `internal/layout`, `internal/layoutdoc`,
 `internal/vt`, `internal/theme`, `internal/keymap`, `internal/box`,
-`internal/form`, `internal/notify`, `internal/osc` and `internal/secrets`. A
-domain package may not import presentation.
+`internal/form`, `internal/notify`, `internal/osc`, `internal/plan` and
+`internal/secrets`. `internal/plan` is the plan file, its checks, its deps, its
+run state and its encounter paths: it reads a `.dungeon` tree and imports no
+multiplexer, no terminal and no command line. A domain package may not import
+presentation.
 
 A wire message can carry a `*vt.Snapshot` (`internal/wire/wire.go#Msg`). Each
 snapshot row carries `SnapshotCell` values
