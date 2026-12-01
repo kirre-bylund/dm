@@ -1397,6 +1397,16 @@ async function openPane(id, view) {
     turns: [],
     sessionRev: "",
     textRev: "",
+    // text is the screen's rows, oldest first, and hist the scrollback climbed
+    // above it. recs is true when the screen comes from the record stream
+    // instead of the read poll: a shell pane has no session to read.
+    text: [],
+    recs: false,
+    recSource: null,
+    streamWhy: "",
+    // recAlt is true once the pane's program took the alternate screen and the
+    // record lane handed the view back to the read poll for good.
+    recAlt: false,
     // open holds the steps the reader unfolded, keyed turn:step, so a reply
     // that changes the session does not fold them again.
     open: new Set(),
@@ -1426,7 +1436,9 @@ async function openPane(id, view) {
     pane.view = "screen";
     renderViewChrome();
     startTimers();
-    await pollText();
+    // A shell pane is drawn from the record stream: lines with their wrap
+    // flags, re-wrapped here, and no poll.
+    openTextStream(pane);
     return;
   }
   for (const box of ["transcript", "activity"]) {
@@ -1445,7 +1457,7 @@ async function openPane(id, view) {
 // without the session changing size.
 async function pollText() {
   const at = pane;
-  if (!at || document.hidden) return;
+  if (!at || at.recs || document.hidden) return;
   let d;
   try {
     const res = await fetchAPI("/api/text?pane=" + encodeURIComponent(at.id) + "&since=" + encodeURIComponent(at.textRev));
@@ -1570,12 +1582,18 @@ function dropToScreen(why) {
   renderViewChrome();
   markFollow();
   startTimers();
-  pollText();
+  if (pane.session === "none" && !pane.recAlt) openTextStream(pane);
+  else pollText();
 }
 
 // refreshPane polls the source the visible view reads.
 function refreshPane() {
   if (!pane) return;
+  if (pane.recs) {
+    // The record stream pushes the screen, so there is nothing to poll.
+    if (!pane.recSource) openTextStream(pane);
+    return;
+  }
   if (pane.view === "screen") pollText();
   else pollSession();
 }
@@ -1720,6 +1738,134 @@ async function loadOlder() {
   at.histDone = !d.more;
   paintScreenText(at);
   markFollow();
+}
+
+// --- the record lane -----------------------------------------------------
+//
+// A shell pane is drawn from the record lane: the pane's content as lines with
+// their wrap flags, so a line the pty wrapped at its own width is joined here
+// and wrapped again at the page's width. The read poll cannot do that, because
+// a read reply is rows with the pty's wrap already baked in.
+
+// RECORD_LINES_MAX bounds the rows this page keeps for one pane.
+const RECORD_LINES_MAX = 4000;
+
+// recordLines folds one record's lines into the page's, joining a soft line to
+// the one before it: w names the wrap the pty applied and the page re-wraps.
+function recordLines(lines, into) {
+  for (const line of lines || []) {
+    const text = (line.s || []).map((span) => span[1]).join("");
+    if (line.w === "soft" && into.length) into[into.length - 1] += text;
+    else into.push(text);
+  }
+  return into;
+}
+
+// applyRecord paints one record of the open pane's own stream.
+function applyRecord(at, rec) {
+  switch (rec.t) {
+    case "lines":
+      at.text = recordLines(rec.l, []);
+      break;
+    case "line":
+      recordLines([rec], at.text);
+      break;
+    case "update":
+      // The last line is rewritten in place, as a progress bar or a spinner is.
+      if (at.text.length) at.text[at.text.length - 1] = recordLines([rec], []).pop() || "";
+      break;
+    case "screen":
+      // A program on the alternate screen has cells, not lines. Its text lands
+      // as one block at the pty's width, which is all the pane can print.
+      at.text = String(rec.cells || "").split("\n");
+      break;
+    case "mode":
+      // A program on the alternate screen emits a whole cells screen per
+      // change: measured 240 KB in ten seconds for one busy pane, where the
+      // read poll is one small reply a second. The pane drops back to the poll.
+      if (rec.alt) dropRecordStream(at);
+      return;
+    default:
+      // styles, cursor, mode and drop carry no text this view draws.
+      return;
+  }
+  at.streamWhy = "";
+  if (at.text.length > RECORD_LINES_MAX) at.text = at.text.slice(-RECORD_LINES_MAX);
+  if (pane !== at) return;
+  paintScreenText(at);
+  if (at.view === "screen" && !at.hold) $("text").scrollTop = $("text").scrollHeight;
+  markFollow();
+}
+
+// openTextStream follows the open pane's record lane. The stream carries one
+// pane, so the session arms no emitter for the others.
+function openTextStream(at) {
+  closeTextStream(at);
+  at.recs = true;
+  const es = new EventSource(api("/api/stream?records=1&pane=" + encodeURIComponent(at.id)));
+  at.recSource = es;
+  es.addEventListener("record", (ev) => {
+    if (pane !== at || at.recSource !== es) return;
+    let frame;
+    try {
+      frame = JSON.parse(ev.data);
+    } catch (e) {
+      return;
+    }
+    // A stream can carry another pane's records: an older session arms every
+    // pane, and a reader that asked for one pane draws only that one.
+    if (frame.pane !== at.id || !frame.record) return;
+    applyRecord(at, frame.record);
+  });
+  es.addEventListener("exit", () => {
+    if (at.recSource !== es) return;
+    es.close();
+    at.recSource = null;
+    applyReply(() => banner("the pane exited"));
+  });
+  es.addEventListener("end", (ev) => {
+    // The server ended the stream, because the client fell behind or the
+    // session went away. EventSource reconnects on its own, and the burst that
+    // follows resynchronises the screen. The reason is kept, not painted: a
+    // reconnect that works needs no line about the one that did not.
+    if (at.recSource !== es) return;
+    try {
+      at.streamWhy = JSON.parse(ev.data).reason || "";
+    } catch (e) {
+      at.streamWhy = "";
+    }
+  });
+  es.onerror = () => {
+    // A stream cannot retry itself with the token, so a page whose cookie did
+    // not stick flips the fallback here and opens one stream more.
+    if (queryToken || !TOKEN || at.recSource !== es) return;
+    applyReply(() => {
+      queryToken = true;
+      if (pane === at) openTextStream(at);
+    });
+  };
+}
+
+// dropRecordStream hands the pane's screen back to the read poll. A program on
+// the alternate screen has no line structure to give, and the poll draws the
+// same text for a fraction of the bytes.
+function dropRecordStream(at) {
+  closeTextStream(at);
+  at.recs = false;
+  at.recAlt = true;
+  at.text = [];
+  if (pane !== at) return;
+  $("text").textContent = "";
+  pollText();
+  startTimers();
+}
+
+// closeTextStream hangs up one pane's record stream, so a page in a pocket
+// holds no connection.
+function closeTextStream(at = pane) {
+  if (!at || !at.recSource) return;
+  at.recSource.close();
+  at.recSource = null;
 }
 
 // --- the session views ---------------------------------------------------
@@ -2107,6 +2253,7 @@ function costText(n) {
 // closePane stops the polls and, when asked, clears the address bar.
 function closePane(updateHash = true) {
   if (!pane) return;
+  closeTextStream();
   pane = null;
   disarm();
   for (const box of ["text", "transcript", "activity"]) $(box).textContent = "";
@@ -2893,7 +3040,8 @@ function startTimers() {
     if (pane.session !== "none") timers.session = setInterval(pollSession, TEXT_POLL_MS);
     return;
   }
-  timers.text = setInterval(pollText, TEXT_POLL_MS);
+  // A record pane's screen is pushed by its stream: no poll to arm.
+  if (!pane.recs) timers.text = setInterval(pollText, TEXT_POLL_MS);
   // A session that failed to read is a state to retry, not a verdict: the pane
   // keeps asking while it is open, so a file a live writer is in the middle of
   // lands on the transcript again without the reader tapping anything.
@@ -3000,6 +3148,7 @@ document.addEventListener("visibilitychange", () => {
     }
     stopTimers();
     closePictures();
+    closeTextStream();
     return;
   }
   loadFleet();

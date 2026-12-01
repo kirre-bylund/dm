@@ -76,7 +76,12 @@ state word in capitals. It has no second skin.
 | screen | the screen the pane printed | always |
 
 A pane that reported no session, a shell for example, opens on the screen and
-offers no other view. Agent prose is markdown. Every view keeps the input row
+offers no other view. That screen is drawn from the record lane while the pane
+is on its primary screen: lines arrive with the wrap the pty applied, and the
+page joins a soft line and wraps it at its own width, so a long line reads as
+one line on a phone. A pane whose program takes the alternate screen gets the
+read poll instead, because such a program emits a whole screen per change and
+the poll is a fraction of the bytes. Agent prose is markdown. Every view keeps the input row
 that types into the pane. A `pic` button uploads a photo to the session's
 `uploads/` folder and types its path. One row carries new window, rename and
 close pane. While the pane is working or blocked, the header carries `stop`. It
