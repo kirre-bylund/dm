@@ -1406,7 +1406,10 @@ async function openPane(id, view) {
     styles: [],
     // alt is true when the pane's program holds the alternate screen: its rows
     // are one grid at the pty's width, drawn as they are and never reflowed.
+    // resetView asks the next paint to put the box back at the top left, which
+    // is where a program that just took the screen begins.
     alt: false,
+    resetView: false,
     // The box is painted once a frame from these: pending holds the rows that
     // only appended since the last paint, domRows what the box holds, and
     // fullPaint says a row was rewritten so the whole block goes again.
@@ -1733,6 +1736,11 @@ function paintScreenText(at) {
   at.fullPaint = false;
   if ((at.hist || []).length > 0) pre.scrollTop = Math.max(0, pre.scrollHeight - fromBottom);
   pre.scrollLeft = panWidth ? Math.max(0, pre.scrollWidth - fromRight) : 0;
+  if (at.resetView) {
+    at.resetView = false;
+    pre.scrollTop = 0;
+    pre.scrollLeft = 0;
+  }
 }
 
 // XTERM_LEVELS is the 6x6x6 colour cube of the 256 palette, the same one the
@@ -1940,13 +1948,18 @@ function applyRecord(at, rec) {
         scheduleScreen(at, true);
       }
       return;
-    case "mode":
+    case "mode": {
       // The alternate screen decides how the rows are drawn: a grid keeps the
       // pty's columns and is never reflowed, where a shell's log is wrapped at
-      // the page's width.
+      // the page's width. A program taking the screen starts at its top left:
+      // the box was following the bottom of a log a moment ago, and that place
+      // is the bottom of the new grid.
+      const wasAlt = at.alt;
       at.alt = !!rec.alt;
+      if (at.alt && !wasAlt) at.resetView = true;
       scheduleScreen(at, true);
       return;
+    }
     default:
       // styles, cursor, mode and drop carry no text this view draws.
       return;
