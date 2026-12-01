@@ -326,7 +326,7 @@ func NewHandler(cfg Config) http.Handler {
 }
 
 // fontNames are the faces a page asks for, in the order the page declares them.
-var fontNames = []string{"dm-mono-text.woff2", "dm-mono-symbols.woff2"}
+var fontNames = []string{"dm-mono-text.woff2", "dm-mono-text-bold.woff2", "dm-mono-symbols.woff2"}
 
 // The two cache stories a font has: a name built from its bytes may be kept for
 // good, and the name a build changes is the whole invalidation.

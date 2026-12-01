@@ -25,6 +25,10 @@ set -euo pipefail
 VERSION=3.5.1
 URL="https://github.com/ryanoasis/nerd-fonts/releases/download/v${VERSION}/FiraMono.zip"
 SOURCE=FiraMonoNerdFontMono-Regular.otf
+# The bold face is a build of its own: a browser asked for a weight the page does
+# not ship draws one itself, and a synthesized bold in one engine widens every
+# glyph, which shifts a row by a few pixels and opens a box.
+BOLD=FiraMonoNerdFontMono-Bold.otf
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/internal/webui/static/fonts"
@@ -43,7 +47,7 @@ for tool in pyftsubset woff2_compress unzip curl; do
 	}
 done
 
-if [ ! -f "$CACHE/$SOURCE" ]; then
+if [ ! -f "$CACHE/$SOURCE" ] || [ ! -f "$CACHE/$BOLD" ]; then
 	mkdir -p "$CACHE"
 	echo "web-font: fetching nerd-fonts $VERSION" >&2
 	curl -fsSL "$URL" -o "$CACHE/FiraMono.zip"
@@ -68,8 +72,8 @@ subset() {
 # private use blocks, so the page never falls back for a character the terminal's
 # own font can draw.
 subset_from_cmap() {
-	local name=$1
-	python3 - "$CACHE/$SOURCE" > "$CACHE/$name.ranges" <<'RANGES'
+	local name=$1 src=${2:-$CACHE/$SOURCE}
+	python3 - "$src" > "$CACHE/$name.ranges" <<'RANGES'
 import sys
 from fontTools.ttLib import TTFont
 
@@ -86,7 +90,7 @@ for c in cps[1:]:
 runs.append((start, prev))
 print(",".join(f"U+{a:04X}-{b:04X}" if a != b else f"U+{a:04X}" for a, b in runs))
 RANGES
-	pyftsubset "$CACHE/$SOURCE" \
+	pyftsubset "$src" \
 		--output-file="$CACHE/$name.ttf" \
 		--unicodes-file="$CACHE/$name.ranges" \
 		--layout-features='' --no-hinting >/dev/null
@@ -136,6 +140,7 @@ PY
 # way, and every row of a btop screen leaned. Asking the file is both smaller
 # and self-maintaining, because a face declares what it holds.
 subset_from_cmap dm-mono-text
+subset_from_cmap dm-mono-text-bold "$CACHE/$BOLD"
 
 # The icon face: the two private use blocks the Nerd Fonts patch fills, which is
 # every glyph a prompt, a TUI or dm's own rail prints.

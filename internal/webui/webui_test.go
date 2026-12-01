@@ -1788,6 +1788,7 @@ func TestPageIsOneLook(t *testing.T) {
 		`font: 13px/1.5 var(--mono)`,
 		`button, input, select, textarea { font-family: var(--mono); }`,
 		`src: url("/static/fonts/__FONT_VERSION__/dm-mono-text.woff2")`,
+		`src: url("/static/fonts/__FONT_VERSION__/dm-mono-text-bold.woff2")`,
 		`src: url("/static/fonts/__FONT_VERSION__/dm-mono-symbols.woff2")`,
 	} {
 		if !strings.Contains(page, want) {
