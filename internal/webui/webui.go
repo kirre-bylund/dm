@@ -278,6 +278,11 @@ func NewHandler(cfg Config) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.index)
 	mux.Handle("GET /static/", noStore(http.StripPrefix("/static/", http.FileServerFS(files))))
+	// The fonts are the one thing a phone keeps: they change only with a build,
+	// and a page that reloads should not pay a megabyte of icons again. The
+	// name carries no hash, so the life is a day rather than a year.
+	mux.Handle("GET /static/fonts/dm-mono-text.woff2", fontFile("static/fonts/dm-mono-text.woff2"))
+	mux.Handle("GET /static/fonts/dm-mono-symbols.woff2", fontFile("static/fonts/dm-mono-symbols.woff2"))
 	mux.HandleFunc("GET /api/fleet", h.fleet)
 	mux.HandleFunc("GET /api/text", h.text)
 	mux.HandleFunc("GET /api/history", h.history)
@@ -304,6 +309,20 @@ func NewHandler(cfg Config) http.Handler {
 	root.Handle("GET /icon-180.png", h.icon(iconApple))
 	root.Handle("/", h.auth(mux))
 	return root
+}
+
+// fontFile serves one embedded web font, with a cache header the no-op store
+// would refuse it: a font is the same bytes until a build changes them.
+func fontFile(name string) http.Handler {
+	b, err := fs.ReadFile(staticFS, name)
+	if err != nil {
+		panic("webui: " + err.Error())
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "font/woff2")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(b)
+	})
 }
 
 // embedFile serves one embedded file at a fixed path with the type it must

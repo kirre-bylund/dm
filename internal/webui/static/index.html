@@ -37,7 +37,7 @@
     --accent-3: #7ea9ff;
     --accent-4: #f0a05a;
     --accent-5: #8cd79b;
-    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --mono: "dm mono", "dm symbols", ui-monospace, SFMono-Regular, Menlo, monospace;
     --accent: #7ac0eb;
     --hard: #070a0d;
     --focus: #1b2530;
@@ -57,6 +57,25 @@
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
   button, input, select, textarea { font-family: var(--mono); }
+
+  /* The page draws its grid with the terminal's own face, so a cell holds the
+     glyph the desk shows and a shell's prompt is not a row of boxes. The face
+     is a last resort in the stack, so a page with no icons in it never asks for
+     the megabyte: a family that is never reached is never loaded.
+     Both are subsets of Fira Mono Nerd Font Mono; scripts/web-font.sh builds
+     them and LICENSE.txt beside them is the licence they came with. */
+  @font-face {
+    font-family: "dm mono";
+    src: url("/static/fonts/dm-mono-text.woff2") format("woff2");
+    unicode-range: U+0020-017F, U+2000-206F, U+2190-21FF, U+2500-259F;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "dm symbols";
+    src: url("/static/fonts/dm-mono-symbols.woff2") format("woff2");
+    unicode-range: U+E000-F533, U+F0001-F1AF0;
+    font-display: swap;
+  }
   /* The header and the tabs stay together at the top: the tab is the one
      control a thumb reaches for, so it never scrolls away. */
   .topbar { position: sticky; top: 0; z-index: 2; }
@@ -290,7 +309,7 @@
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .row .title .state { flex: none; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase;}
-  .row .id { font: 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dim); }
+  .row .id { font: 12px/1.3 var(--mono); color: var(--dim); }
   /* A message can carry a path with no break in it: break it inside the row,
      whatever the width. The row is one tap target, so nothing in it may widen
      the document and shrink the page. */
@@ -571,7 +590,7 @@
   #text {
     margin: 0;
     padding: 8px 10px;
-    font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 13px/1.45 var(--mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -630,7 +649,7 @@
   .md hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
   .md a { color: var(--working); text-underline-offset: 2px; }
   .md code {
-    font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 12.5px/1.5 var(--mono);
     background: #0c1013; border: 1px solid var(--line);
     padding: 1px 4px; overflow-wrap: anywhere;
   }
@@ -686,7 +705,7 @@
   button.step { min-height: 44px; align-content: center; }
   .step .ic { font-size: 12px; color: var(--dim); text-align: center; }
   .step .t {
-    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 12px/1.5 var(--mono);
     color: #a9b8c6;
     min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
@@ -699,7 +718,7 @@
   .step .args {
     display: none;
     grid-column: 2 / -1; margin: 4px 0 2px; padding: 6px 8px;
-    font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 11.5px/1.5 var(--mono);
     color: #a9b8c6;
     background: #0c1013; border: 1px solid var(--line);
     white-space: pre-wrap; overflow-wrap: anywhere;
@@ -708,7 +727,7 @@
   .step .args .more { color: var(--dim); opacity: .8; }
   .step .out {
     grid-column: 2 / -1; margin: 4px 0 2px;
-    font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 11.5px/1.5 var(--mono);
     color: var(--dim);
     background: #0c1013; border: 1px solid var(--line);
     white-space: pre-wrap; overflow-wrap: anywhere;
@@ -876,7 +895,7 @@
   }
   #ask .ask-preview {
     margin: 6px 0 0; padding: 6px 8px;
-    font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 11.5px/1.5 var(--mono);
     color: #a9b8c6; background: #0c1013;
     border: 1px solid var(--line);
     white-space: pre-wrap; overflow-wrap: anywhere;

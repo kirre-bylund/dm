@@ -71,6 +71,14 @@ request gets a plain refusal, and the daemon logs it.
 The page keeps one look: one mono face, square corners, bracketed headers, and a
 state word in capitals. It has no second skin.
 
+That face is Fira Mono Nerd Font Mono, carried in the binary as two subsets: the
+text face, and the Nerd Fonts icons as a fallback the page reaches only for a
+glyph the text face lacks. A shell's prompt therefore draws with the same glyphs
+the desk's terminal shows, and a page with no icons in it never fetches the
+megabyte the icon face costs. `scripts/web-font.sh` builds both from the pinned
+nerd-fonts release, and the SIL Open Font License they came under sits beside
+them.
+
 | view | what it draws | offered when |
 | --- | --- | --- |
 | transcript | the agent's session file, reshaped as turns | the pane reported a session |

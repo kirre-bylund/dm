@@ -155,6 +155,35 @@ func TestTokenRule(t *testing.T) {
 	}
 }
 
+// TestFontsAreServedForThePage proves the two faces reach a phone with the cache
+// header the no-store route refuses them, and that the embedded bytes are a
+// font: a broken asset fails here instead of in a browser that shows boxes.
+func TestFontsAreServedForThePage(t *testing.T) {
+	srv := httptest.NewServer(handler(Config{Session: "main", Root: root(t, "main"), Token: "t"}))
+	defer srv.Close()
+
+	for _, name := range []string{"dm-mono-text.woff2", "dm-mono-symbols.woff2"} {
+		res := get(t, srv.URL, "/static/fonts/"+name+"?t=t")
+		body, err := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status %d", name, res.StatusCode)
+		}
+		if got := res.Header.Get("Content-Type"); got != "font/woff2" {
+			t.Errorf("%s: Content-Type %q", name, got)
+		}
+		if cc := res.Header.Get("Cache-Control"); !strings.Contains(cc, "max-age=") {
+			t.Errorf("%s: Cache-Control %q, want a life a phone can keep", name, cc)
+		}
+		if len(body) < 4 || string(body[:4]) != "wOF2" {
+			t.Errorf("%s: not a woff2 font", name)
+		}
+	}
+}
+
 // TestIndexSetsCookie proves the first visit trades the token in the query for
 // a cookie, so the stream and the fetches carry it without a URL.
 func TestIndexSetsCookie(t *testing.T) {
@@ -1717,9 +1746,11 @@ func TestPageIsOneLook(t *testing.T) {
 	t.Parallel()
 	page := pageSource(t)
 	for _, want := range []string{
-		`--mono: "JetBrains Mono"`,
+		`--mono: "dm mono"`,
 		`font: 13px/1.5 var(--mono)`,
 		`button, input, select, textarea { font-family: var(--mono); }`,
+		`src: url("/static/fonts/dm-mono-text.woff2")`,
+		`src: url("/static/fonts/dm-mono-symbols.woff2")`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("the page misses %q", want)
