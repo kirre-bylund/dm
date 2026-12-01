@@ -1925,6 +1925,17 @@ function applyRecord(at, rec) {
         : String(rec.cells || "").split("\n");
       scheduleScreen(at, true);
       break;
+    case "drop":
+      // A clear wipes the screen the pane shows. The log is the page's screen,
+      // so it goes with it; the pane's own scrollback stays reachable through
+      // the history fetch, which is where a terminal keeps it too.
+      if (rec.reason === "clear" || rec.reason === "reset") {
+        at.text = [];
+        at.pending = [];
+        at.pendingRows = 0;
+        scheduleScreen(at, true);
+      }
+      return;
     case "mode":
       // The alternate screen decides how the rows are drawn: a grid keeps the
       // pty's columns and is never reflowed, where a shell's log is wrapped at
