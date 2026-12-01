@@ -39,7 +39,7 @@ type Layer struct {
 var Layers = []Layer{
 	{
 		Name:      "entry",
-		Packages:  []string{"dm", "dm/cmd/dm-wasm", "dm/cmd/esctest-harness"},
+		Packages:  []string{"dm", "dm/cmd/dm-wasm", "dm/cmd/dungeon", "dm/cmd/esctest-harness"},
 		MayImport: []string{"entry", "services", "presentation", "domain", "leaf", "tooling"},
 	},
 	{
@@ -47,6 +47,7 @@ var Layers = []Layer{
 		Packages: []string{
 			"dm/internal/cli",
 			"dm/internal/client",
+			"dm/internal/dungeon",
 			"dm/internal/pane",
 			"dm/internal/proxy",
 			"dm/internal/server",
