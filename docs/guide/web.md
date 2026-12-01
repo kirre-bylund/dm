@@ -89,8 +89,11 @@ A pane that reported no session, a shell for example, opens on the screen and
 offers no other view. That screen is drawn from the record lane while the pane
 is on its primary screen: lines arrive with the wrap the pty applied, and the
 page joins a soft line and wraps it at its own width, so a long line reads as
-one line on a phone. A program that prints without a newline gets one break the
-page adds itself at 8 KB, so a single row cannot grow for as long as it prints.
+one line on a phone. Each row carries the pane's own colours: a record names a
+colour by palette slot, and the page paints it with the sixteen ANSI colours it
+keeps, so a prompt, a diff or a log keeps the colours the desk showed. A program
+that prints without a newline gets one break the page adds itself at 8 KB, so a
+single row cannot grow for as long as it prints.
 A pane whose program takes the alternate screen gets the read poll instead,
 because such a program emits a whole screen per change and the poll is a
 fraction of the bytes. Agent prose is markdown. Every view keeps the input row

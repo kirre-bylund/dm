@@ -1401,6 +1401,9 @@ async function openPane(id, view) {
     // above it. recs is true when the screen comes from the record stream
     // instead of the read poll: a shell pane has no session to read.
     text: [],
+    // styles is the pane's style table: a record's spans name a colour by slot
+    // index, and the table says which colour that is.
+    styles: [],
     // alt is true when the pane's program holds the alternate screen: its rows
     // are one grid at the pty's width, drawn as they are and never reflowed.
     alt: false,
@@ -1446,10 +1449,11 @@ async function openPane(id, view) {
     pane.session = "none";
     pane.view = "screen";
     renderViewChrome();
-    startTimers();
-    // A shell pane is drawn from the record stream: lines with their wrap
-    // flags, re-wrapped here, and no poll.
+    // The stream is opened before the timers, because opening it is what tells
+    // the timers there is no text to poll: a poll armed first would paint the
+    // screen as plain rows and erase the colours the records carry.
     openTextStream(pane);
+    startTimers();
     return;
   }
   for (const box of ["transcript", "activity"]) {
@@ -1592,9 +1596,9 @@ function dropToScreen(why) {
   pane.view = "screen";
   renderViewChrome();
   markFollow();
-  startTimers();
   if (pane.session === "none" && !pane.recAlt) openTextStream(pane);
   else pollText();
+  startTimers();
 }
 
 // refreshPane polls the source the visible view reads.
@@ -1715,7 +1719,12 @@ function paintScreenText(at) {
   // the one thing that makes a wide grid unreadable.
   const fromRight = pre.scrollWidth - pre.scrollLeft;
   const rows = (at.hist || []).concat(at.text || []);
-  pre.textContent = rows.join("\n");
+  const frag = document.createDocumentFragment();
+  rows.forEach((row, i) => {
+    if (i) frag.append(document.createTextNode("\n"));
+    frag.append(rowNode(at, row));
+  });
+  pre.replaceChildren(frag);
   pre.classList.toggle("alt", !!at.alt);
   at.domRows = rows.length;
   at.pending = [];
@@ -1723,6 +1732,56 @@ function paintScreenText(at) {
   at.fullPaint = false;
   if ((at.hist || []).length > 0) pre.scrollTop = Math.max(0, pre.scrollHeight - fromBottom);
   if (pre.scrollWidth > pre.clientWidth) pre.scrollLeft = Math.max(0, pre.scrollWidth - fromRight);
+}
+
+// colourOf turns a record's colour into a CSS value. A record names "#rrggbb"
+// or "pN", a palette slot: the renderer owns the palette, so a slot is painted
+// with the page's own colour and a pane follows the page's theme.
+function colourOf(name) {
+  if (!name) return "";
+  if (name[0] === "p") {
+    const slot = Number(name.slice(1));
+    return slot >= 0 && slot < 16 ? "var(--ansi-" + slot + ")" : "";
+  }
+  return name;
+}
+
+// rowNode renders one row as a node. A row is a string when the read poll or the
+// scrollback gave it, and a list of [styleIndex, text] spans when the record
+// stream did: the spans are the pane's colour, and the table says which.
+function rowNode(at, row) {
+  if (typeof row === "string" || !row) {
+    return document.createTextNode(typeof row === "string" ? row : "");
+  }
+  const frag = document.createDocumentFragment();
+  for (const span of row) {
+    const text = span[1];
+    if (!text) continue;
+    const st = (at.styles || [])[span[0]] || {};
+    const attrs = st.a || "";
+    let fg = colourOf(st.fg);
+    let bg = colourOf(st.bg);
+    if (attrs.includes("r")) {
+      // Reverse video swaps the pair, and an empty side is the page's own.
+      const swapFg = bg || "var(--bg)";
+      bg = fg || "var(--fg)";
+      fg = swapFg;
+    }
+    const node = document.createElement("span");
+    node.textContent = text;
+    if (fg) node.style.color = fg;
+    if (bg) node.style.background = bg;
+    if (attrs.includes("b")) node.style.fontWeight = "700";
+    if (attrs.includes("d")) node.style.opacity = "0.65";
+    if (attrs.includes("i")) node.style.fontStyle = "italic";
+    const lines = [];
+    if (attrs.includes("u")) lines.push("underline");
+    if (attrs.includes("s")) lines.push("line-through");
+    if (lines.length) node.style.textDecoration = lines.join(" ");
+    if (st.l) node.title = st.l;
+    frag.append(node);
+  }
+  return frag;
 }
 
 // loadOlder climbs one step further up the pane's scrollback. A refusal (a pane
@@ -1783,16 +1842,27 @@ const RECORD_LINE_MAX = 8192;
 // only once that tail passes the slack.
 const SCREEN_SLACK = 1000;
 
+// rowWidth is the characters a row holds: a string is its own width, a span row
+// is the sum of its runs.
+function rowWidth(row) {
+  if (typeof row === "string") return row.length;
+  return (row || []).reduce((n, span) => n + span[1].length, 0);
+}
+
 // recordLines folds one record's lines into the page's, joining a soft line to
-// the one before it: w names the wrap the pty applied and the page re-wraps.
+// the one before it: w names the wrap the pty applied and the page re-wraps. A
+// row keeps its [styleIndex, text] runs, because the runs are the pane's colour
+// and the page paints them.
 function recordLines(lines, into) {
   for (const line of lines || []) {
-    const text = (line.s || []).map((span) => span[1]).join("");
+    const spans = (line.s || []).map((span) => [span[0], span[1] == null ? "" : String(span[1])]);
+    const width = spans.reduce((n, span) => n + span[1].length, 0);
     const last = into.length - 1;
-    if (line.w === "soft" && last >= 0 && into[last].length + text.length <= RECORD_LINE_MAX) {
-      into[last] += text;
+    if (line.w === "soft" && last >= 0 && rowWidth(into[last]) + width <= RECORD_LINE_MAX) {
+      const prev = typeof into[last] === "string" ? [[-1, into[last]]] : into[last];
+      into[last] = prev.concat(spans);
     } else {
-      into.push(text);
+      into.push(spans);
     }
   }
   return into;
@@ -1822,9 +1892,16 @@ function applyRecord(at, rec) {
       }
       break;
     }
+    case "styles":
+      // The pane's style table, which every span index names. It arrives before
+      // the content that uses it, and a full paint is the whole cost of a pane
+      // that changes its palette mid-stream.
+      at.styles = rec.s || [];
+      scheduleScreen(at, true);
+      break;
     case "update":
       // The last line is rewritten in place, as a progress bar or a spinner is.
-      if (at.text.length) at.text[at.text.length - 1] = recordLines([rec], []).pop() || "";
+      if (at.text.length) at.text[at.text.length - 1] = recordLines([rec], []).pop() || [];
       scheduleScreen(at, true);
       break;
     case "screen":
@@ -1874,12 +1951,17 @@ function flushScreen(at) {
   if (at.fullPaint) {
     paintScreenText(at);
   } else if (at.pending.length) {
-    const add = at.pending.join("\n");
-    const rows = at.pendingRows;
+    const rows = at.pending;
+    const n = at.pendingRows;
     at.pending = [];
     at.pendingRows = 0;
-    at.domRows += rows;
-    pre.appendChild(document.createTextNode("\n" + add));
+    at.domRows += n;
+    const frag = document.createDocumentFragment();
+    for (const row of rows) {
+      frag.append(document.createTextNode("\n"));
+      frag.append(rowNode(at, row));
+    }
+    pre.append(frag);
   }
   if (at.view === "screen" && !at.hold) pre.scrollTop = pre.scrollHeight;
   markFollow();
