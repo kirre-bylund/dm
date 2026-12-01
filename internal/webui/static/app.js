@@ -1418,9 +1418,6 @@ async function openPane(id, view) {
     recs: false,
     recSource: null,
     streamWhy: "",
-    // recAlt is true once the pane's program took the alternate screen and the
-    // record lane handed the view back to the read poll for good.
-    recAlt: false,
     // open holds the steps the reader unfolded, keyed turn:step, so a reply
     // that changes the session does not fold them again.
     open: new Set(),
@@ -1596,7 +1593,7 @@ function dropToScreen(why) {
   pane.view = "screen";
   renderViewChrome();
   markFollow();
-  if (pane.session === "none" && !pane.recAlt) openTextStream(pane);
+  if (pane.session === "none") openTextStream(pane);
   else pollText();
   startTimers();
 }
@@ -1920,16 +1917,20 @@ function applyRecord(at, rec) {
       scheduleScreen(at, true);
       break;
     case "screen":
-      // A program on the alternate screen has cells, not lines. Its text lands
-      // as one block at the pty's width, which is all the pane can print.
-      at.text = String(rec.cells || "").split("\n");
+      // A program on the alternate screen has a grid, not lines. The grid comes
+      // with its runs, so the colours a TUI chose are painted like any other
+      // row; a record from a pane that predates the runs carries text only.
+      at.text = Array.isArray(rec.l)
+        ? rec.l.map((row) => row || [])
+        : String(rec.cells || "").split("\n");
       scheduleScreen(at, true);
       break;
     case "mode":
-      // A program on the alternate screen emits a whole cells screen per
-      // change: measured 240 KB in ten seconds for one busy pane, where the
-      // read poll is one small reply a second. The pane drops back to the poll.
-      if (rec.alt) dropRecordStream(at);
+      // The alternate screen decides how the rows are drawn: a grid keeps the
+      // pty's columns and is never reflowed, where a shell's log is wrapped at
+      // the page's width.
+      at.alt = !!rec.alt;
+      scheduleScreen(at, true);
       return;
     default:
       // styles, cursor, mode and drop carry no text this view draws.
@@ -2036,24 +2037,6 @@ function openTextStream(at) {
       if (pane === at) openTextStream(at);
     });
   };
-}
-
-// dropRecordStream hands the pane's screen back to the read poll. A program on
-// the alternate screen has no line structure to give, and the poll draws the
-// same text for a fraction of the bytes.
-function dropRecordStream(at) {
-  closeTextStream(at);
-  at.recs = false;
-  at.recAlt = true;
-  at.text = [];
-  at.pending = [];
-  at.pendingRows = 0;
-  at.domRows = 0;
-  at.fullPaint = false;
-  if (pane !== at) return;
-  $("text").textContent = "";
-  pollText();
-  startTimers();
 }
 
 // closeTextStream hangs up one pane's record stream, so a page in a pocket

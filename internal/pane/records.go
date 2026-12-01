@@ -237,10 +237,15 @@ type ModeRecord struct {
 // record is the row of the screen.
 type ScreenRecord struct {
 	RecordHead
-	Cols      int    `json:"cols"`
-	Rows      int    `json:"rows"`
-	Cells     string `json:"cells"`
-	Truncated bool   `json:"truncated,omitempty"`
+	Cols int `json:"cols"`
+	Rows int `json:"rows"`
+	// Cells is the grid as text, a newline between rows, for a reader that
+	// draws text. L is the same grid as spans, so a reader can paint the
+	// colours a full-screen program chose: a pane on the alternate screen has
+	// no line structure to give, and this is the only record that carries it.
+	Cells     string   `json:"cells"`
+	L         [][]Span `json:"l,omitempty"`
+	Truncated bool     `json:"truncated,omitempty"`
 }
 
 // DropRecord says content was not sent, so a view can say so instead of showing
@@ -672,6 +677,7 @@ func (r *Recorder) emitScreen(force bool) {
 	g := r.term.Grid()
 	cols, rows := g.Size()
 	lines := make([]string, rows)
+	runs := make([][]Span, rows)
 	last := -1
 	for y := 0; y < rows; y++ {
 		if t := g.Text(y); t != "" {
@@ -679,13 +685,25 @@ func (r *Recorder) emitScreen(force bool) {
 			last = y
 		}
 	}
+	for y := 0; y <= last; y++ {
+		runs[y] = r.rowSpans(g.Row(y))
+	}
 	cells, cut := joinRows(lines[:last+1])
-	if !force && r.frameSet && cells == r.frame && cut == r.frameCut {
+	// Two frames can share their text and differ in colour, so the runs are
+	// part of what decides a repaint.
+	runs = runs[:last+1]
+	key := cells
+	if len(runs) > 0 {
+		if b, err := json.Marshal(runs); err == nil {
+			key += string(b)
+		}
+	}
+	if !force && r.frameSet && key == r.frame && cut == r.frameCut {
 		return
 	}
-	r.frame, r.frameCut, r.frameSet = cells, cut, true
+	r.frame, r.frameCut, r.frameSet = key, cut, true
 	r.flushStyles()
-	r.push(&ScreenRecord{RecordHead: r.head(RecScreen), Cols: cols, Rows: rows, Cells: cells, Truncated: cut})
+	r.push(&ScreenRecord{RecordHead: r.head(RecScreen), Cols: cols, Rows: rows, Cells: cells, L: runs, Truncated: cut})
 	if cut {
 		r.emitDrop("budget", 1)
 	}

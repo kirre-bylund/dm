@@ -383,6 +383,48 @@ func TestRecordsStylesAndLinks(t *testing.T) {
 	}
 }
 
+// TestRecordsAltScreenCarriesRuns proves a full-screen program's colours reach
+// the reader. A pane on the alternate screen has no line structure to give, so
+// the screen record is the only place its colours can ride, and it carries the
+// same span form a line does. The text stays for a reader that draws text.
+func TestRecordsAltScreenCarriesRuns(t *testing.T) {
+	term := vt.NewTerm(20, 3)
+	rec := NewRecorder(term)
+
+	recWrite(t, term, rec, "\x1b[?1049h\x1b[H\x1b[2J\x1b[31mred\x1b[0m plain")
+	recs := recTake(t, rec)
+	screen := recWhere(recs, RecScreen)
+	if len(screen) != 1 {
+		t.Fatalf("the alternate screen emitted %d screen records, want one", len(screen))
+	}
+	if cells, _ := screen[0]["cells"].(string); !strings.Contains(cells, "red plain") {
+		t.Errorf("the picture's text is %q, want the program's text", cells)
+	}
+	rows, ok := screen[0]["l"].([]any)
+	if !ok || len(rows) == 0 {
+		t.Fatalf("the screen record carries no runs: %v", screen[0]["l"])
+	}
+	row, ok := rows[0].([]any)
+	if !ok || len(row) == 0 {
+		t.Fatalf("row 0 is %v, want spans", rows[0])
+	}
+	span := row[0].([]any)
+	if span[1] != "red" {
+		t.Errorf("the first span is %v, want the red run", span)
+	}
+	var entries []any
+	for _, s := range recWhere(recs, RecStyles) {
+		entries = append(entries, s["s"].([]any)...)
+	}
+	idx := int(span[0].(float64))
+	if idx >= len(entries) {
+		t.Fatalf("span index %d is past the table's %d entries", idx, len(entries))
+	}
+	if fg := entries[idx].(map[string]any)["fg"]; fg != "p1" {
+		t.Errorf("the red run's table entry carries fg %v, want the palette index SGR 31 sets", fg)
+	}
+}
+
 // TestRecordsAltScreenModeThenScreen proves a program that takes the alternate
 // screen is announced with a mode record and then painted with cells, and that
 // the log resumes on exit.
