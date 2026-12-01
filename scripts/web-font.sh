@@ -64,6 +64,37 @@ subset() {
 	mv "$CACHE/$name.woff2" "$OUT/$name.woff2"
 }
 
+# subset_from_cmap builds one face from every codepoint the source has below the
+# private use blocks, so the page never falls back for a character the terminal's
+# own font can draw.
+subset_from_cmap() {
+	local name=$1
+	python3 - "$CACHE/$SOURCE" > "$CACHE/$name.ranges" <<'RANGES'
+import sys
+from fontTools.ttLib import TTFont
+
+font = TTFont(sys.argv[1])
+cps = sorted(c for c in font.getBestCmap() if c < 0xE000)
+runs = []
+start = prev = cps[0]
+for c in cps[1:]:
+    if c == prev + 1:
+        prev = c
+        continue
+    runs.append((start, prev))
+    start = prev = c
+runs.append((start, prev))
+print(",".join(f"U+{a:04X}-{b:04X}" if a != b else f"U+{a:04X}" for a, b in runs))
+RANGES
+	pyftsubset "$CACHE/$SOURCE" \
+		--output-file="$CACHE/$name.ttf" \
+		--unicodes-file="$CACHE/$name.ranges" \
+		--layout-features='' --no-hinting >/dev/null
+	rename "$CACHE/$name.ttf"
+	woff2_compress "$CACHE/$name.ttf" >/dev/null
+	mv "$CACHE/$name.woff2" "$OUT/$name.woff2"
+}
+
 # rename replaces the family and the PostScript name, so the subset is "dm mono"
 # and not a face claiming to be Fira Mono.
 rename() {
@@ -88,13 +119,13 @@ font.save(path)
 PY
 }
 
-# The text face: Latin, the punctuation prose uses, arrows, box drawing, the
-# block and geometric shapes a TUI draws, and braille, which is what a graph in
-# btop or a sparkline in a prompt is made of. Every one of these is exactly one
-# cell wide in this font, so a grid stays a grid. A glyph the face does not
-# carry falls back to a system font at another width, which is how a btop screen
-# came out skewed.
-subset "U+0020-007E,U+00A0-017F,U+2000-206F,U+2190-21FF,U+23FB-23FE,U+2500-25FF,U+2800-28FF" dm-mono-text
+# The text face: every codepoint the font carries below the private use blocks,
+# taken from the font itself. A hand-kept list drifts from the file, and a glyph
+# the face does not carry falls back to a system font at another advance, which
+# shifts everything to its right: braille and the block bars were missing that
+# way, and every row of a btop screen leaned. Asking the file is both smaller
+# and self-maintaining, because a face declares what it holds.
+subset_from_cmap dm-mono-text
 
 # The icon face: the two private use blocks the Nerd Fonts patch fills, which is
 # every glyph a prompt, a TUI or dm's own rail prints.
