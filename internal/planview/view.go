@@ -1,4 +1,4 @@
-package dungeon
+package planview
 
 import (
 	"context"
@@ -193,8 +193,8 @@ func loadSnapshot(planPath, statePath string) refreshedMsg {
 
 // loadSnapshotFor is loadSnapshot with a backend the operator forced.
 func loadSnapshotFor(planPath, statePath, backend string) refreshedMsg {
-	p, code := loadValidPlan(planPath, io.Discard)
-	if code != 0 {
+	p, ok := loadValidPlan(planPath)
+	if !ok {
 		return refreshedMsg{err: fmt.Errorf("no usable plan at %s: run dungeon init or dungeon check", planPath)}
 	}
 	st, err := plan.LoadState(statePath)
@@ -323,7 +323,7 @@ func (m *viewModel) runPrefix(key string) tea.Cmd {
 			m.notice = "no link on this unit"
 			return nil
 		}
-		if err := openURL(u.Link); err != nil {
+		if err := OpenURL(u.Link); err != nil {
 			m.notice = "cannot open: " + err.Error()
 		}
 		return nil
@@ -1134,7 +1134,9 @@ func orDash(s string) string {
 
 // isTerminal reports whether w is a character device, so view can fall back to
 // a single frame when output is piped.
-func isTerminal(w io.Writer) bool {
+// IsTerminal reports whether w is a terminal, so a piped frame is printed
+// once instead of drawn live.
+func IsTerminal(w io.Writer) bool {
 	f, ok := w.(*os.File)
 	if !ok {
 		return false
@@ -1146,105 +1148,18 @@ func isTerminal(w io.Writer) bool {
 	return info.Mode()&os.ModeCharDevice != 0
 }
 
-func viewCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := newFlagSet("view", stderr)
-	planPath, statePath := planFlags(fs)
-	interval := fs.Duration("interval", 2*time.Second, "how often to re-read the plan, the state and the multiplexer")
-	backend := muxFlag(fs)
-	once := fs.Bool("once", false, "print one frame and exit")
-	width := fs.Int("width", 100, "frame width for --once")
-	height := fs.Int("height", 30, "frame height for --once")
-	mode := fs.String("mode", "tree", "tree or sections")
-	detail := fs.String("detail", "", "open the detail pane for this unit (with --once)")
-	hide := fs.Bool("hide-settled", false, "hide done and canceled units")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if code := muxGuard(*backend, stderr); code != 0 {
-		return code
-	}
-	if fs.NArg() > 0 {
-		*planPath = fs.Arg(0)
-	}
-	explicit := fs.NArg() > 0 || *planPath != ""
-	var found []plan.Encounter
-	if !explicit {
-		found = plan.DiscoverPlans()
-		switch len(found) {
-		case 0:
-			*planPath = plan.DefaultPlan()
-		case 1:
-			*planPath = found[0].Path
-			found = nil
-		}
-	}
-	if *statePath == "" {
-		*statePath = plan.StatePath(*planPath)
-	}
-	if *mode != "tree" && *mode != "sections" {
-		fmt.Fprintf(stderr, "dungeon: mode must be tree or sections, not %q\n", *mode)
-		return 2
-	}
-	if len(found) > 1 {
-		if *once || !isTerminal(stdout) || *detail != "" {
-			fmt.Fprintf(stderr, "dungeon: %d encounters under %s\n", len(found), plan.ShortPath(filepath.Dir(found[0].Path)))
-			plan.PrintEncounters(stderr, found)
-			fmt.Fprintln(stderr, "pass --plan to choose one")
-			return 2
-		}
-		pick := newViewModel(*planPath, *statePath, *interval)
-		pick.backend = *backend
-		pick.mode, pick.hideSettled = *mode, *hide
-		pick.width, pick.height = *width, *height
-		pick.choosing = found
-		prog := tea.NewProgram(pick, tea.WithAltScreen(), tea.WithContext(ctx))
-		if _, err := prog.Run(); err != nil {
-			fmt.Fprintf(stderr, "dungeon: %v\n", err)
-			return 2
-		}
-		return 0
-	}
-
-	m := newViewModel(*planPath, *statePath, *interval)
-	m.backend = *backend
-	m.mode, m.hideSettled = *mode, *hide
-	m.width, m.height = *width, *height
-	m = m.applyRefresh(loadSnapshotFor(*planPath, *statePath, *backend))
-	if *detail != "" {
-		for i, id := range m.order {
-			if id != *detail {
-				continue
-			}
-			m.cursor, m.artIdx, m.cardID = i, 0, ""
-			if l := m.snapLoop(id); l != nil {
-				m.overlay, m.roundIdx = "loop", m.currentRoundIndex(*l)
-			} else {
-				m.overlay = "detail"
-			}
-		}
-		if m.overlay == "" {
-			fmt.Fprintf(stderr, "dungeon: unit %q is not visible\n", *detail)
-			return 2
-		}
-	}
-	if m.err != nil {
-		fmt.Fprintf(stderr, "dungeon: %v\n", m.err)
-		return 1
-	}
-
-	if *once || !isTerminal(stdout) {
-		fmt.Fprint(stdout, m.View())
-		return 0
-	}
-	prog := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
-	if _, err := prog.Run(); err != nil {
-		fmt.Fprintf(stderr, "dungeon: %v\n", err)
-		return 2
-	}
-	return 0
-}
-
 func (m viewModel) applyRefresh(r refreshedMsg) viewModel {
 	next, _ := m.Update(r)
 	return next.(viewModel)
+}
+
+// loadValidPlan reads a plan the view can draw. plan.LoadPlan already decodes,
+// validates and expands the loops, so a plan with any finding is one the view
+// must refuse rather than draw half of.
+func loadValidPlan(path string) (plan.Plan, bool) {
+	p, findings, err := plan.LoadPlan(path)
+	if err != nil || len(findings) > 0 {
+		return plan.Plan{}, false
+	}
+	return p, true
 }

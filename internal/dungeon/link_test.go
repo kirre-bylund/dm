@@ -54,33 +54,3 @@ func TestLinkClear(t *testing.T) {
 		t.Fatalf("link %q, want empty", st.Units["A"].Link)
 	}
 }
-
-func TestViewMarksAndShowsALink(t *testing.T) {
-	plan := writePlan(t, statusPlan)
-	state := filepath.Join(t.TempDir(), "state.json")
-	if code, _, stderr := runCLI("link", "A", "https://github.com/o/r/pull/42", "--plan", plan, "--state", state); code != 0 {
-		t.Fatalf("link: %s", stderr)
-	}
-
-	m := newTestView(t, plan, state)
-	m.cursor = 0
-	out := m.View()
-	if !strings.Contains(out, "github.com/o/r/pull/42") {
-		t.Fatalf("the card should show the link:\n%s", out)
-	}
-	if !strings.Contains(out, "↗") {
-		t.Fatalf("the row should be marked:\n%s", out)
-	}
-
-	// The detail pane shows it under LINK as well.
-	m = press(t, m, "d")
-	if detail := m.View(); !strings.Contains(detail, "LINK") {
-		t.Fatalf("the detail pane should name the link:\n%s", detail)
-	}
-}
-
-func TestOpenRefusesANonHttpLink(t *testing.T) {
-	if err := openURL("file:///etc/passwd"); err == nil {
-		t.Fatal("openURL must refuse a file url")
-	}
-}

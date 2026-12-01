@@ -1,4 +1,4 @@
-package dungeon
+package planview
 
 import "github.com/charmbracelet/lipgloss"
 

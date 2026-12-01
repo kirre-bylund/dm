@@ -172,39 +172,3 @@ func TestViewOnceRefusesAmbiguity(t *testing.T) {
 		t.Fatalf("view should refuse and name --plan:\n%s", stderr)
 	}
 }
-
-func TestPickerChoosesAnEncounter(t *testing.T) {
-	root := t.TempDir()
-	first := filepath.Join(root, ".dungeon", "plan.yaml")
-	second := filepath.Join(root, ".dungeon", "auth", "plan.yaml")
-	writeEncounter(t, first, "root")
-	writeEncounter(t, second, "auth")
-	t.Chdir(root)
-
-	m := viewModel{
-		width:    100,
-		height:   30,
-		choosing: []plan.Encounter{{Path: first, Name: "root"}, {Path: second, Name: "auth"}},
-	}
-	out := m.View()
-	for _, want := range []string{"choose an encounter", "root", "auth", "enter open"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("picker missing %q:\n%s", want, out)
-		}
-	}
-
-	m = press(t, m, "j")
-	if m.choice != 1 {
-		t.Fatalf("choice %d, want 1", m.choice)
-	}
-	m = press(t, m, "enter")
-	if len(m.choosing) != 0 {
-		t.Fatal("the picker should close on enter")
-	}
-	if m.planPath != second {
-		t.Fatalf("planPath %q, want %q", m.planPath, second)
-	}
-	if m.statePath != plan.StatePath(second) {
-		t.Fatalf("statePath %q, want %q", m.statePath, plan.StatePath(second))
-	}
-}

@@ -71,6 +71,7 @@ var Layers = []Layer{
 			"dm/internal/keymapview",
 			"dm/internal/palette",
 			"dm/internal/panel",
+			"dm/internal/planview",
 			"dm/internal/rail",
 			"dm/internal/segment",
 			"dm/internal/shot",
@@ -78,7 +79,7 @@ var Layers = []Layer{
 			"dm/internal/testutil",
 			"dm/internal/ui",
 		},
-		MayImport: []string{"presentation", "domain", "leaf"},
+		MayImport: []string{"presentation", "services", "domain", "leaf"},
 	},
 	{
 		Name: "domain",

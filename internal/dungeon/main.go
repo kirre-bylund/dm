@@ -5,6 +5,7 @@ import (
 	"dm/internal/dispatch"
 	"dm/internal/fleet"
 	"dm/internal/plan"
+	"dm/internal/planview"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -49,7 +50,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "rail is retired; dm owns the agent rail.")
 		return 2
 	case "osc-sink":
-		return oscSinkCmd(args[1:], stderr)
+		return planview.OSCSinkCmd(args[1:], stderr)
 	case "link":
 		return linkCmd(args[1:], stdout, stderr)
 	case "attach":

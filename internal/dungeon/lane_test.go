@@ -4,6 +4,7 @@ import (
 	"dm/internal/dispatch"
 	"dm/internal/fleet"
 	"dm/internal/plan"
+	"dm/internal/planview"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,8 +93,7 @@ func TestStatusShowsThePaneHintWhenTheLaneIsGone(t *testing.T) {
 	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
-	m := newTestView(t, p, state)
-	out := m.View()
+	out := planview.Frame(p, state, 120, 30)
 	if !strings.Contains(out, "w1P:p9") {
 		t.Fatalf("the pane hint should survive a dead lane:\n%s", out)
 	}

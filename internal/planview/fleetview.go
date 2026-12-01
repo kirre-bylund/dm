@@ -1,13 +1,11 @@
-package dungeon
+package planview
 
 import (
 	"context"
 	"dm/internal/fleet"
 	"dm/internal/plan"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1432,52 +1430,4 @@ func (m fleetViewModel) footerView() string {
 		keys = m.notice
 	}
 	return ruleStyle.Render(strings.Repeat("─", max(0, m.width))) + "\n" + dimStyle.Render(keys)
-}
-
-func fleetCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := newFlagSet("fleet", stderr)
-	interval := fs.Duration("interval", 2*time.Second, "how often to re-read the fleet")
-	backend := muxFlag(fs)
-	once := fs.Bool("once", false, "print one frame and exit")
-	asJSON := fs.Bool("json", false, "print the fleet model as JSON")
-	width := fs.Int("width", 120, "frame width for --once")
-	height := fs.Int("height", 30, "frame height for --once")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if code := muxGuard(*backend, stderr); code != 0 {
-		return code
-	}
-	if fs.NArg() > 0 {
-		fmt.Fprintln(stderr, "dungeon: fleet reads every encounter; it takes no plan")
-		return 2
-	}
-
-	m := newFleetViewModel(*interval, *backend)
-	m.width, m.height = *width, *height
-	model := plan.BuildFleetModel(ctx, plan.FleetOptions{Cache: m.cache})
-	if *asJSON {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(model); err != nil {
-			fmt.Fprintf(stderr, "dungeon: %v\n", err)
-			return 2
-		}
-		return 0
-	}
-	if *once || !isTerminal(stdout) {
-		m.model = model
-		m.modelAt = time.Now()
-		keep := fleetFirstKey(model, m.expanded)
-		m.rebuildOrder(keep)
-		m.preview, m.previewFor, m.previewHeader, m.previewErr = fleetPreview(ctx, *backend, model, keep)
-		fmt.Fprint(stdout, m.View())
-		return 0
-	}
-	prog := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
-	if _, err := prog.Run(); err != nil {
-		fmt.Fprintf(stderr, "dungeon: %v\n", err)
-		return 2
-	}
-	return 0
 }

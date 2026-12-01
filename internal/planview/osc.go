@@ -1,4 +1,4 @@
-package dungeon
+package planview
 
 import (
 	"bytes"
@@ -96,7 +96,9 @@ func removeOSCStatus(server, pane string) {
 	_ = os.Remove(oscStatePath(server, pane))
 }
 
-func oscSinkCmd(args []string, stderr io.Writer) int {
+// OSCSinkCmd is the osc-sink verb: it consumes one pane's raw output and keeps
+// the last root record.
+func OSCSinkCmd(args []string, stderr io.Writer) int {
 	if len(args) != 2 {
 		fmt.Fprintln(stderr, "usage: dungeon osc-sink <server> <pane>")
 		return 2

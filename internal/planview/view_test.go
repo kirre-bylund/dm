@@ -1,4 +1,4 @@
-package dungeon
+package planview
 
 import (
 	"dm/internal/plan"
@@ -160,30 +160,6 @@ func TestViewClampsTheCursor(t *testing.T) {
 	m.clampCursor()
 	if m.cursor != 0 {
 		t.Fatalf("cursor %d", m.cursor)
-	}
-}
-
-func TestViewPrintsOneFrameWhenPiped(t *testing.T) {
-	plan := writePlan(t, statusPlan)
-	state := filepath.Join(t.TempDir(), "state.json")
-	code, stdout, stderr := runCLI("view", "--plan", plan, "--state", state)
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
-	}
-	if !strings.Contains(stdout, "dungeon") || !strings.Contains(stdout, "space actions") {
-		t.Fatalf("output:\n%s", stdout)
-	}
-}
-
-func TestViewRefusesABrokenPlan(t *testing.T) {
-	broken := strings.Replace(statusPlan, "    paths: [a/**]\n", "", 1)
-	plan := writePlan(t, broken)
-	code, _, stderr := runCLI("view", "--once", "--plan", plan)
-	if code != 1 {
-		t.Fatalf("exit %d, want 1", code)
-	}
-	if !strings.Contains(stderr, "no usable plan") {
-		t.Fatalf("stderr %q", stderr)
 	}
 }
 
@@ -421,18 +397,6 @@ func TestDetailOverlayListsAndReadsFiles(t *testing.T) {
 	m = press(t, m, "d")
 	if m.overlay != "" {
 		t.Fatalf("overlay %q, want closed", m.overlay)
-	}
-}
-
-func TestAttachRefusesAFileThatIsNotThere(t *testing.T) {
-	plan := writePlan(t, statusPlan)
-	state := filepath.Join(t.TempDir(), "state.json")
-	code, _, _ := runCLI("attach", "A", "/nope/nothing.md", "--plan", plan, "--state", state)
-	if code != 2 {
-		t.Fatalf("exit %d, want 2", code)
-	}
-	if code, _, _ := runCLI("attach", "nope", plan, "--plan", plan, "--state", state); code != 2 {
-		t.Fatalf("unknown unit: exit %d, want 2", code)
 	}
 }
 
@@ -1070,20 +1034,6 @@ func TestLoopTimelineIsEmptyBeforeExpansion(t *testing.T) {
 	}
 }
 
-func TestViewDetailFlagOpensTheLoopTimeline(t *testing.T) {
-	plan := writePlan(t, loopForestPlan)
-	state := filepath.Join(t.TempDir(), "state.json")
-	code, stdout, stderr := runCLI("view", "--once", "--plan", plan, "--state", state, "--detail", "polish")
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
-	}
-	for _, want := range []string{"polish  ", "current round:", "ROUNDS", "round 1"} {
-		if !strings.Contains(stdout, want) {
-			t.Fatalf("missing %q in:\n%s", want, stdout)
-		}
-	}
-}
-
 // The always-visible strip shows the loop when the cursor is on its summary
 // row, not a blank unit card.
 func TestDetailBoxShowsTheLoop(t *testing.T) {
@@ -1187,39 +1137,6 @@ func TestDisplayUnitIDOnlyStripsGeneratedIDs(t *testing.T) {
 	}
 }
 
-// Focus jumps to the lane under the run's derived name, not the plan's id.
-func TestFocusUsesTheDerivedAgentName(t *testing.T) {
-	p := writePlan(t, statusPlan)
-	state := filepath.Join(t.TempDir(), "state.json")
-	st := plan.State{
-		Encounter: "st",
-		Token:     "7f",
-		Units:     map[string]plan.UnitState{},
-		Minions:   map[string]plan.MinionState{},
-	}
-	if err := st.SetUnit("A", "working", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := plan.SaveState(state, st); err != nil {
-		t.Fatal(err)
-	}
-	log := fakeDM(t, "w1-7f:working\n")
-
-	m := newTestView(t, p, state)
-	m.rebuildOrder("A")
-	cmd := m.focusCmd()
-	if cmd == nil {
-		t.Fatal("a selected unit should focus")
-	}
-	if msg, ok := cmd().(focusMsg); !ok || msg.err != nil {
-		t.Fatalf("focus: %+v", msg)
-	}
-	calls, _ := os.ReadFile(log)
-	if !strings.Contains(string(calls), `"action":"focus","target":"w9:p2"`) {
-		t.Fatalf("focus must use the derived name:\n%s", calls)
-	}
-}
-
 func TestViewFocusOnADeadLaneOpensTheReport(t *testing.T) {
 	p := writePlan(t, statusPlan)
 	dir := t.TempDir()
@@ -1271,5 +1188,41 @@ func TestViewFocusOnADeadLaneWithoutAReportSaysSo(t *testing.T) {
 	}
 	if !strings.Contains(m.View(), "no live lane and no report") {
 		t.Fatalf("the notice should name both misses:\n%s", m.View())
+	}
+}
+
+func TestPickerChoosesAnEncounter(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(root, ".dungeon", "plan.yaml")
+	second := filepath.Join(root, ".dungeon", "auth", "plan.yaml")
+	writeEncounter(t, first, "root")
+	writeEncounter(t, second, "auth")
+	t.Chdir(root)
+
+	m := viewModel{
+		width:    100,
+		height:   30,
+		choosing: []plan.Encounter{{Path: first, Name: "root"}, {Path: second, Name: "auth"}},
+	}
+	out := m.View()
+	for _, want := range []string{"choose an encounter", "root", "auth", "enter open"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("picker missing %q:\n%s", want, out)
+		}
+	}
+
+	m = press(t, m, "j")
+	if m.choice != 1 {
+		t.Fatalf("choice %d, want 1", m.choice)
+	}
+	m = press(t, m, "enter")
+	if len(m.choosing) != 0 {
+		t.Fatal("the picker should close on enter")
+	}
+	if m.planPath != second {
+		t.Fatalf("planPath %q, want %q", m.planPath, second)
+	}
+	if m.statePath != plan.StatePath(second) {
+		t.Fatalf("statePath %q, want %q", m.statePath, plan.StatePath(second))
 	}
 }

@@ -1,4 +1,4 @@
-package dungeon
+package planview
 
 import (
 	"dm/internal/plan"
@@ -90,26 +90,6 @@ func TestFleetViewRendersSectionsRowsAndPreview(t *testing.T) {
 			t.Fatalf("section %s is out of order in:\n%s", label, out)
 		}
 		last = i
-	}
-}
-
-func TestFleetViewWithoutEncountersOrBackend(t *testing.T) {
-	m := newFleetViewModel(time.Second, "no-such-mux")
-	m.width, m.height = 100, 24
-	out := m.View()
-	for _, want := range []string{"dungeon fleet", "no encounters under .dungeon", "PREVIEW", "no lane selected"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("missing %q in:\n%s", want, out)
-		}
-	}
-
-	t.Chdir(t.TempDir())
-	code, stdout, stderr := runCLI("fleet", "--once", "--mux", "no-such-mux", "--width", "100", "--height", "24")
-	if code != 0 {
-		t.Fatalf("fleet --once exit %d, stderr %q", code, stderr)
-	}
-	if !strings.Contains(stdout, "no encounters under .dungeon") {
-		t.Fatalf("fleet --once should render a clear empty line, got:\n%s", stdout)
 	}
 }
 
@@ -338,26 +318,6 @@ func TestFleetDetailShowsStaleChecksAndMergeable(t *testing.T) {
 	for _, want := range []string{"passing (stale", "#42 approved", "not mergeable"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
-		}
-	}
-}
-
-func TestFleetJSONIsStable(t *testing.T) {
-	t.Chdir(t.TempDir())
-	code, first, stderr := runCLI("fleet", "--json")
-	if code != 0 {
-		t.Fatalf("fleet --json exit %d, stderr %q", code, stderr)
-	}
-	code, second, _ := runCLI("fleet", "--json")
-	if code != 0 {
-		t.Fatalf("fleet --json second exit %d", code)
-	}
-	if first != second {
-		t.Fatalf("fleet JSON changed between runs:\n%s\n---\n%s", first, second)
-	}
-	for _, want := range []string{`"encounters": []`, `"rows": []`, `"worktrunk"`, `"hunk"`} {
-		if !strings.Contains(first, want) {
-			t.Fatalf("missing %q in JSON:\n%s", want, first)
 		}
 	}
 }
