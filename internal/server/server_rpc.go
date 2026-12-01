@@ -141,11 +141,17 @@ func (s *server) handleReq(cl *client, m wire.Msg) {
 		// The pane's content as records, relayed on the socket the client
 		// already holds. The server keeps one record subscription per pane for
 		// every client that asked, so a viewer reads records without ever
-		// dialling a pane socket. It reads content and changes nothing.
+		// dialling a pane socket. It reads content and changes nothing. A
+		// request that names a pane arms that pane alone: a renderer that draws
+		// one pane costs the others no emitter.
 		s.mu.Lock()
-		already := s.recordSubLocked(cl)
-		panes := len(s.recPanes)
+		already, err := s.recordSubLocked(cl, m.Target)
+		panes := len(cl.recPanes)
 		s.mu.Unlock()
+		if err != nil {
+			s.reply(cl, m, nil, err)
+			return
+		}
 		s.reply(cl, m, map[string]any{"panes": panes, "subscribed": !already}, nil)
 
 	case "history":

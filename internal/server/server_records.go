@@ -3,7 +3,9 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -66,12 +68,21 @@ type recConn struct {
 	wmu sync.Mutex
 }
 
-// recordSubLocked puts one client on the record lane, opens a record conn for
-// every pane in the session, and reports whether the client was already on it.
-// The caller holds s.mu.
-func (s *server) recordSubLocked(cl *client) (already bool) {
+// recordSubLocked puts one client on the record lane and arms the panes it
+// asked for: the pane the request names, or every pane in the session when it
+// names none. It reports whether the client was already on the lane, and it
+// refuses a pane the session does not have, so a bad id costs a reply rather
+// than a relay dialling a socket that will never appear. The caller holds s.mu.
+func (s *server) recordSubLocked(cl *client, target string) (already bool, err error) {
 	if s.recClients == nil {
 		s.recClients = map[*client]bool{}
+	}
+	ids := s.sessionPaneIDsLocked()
+	if target != "" {
+		if !slices.Contains(ids, target) {
+			return false, fmt.Errorf("no pane %q", target)
+		}
+		ids = []string{target}
 	}
 	already = s.recClients[cl]
 	s.recClients[cl] = true
@@ -80,18 +91,24 @@ func (s *server) recordSubLocked(cl *client) (already bool) {
 	// the same content in the pane's own width, and sending both would spend
 	// the queue twice for one screen.
 	cl.forgetScreensLocked()
-	for _, id := range s.sessionPaneIDsLocked() {
+	if cl.recPanes == nil {
+		cl.recPanes = map[string]bool{}
+	}
+	for _, id := range ids {
+		// A client that is new to this pane joins a stream that began before it
+		// arrived, so the pane is asked for its content again. A pane the client
+		// already holds is not: it needs no second screen.
+		fresh := !cl.recPanes[id]
+		cl.recPanes[id] = true
 		rc := s.ensureRecordLocked(id)
-		if rc.c != nil {
-			// The pane's conn is already open, so this client joins a stream
-			// that began before it arrived. Its content is asked for again: the
-			// pane answers with a whole style table and the screen as it is, so
-			// every client on the conn restarts from the same screen instead of
-			// one of them drawing a screen from before it joined.
+		if fresh && rc.c != nil {
+			// The pane answers with a whole style table and the screen as it
+			// is, so every client on the conn restarts from the same screen
+			// instead of one of them drawing a screen from before it joined.
 			s.resubscribe(rc)
 		}
 	}
-	return already
+	return already, nil
 }
 
 // resubscribe asks one pane to send its content again on the live record conn.
@@ -125,9 +142,9 @@ func (c *client) forgetScreensLocked() {
 	c.bufferedBytes = 0
 }
 
-// releaseRecordClient takes one client off the record lane. The last one to
-// leave closes every conn the server held for the lane, so no pane keeps an
-// emitter running for a client that is not there.
+// releaseRecordClient takes one client off the record lane. A pane whose last
+// client left closes its conn, so no pane keeps an emitter running for a client
+// that is not there, and a pane another client still draws keeps streaming.
 func (s *server) releaseRecordClient(cl *client) {
 	s.mu.Lock()
 	if s.recClients == nil {
@@ -136,18 +153,33 @@ func (s *server) releaseRecordClient(cl *client) {
 	}
 	delete(s.recClients, cl)
 	var closing []net.Conn
-	if len(s.recClients) == 0 {
-		for id, rc := range s.recPanes {
+	for id := range cl.recPanes {
+		if s.paneWantedLocked(id) {
+			continue
+		}
+		if rc := s.recPanes[id]; rc != nil {
 			if rc.c != nil {
 				closing = append(closing, rc.c)
 			}
 			delete(s.recPanes, id)
 		}
 	}
+	cl.recPanes = nil
 	s.mu.Unlock()
 	for _, c := range closing {
 		_ = c.Close()
 	}
+}
+
+// paneWantedLocked reports whether any client on the lane asked for this pane.
+// The caller holds s.mu.
+func (s *server) paneWantedLocked(id string) bool {
+	for cl := range s.recClients {
+		if cl.recPanes[id] {
+			return true
+		}
+	}
+	return false
 }
 
 // ensureRecordLocked starts the server's record subscription for one pane, or
@@ -285,7 +317,7 @@ func (s *server) dialRecord(id string, rc *recConn) (net.Conn, error) {
 	// Take ownership only now that the subscription is live, so a client that
 	// left while this dial ran closes the conn instead of leaking it.
 	s.mu.Lock()
-	if s.recPanes[id] != rc || len(s.recClients) == 0 {
+	if s.recPanes[id] != rc || !s.paneWantedLocked(id) {
 		s.mu.Unlock()
 		_ = c.Close()
 		return nil, errRecordUnwanted
@@ -296,7 +328,7 @@ func (s *server) dialRecord(id string, rc *recConn) (net.Conn, error) {
 }
 
 // recordWanted reports whether the pane's relay should keep its conn: a client
-// still wants records and this relay still owns the pane's entry.
+// still wants this pane's records and this relay still owns its entry.
 //
 // The pane's control conn is deliberately not a condition. The record conn is the
 // server's own subscription to the daemon's socket, and a control conn that is
@@ -309,7 +341,7 @@ func (s *server) dialRecord(id string, rc *recConn) (net.Conn, error) {
 func (s *server) recordWanted(id string, rc *recConn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.recClients) > 0 && s.recPanes[id] == rc
+	return s.recPanes[id] == rc && s.paneWantedLocked(id)
 }
 
 // clearRecordConn forgets a conn that ended, so a closer does not close it
@@ -336,17 +368,17 @@ func (s *server) dropRecordConn(id string, rc *recConn) {
 	}
 }
 
-// fanOutRecord hands one pane's record to every client on the lane. A client's
-// own queue bounds it: a slow one is evicted by that bound and never holds this
-// goroutine, the pane conn or another client.
+// fanOutRecord hands one pane's record to every client that asked for that
+// pane. A client's own queue bounds it: a slow one is evicted by that bound and
+// never holds this goroutine, the pane conn or another client.
 func (s *server) fanOutRecord(id string, m wire.Msg) {
 	if len(m.Rec) == 0 {
 		return
 	}
 	s.mu.Lock()
-	if len(s.recClients) > 0 {
-		out := wire.Msg{Type: "record", Target: id, Rec: m.Rec}
-		for cl := range s.recClients {
+	out := wire.Msg{Type: "record", Target: id, Rec: m.Rec}
+	for cl := range s.recClients {
+		if cl.recPanes[id] {
 			_ = cl.deliver(out)
 		}
 	}
@@ -363,9 +395,9 @@ func (s *server) fanOutRecordDrop(id string) {
 		return
 	}
 	s.mu.Lock()
-	if len(s.recClients) > 0 {
-		out := wire.Msg{Type: "record", Target: id, Rec: rec}
-		for cl := range s.recClients {
+	out := wire.Msg{Type: "record", Target: id, Rec: rec}
+	for cl := range s.recClients {
+		if cl.recPanes[id] {
 			_ = cl.deliver(out)
 		}
 	}

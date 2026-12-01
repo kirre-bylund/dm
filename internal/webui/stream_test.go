@@ -47,6 +47,30 @@ func streamSession(t *testing.T, sock string, frames ...wire.Msg) (closed <-chan
 	return gone
 }
 
+// streamRecordsSession answers one attach and the record subscription that
+// follows it, reports the subscription on asked, then sends frames and holds the
+// connection until the client ends it.
+func streamRecordsSession(t *testing.T, sock string, asked chan<- wire.Msg, frames ...wire.Msg) {
+	t.Helper()
+	listenUnix(t, sock, func(c net.Conn) {
+		m, err := wire.ReadMsg(c)
+		if err != nil || m.Type != "attach" || m.Role != wire.RoleViewer || m.Input {
+			return
+		}
+		req, err := wire.ReadMsg(c)
+		if err != nil {
+			return
+		}
+		asked <- req
+		for _, f := range frames {
+			if err := wire.WriteMsg(c, f); err != nil {
+				return
+			}
+		}
+		_, _ = wire.ReadMsg(c)
+	})
+}
+
 // streamSnapshot is a session state lane naming one pane, stamped with the
 // version this build speaks.
 func streamSnapshot(id string) *wire.Snapshot { return snapshotAt(wire.StreamVersion, id) }
@@ -246,6 +270,83 @@ func TestStreamUnknownVersionEndsWithTheVersion(t *testing.T) {
 	}
 	if !strings.Contains(f.Reason, "99") {
 		t.Fatalf("reason %q does not name the refused version", f.Reason)
+	}
+}
+
+// TestStreamCarriesRecordsForOnePane proves the record mode: the stream asks
+// the session for one pane's records, and a record event arrives as the pane
+// wrote it, with no base64 and no cell frame beside it.
+func TestStreamCarriesRecordsForOnePane(t *testing.T) {
+	session := "main"
+	dir := root(t, session)
+	asked := make(chan wire.Msg, 1)
+	rec := []byte(`{"v":1,"t":"line","seq":2,"w":"hard","s":[[0,"recorded"]]}`)
+	streamRecordsSession(t, paths.ServerSockAt(dir, session), asked,
+		wire.Msg{Type: "snapshot", Snap: streamSnapshot("w1p1")},
+		wire.Msg{Type: "resp", Action: "record-sub", ID: 1, OK: true},
+		wire.Msg{Type: "record", Target: "w1p1", Rec: rec},
+	)
+
+	srv := httptest.NewServer(handler(Config{Session: session, Root: dir, Token: "t"}))
+	defer srv.Close()
+
+	res := get(t, srv.URL, "/api/stream?t=t&records=1&pane=w1p1")
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", res.StatusCode)
+	}
+
+	select {
+	case req := <-asked:
+		if req.Action != "record-sub" {
+			t.Fatalf("the stream sent %q, want the record subscription", req.Action)
+		}
+		if req.Target != "w1p1" {
+			t.Fatalf("the subscription names %q, want the pane the page is drawing", req.Target)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the stream never asked for records")
+	}
+
+	evs := readSSE(t, res.Body, 2)
+	if got := []string{evs[0].name, evs[1].name}; strings.Join(got, ",") != "snapshot,record" {
+		t.Fatalf("events %v, want snapshot,record", got)
+	}
+	f := decodeFrame(t, evs[1])
+	if f.Pane != "w1p1" {
+		t.Fatalf("record pane %q", f.Pane)
+	}
+	if string(f.Record) != string(rec) {
+		t.Fatalf("the record event carries %s, want the pane's own record %s", f.Record, rec)
+	}
+	if f.Data != "" {
+		t.Fatalf("the record event carries base64 data %q", f.Data)
+	}
+
+	// The record is one object a browser reads without a copy of its shape.
+	var obj struct {
+		V int    `json:"v"`
+		T string `json:"t"`
+	}
+	if err := json.Unmarshal(f.Record, &obj); err != nil {
+		t.Fatalf("the record is not JSON: %v", err)
+	}
+	if obj.V != wire.RecordVersion || obj.T != "line" {
+		t.Fatalf("the record says v=%d t=%q, want the pane's own v and t", obj.V, obj.T)
+	}
+}
+
+// TestStreamRefusesABadPane proves a malformed pane id is refused before any
+// session is dialled, the way every other pane route refuses one.
+func TestStreamRefusesABadPane(t *testing.T) {
+	cfg := Config{Session: "main", Root: root(t, "main"), Token: "t"}
+	srv := httptest.NewServer(handler(cfg))
+	defer srv.Close()
+
+	res := get(t, srv.URL, "/api/stream?t=t&records=1&pane=bogus")
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400", res.StatusCode)
 	}
 }
 

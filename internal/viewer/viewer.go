@@ -109,6 +109,10 @@ type Config struct {
 	// sends records alone: no screen and no bytes. A viewer in this mode keeps
 	// no pane terminal, because the session sends it no cells.
 	Records bool
+	// RecordPane narrows a records subscription to one pane. Empty asks for the
+	// whole session, which is what a reader that draws every pane wants. A
+	// renderer that draws one pane names it, so the others arm no emitter.
+	RecordPane string
 }
 
 // Viewer is one subscription to a session. Its state is replaced by the lanes
@@ -123,8 +127,10 @@ type Viewer struct {
 	snap  *wire.Snapshot
 	terms map[string]*vt.Term
 	// records is the content mode the attach frame was paired with: the record
-	// stream, or the pane lane.
-	records bool
+	// stream, or the pane lane. recordPane narrows that stream to one pane, and
+	// is empty when the viewer takes the whole session.
+	records    bool
+	recordPane string
 }
 
 // New builds a viewer. It refuses a Config without a dialer, because a viewer
@@ -137,6 +143,7 @@ func New(cfg Config) (*Viewer, error) {
 		dial:        cfg.Dial,
 		onEvent:     cfg.OnEvent,
 		records:     cfg.Records,
+		recordPane:  cfg.RecordPane,
 		maxAttempts: cfg.MaxAttempts,
 		backoff:     cfg.Backoff,
 		terms:       map[string]*vt.Term{},
@@ -219,8 +226,14 @@ func (v *Viewer) subscribe(ctx context.Context) (bool, error) {
 	}
 	if v.records {
 		// The lanes are one content mode: asking for records is what stops the
-		// session sending this conn screens and bytes.
-		if err := wire.WriteMsg(conn, wire.Msg{Type: "req", Action: "record-sub", ID: recordSubID}); err != nil {
+		// session sending this conn screens and bytes. A named pane asks for
+		// that pane alone, so a renderer that draws one pane costs the other
+		// panes no emitter.
+		req := wire.Msg{Type: "req", Action: "record-sub", ID: recordSubID}
+		if v.recordPane != "" {
+			req.Target = v.recordPane
+		}
+		if err := wire.WriteMsg(conn, req); err != nil {
 			return false, err
 		}
 	}

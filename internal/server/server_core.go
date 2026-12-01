@@ -253,6 +253,11 @@ type client struct {
 	// that cannot take the next record evicts it instead of dropping into a
 	// picture resync. Guarded by s.mu.
 	recs bool
+	// recPanes names the panes this client asked for on the record lane:
+	// empty before a subscription, the panes it named after one. A pane is
+	// armed only for the clients that want it, and released when the last of
+	// them leaves. Guarded by s.mu.
+	recPanes map[string]bool
 	// covered is the newest picture this viewer holds, per pane: the value is
 	// the pane's publish count at the moment the picture was taken. Every byte
 	// at or before it is in that picture and is spent; every byte after it is

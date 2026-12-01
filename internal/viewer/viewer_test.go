@@ -564,6 +564,45 @@ func TestRecordsAsksForTheStreamAndCarriesItWhole(t *testing.T) {
 	}
 }
 
+// TestRecordPaneAsksForThatPane proves a records viewer that names a pane puts
+// the id on the subscription, so the session arms that pane alone.
+func TestRecordPaneAsksForThatPane(t *testing.T) {
+	t.Parallel()
+	f := &fakeSession{t: t}
+	asked := make(chan wire.Msg, 1)
+	f.scripts = []func(net.Conn){func(c net.Conn) {
+		if _, ok := readAttach(t, c); !ok {
+			return
+		}
+		m, err := wire.ReadMsg(c)
+		if err != nil {
+			return
+		}
+		asked <- m
+		writeFrames(c, wire.Msg{Type: "snapshot", Snap: testSnapshot(wire.StreamVersion, "w1p1")})
+		writeFrames(c, wire.Msg{Type: "resp", Action: "record-sub", ID: m.ID, OK: true})
+		_, _ = wire.ReadMsg(c)
+	}}
+	v, err := New(Config{Dial: f.dial, Records: true, RecordPane: "w1p1", OnEvent: func(Event) error { return nil }})
+	if err != nil {
+		t.Fatalf("viewer.New: %v", err)
+	}
+	stop := runIn(t, v)
+	defer stop()
+
+	select {
+	case m := <-asked:
+		if m.Action != "record-sub" {
+			t.Fatalf("the viewer sent %q, want the record subscription", m.Action)
+		}
+		if m.Target != "w1p1" {
+			t.Fatalf("the subscription names %q, want the pane it was told to draw", m.Target)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the viewer never asked for records")
+	}
+}
+
 // TestCellModeSendsNoRequest proves the default viewer still sends one frame: the
 // record subscription belongs to the mode that asked for it.
 func TestCellModeSendsNoRequest(t *testing.T) {

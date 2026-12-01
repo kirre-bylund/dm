@@ -94,15 +94,26 @@ and the pane list below it stays the way in.
 
 `GET /api/stream` carries the session stream as server-sent events, behind the
 same token as every other `/api` route. It is the stream `dm watch --raw`
-prints, not a second view of it.
+prints, not a second view of it. Add `records=1` and it is the stream `dm watch`
+prints instead: the record lane.
 
 | event | payload |
 | --- | --- |
 | `snapshot` | the whole session state |
 | `screen` | one pane's starting picture, base64 of its vt snapshot JSON |
 | `bytes` | one pane's live output after that screen, base64 |
+| `record` | one pane record, the pane's own object as it wrote it |
 | `exit` | a pane that died |
 | `end` | why the stream stopped |
+
+A record event carries the record's own JSON in `record`, with the pane id on
+the frame beside it, so a renderer reads `v`, `t` and the fields without a copy
+of the shape. The cell lanes and the record lane are one content mode: a
+`records=1` stream carries no `screen` and no `bytes`.
+
+`pane` names the one pane the stream follows. The session arms a record
+subscription only for the panes a client asked for, so a page that draws one
+pane costs the other panes no emitter.
 
 Every event carries two version fields. `version` is the stream version this
 route speaks. `sessionVersion` is the version the session answered, and it is
@@ -111,7 +122,9 @@ client refuses a version it does not know and names the one it saw.
 
 When the session answers, the first event is `snapshot` and its `sessionVersion`
 matches the snapshot's own version. A screen follows for each pane, then live
-bytes, in the order the stream carries them.
+bytes, in the order the stream carries them. In record mode a record follows for
+each pane instead, so a client that asked for one pane takes the snapshot and
+that pane's records.
 
 When the session cannot answer, there is no snapshot. The first and only event
 is then `end`, and it carries both fields: `version` is still what this route

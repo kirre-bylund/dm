@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"dm/internal/layout"
 	"dm/internal/session"
 	"dm/internal/wire"
 )
@@ -212,6 +214,32 @@ func (f *relayFixture) recordSub(t *testing.T, c *allowClient) wire.Msg {
 	return c.waitResp(t, "record-sub")
 }
 
+// recordSubPane asks for one pane's records and returns the reply.
+func (f *relayFixture) recordSubPane(t *testing.T, c *allowClient, id string) wire.Msg {
+	t.Helper()
+	c.send(t, wire.Msg{Type: "req", Action: "record-sub", ID: 42, Target: id})
+	return c.waitResp(t, "record-sub")
+}
+
+// secondPane adds a pane beside the fixture's own and a fake daemon behind its
+// socket, so a test proves one client's subscription arms one pane and no other.
+func (f *relayFixture) secondPane(t *testing.T) (string, *relayPane) {
+	t.Helper()
+	f.s.mu.Lock()
+	w := f.s.st.ActiveWindow()
+	id := w.NewPaneID()
+	first := f.pane
+	w.Root = &layout.Node{
+		Dir:   "right",
+		Kids:  []*layout.Node{{Pane: first}, {Pane: id}},
+		Sizes: []float64{0.5, 0.5},
+	}
+	f.s.st.Panes[id] = &session.PaneState{}
+	f.s.mu.Unlock()
+	adoptPanes(t, f.s, []string{id})
+	return id, newRelayPane(t, f.s.st, id)
+}
+
 // subscribed waits until the server has subscribed the pane's records. A join
 // asks for the content again on the same conn, so the count only grows.
 func (f *relayFixture) subscribed(t *testing.T) {
@@ -324,6 +352,112 @@ func TestRecordSubRelaysOverTheSessionSocket(t *testing.T) {
 	}
 	if string(m.Rec) != rec {
 		t.Errorf("the record frame carries %s, want the pane's own record %s", m.Rec, rec)
+	}
+}
+
+// TestRecordSubNamesOnePane proves a targeted subscription arms the pane it
+// names and no other: a phone drawing one pane does not put the whole session
+// on the record lane.
+func TestRecordSubNamesOnePane(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t, "relaytarget")
+	_, od := f.secondPane(t)
+	c := f.client(t)
+
+	reply := f.recordSubPane(t, c, f.pane)
+	if !reply.OK {
+		t.Fatalf("record-sub was refused: %s", reply.Error)
+	}
+	var res struct {
+		Panes int `json:"panes"`
+	}
+	if err := json.Unmarshal(reply.Res, &res); err != nil {
+		t.Fatalf("the reply is not JSON: %v", err)
+	}
+	if res.Panes != 1 {
+		t.Errorf("the reply names %d panes, want the one pane the client asked for", res.Panes)
+	}
+	f.subscribed(t)
+	// The pane nobody named gets no conn at all, not a late one.
+	time.Sleep(100 * time.Millisecond)
+	if _, subs := od.counts(); subs != 0 {
+		t.Errorf("the pane nobody named was subscribed %d times", subs)
+	}
+
+	// And its records never reach the client.
+	od.push(t, `{"v":1,"t":"line","seq":1,"w":"hard","s":[[0,"other"]]}`)
+	f.d.push(t, `{"v":1,"t":"line","seq":1,"w":"hard","s":[[0,"named"]]}`)
+	var m wire.Msg
+	for {
+		m = waitRecord(t, c)
+		if strings.Contains(string(m.Rec), `"named"`) {
+			break
+		}
+	}
+	if m.Target != f.pane {
+		t.Errorf("the record names %q, want the pane the client asked for", m.Target)
+	}
+}
+
+// TestRecordSubRefusesAPaneTheSessionDoesNotHave proves a bad target costs a
+// reply: a relay is never dialled for a pane that is not in the tree.
+func TestRecordSubRefusesAPaneTheSessionDoesNotHave(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t, "relaybadtarget")
+	c := f.client(t)
+
+	reply := f.recordSubPane(t, c, "w9p9")
+	if reply.OK {
+		t.Fatal("record-sub accepted a pane the session does not have")
+	}
+	if !strings.Contains(reply.Error, "w9p9") {
+		t.Errorf("the refusal %q does not name the pane", reply.Error)
+	}
+	f.s.mu.Lock()
+	armed := len(f.s.recPanes)
+	f.s.mu.Unlock()
+	if armed != 0 {
+		t.Errorf("%d panes were armed by a refused subscription", armed)
+	}
+}
+
+// TestRecordReleaseKeepsAnotherPanesStream proves the release is per pane: a
+// client that leaves takes only its own pane's conn with it, and the pane
+// another client still draws keeps streaming.
+func TestRecordReleaseKeepsAnotherPanesStream(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t, "relayrelease")
+	other, od := f.secondPane(t)
+	one, two := f.client(t), f.client(t)
+
+	if reply := f.recordSubPane(t, one, f.pane); !reply.OK {
+		t.Fatalf("the first record-sub was refused: %s", reply.Error)
+	}
+	if reply := f.recordSubPane(t, two, other); !reply.OK {
+		t.Fatalf("the second record-sub was refused: %s", reply.Error)
+	}
+	f.subscribed(t)
+	waitFor(t, func() bool { _, subs := od.counts(); return subs >= 1 })
+
+	_ = one.conn.Close()
+	waitFor(t, func() bool {
+		f.s.mu.Lock()
+		defer f.s.mu.Unlock()
+		return f.s.recPanes[f.pane] == nil
+	})
+	f.s.mu.Lock()
+	kept := f.s.recPanes[other] != nil
+	f.s.mu.Unlock()
+	if !kept {
+		t.Fatal("the pane another client still draws lost its record conn")
+	}
+
+	od.push(t, `{"v":1,"t":"line","seq":3,"w":"hard","s":[[0,"kept"]]}`)
+	for {
+		m := waitRecord(t, two)
+		if strings.Contains(string(m.Rec), `"kept"`) {
+			break
+		}
 	}
 }
 

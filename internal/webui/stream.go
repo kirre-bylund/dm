@@ -34,8 +34,8 @@ var errStreamFull = errors.New("slow reader: the client fell behind the stream")
 // streamFrame is one event's payload. It is the shape dm watch prints, so one
 // decoder serves the CLI and a browser.
 type streamFrame struct {
-	// Type is the wire frame's own name: snapshot, screen, bytes or exit. It
-	// repeats as the event: line's name, so a client may read either.
+	// Type is the wire frame's own name: snapshot, screen, bytes, record or
+	// exit. It repeats as the event: line's name, so a client may read either.
 	Type string `json:"type"`
 	// Version is the stream version this route speaks. Every frame carries it,
 	// the end frame included, so a client refuses a version it does not know
@@ -53,6 +53,10 @@ type streamFrame struct {
 	// Data is base64: the pane's visible terminal state as its vt snapshot JSON
 	// for a screen frame, the live bytes for a bytes frame.
 	Data string `json:"data,omitempty"`
+	// Record is one pane record, carried as the pane wrote it: v, t and the
+	// record's own fields, with the pane id on the frame beside it. It is the
+	// record lane's payload, and Data is empty on a record event.
+	Record json.RawMessage `json:"record,omitempty"`
 	// Reason names why a stream ended. Only the end event carries it.
 	Reason string `json:"reason,omitempty"`
 }
@@ -65,6 +69,12 @@ type streamFrame struct {
 // the subscription sends one attach frame and never a key, a claim or a resize,
 // so --read-only changes nothing here and no client of this route can move the
 // session.
+//
+// With records the stream carries the record lane instead of the cell lanes:
+// each pane's content as the records the session publishes, so a renderer wraps
+// a line at its own width and needs no terminal parser. A pane query narrows
+// that to the one pane a page is drawing, and the panes it does not name arm no
+// emitter.
 //
 // A client that stops reading is closed, not waited for. When the queue fills,
 // the subscription ends and the stream sends one final end event naming why; the
@@ -82,6 +92,14 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "dm web: response is not streamable", http.StatusInternalServerError)
 		return
 	}
+	// records asks for the record lane instead of the cell lanes, and pane names
+	// the one pane a page is drawing.
+	records := r.URL.Query().Get("records") != ""
+	pane := r.URL.Query().Get("pane")
+	if pane != "" && !paneIDPattern.MatchString(pane) {
+		http.Error(w, "dm web: bad pane id", http.StatusBadRequest)
+		return
+	}
 	sock := paths.ServerSockAt(h.cfg.Root, h.cfg.Session)
 	q := newStreamQueue(streamQueueLimit)
 	v, err := viewer.New(viewer.Config{
@@ -90,7 +108,9 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 		Dial: func() (net.Conn, error) {
 			return net.DialTimeout("unix", sock, streamDialTimeout)
 		},
-		OnEvent: q.push,
+		OnEvent:    q.push,
+		Records:    records,
+		RecordPane: pane,
 	})
 	if err != nil {
 		http.Error(w, "dm web: "+err.Error(), http.StatusInternalServerError)
@@ -295,6 +315,11 @@ func frameOf(ev viewer.Event) (streamFrame, error) {
 		f.Data = base64.StdEncoding.EncodeToString(b)
 	case viewer.EventBytes:
 		f.Data = base64.StdEncoding.EncodeToString(ev.Data)
+	case viewer.EventRecord:
+		// The record is the pane's own object, so it travels as it is: a
+		// browser reads v, t and the record's fields without a copy of the
+		// shape, and the pane id rides the frame beside it.
+		f.Record = json.RawMessage(ev.Rec)
 	}
 	return f, nil
 }
