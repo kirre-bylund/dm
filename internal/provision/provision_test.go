@@ -37,6 +37,7 @@ func writeArtefacts(t *testing.T, repo string) {
 	t.Helper()
 	writeFile(t, filepath.Join(repo, extensionSource), "export {};\n")
 	writeFile(t, filepath.Join(repo, skillSource, "SKILL.md"), "---\nname: dm-fleet\n---\n")
+	writeFile(t, filepath.Join(repo, dungeonSource, "SKILL.md"), "---\nname: dungeon\n---\n")
 }
 
 func writeFile(t *testing.T, path, body string) {
@@ -68,10 +69,10 @@ func actionsOf(changes []Change) []Action {
 	return out
 }
 
-func TestNewNamesTwoTargets(t *testing.T) {
+func TestNewNamesThreeTargets(t *testing.T) {
 	f := newFixture(t)
-	if got := len(f.plan.Targets); got != 2 {
-		t.Fatalf("targets = %d, want 2", got)
+	if got := len(f.plan.Targets); got != 3 {
+		t.Fatalf("targets = %d, want 3", got)
 	}
 	want := []struct{ name, link, source string }{
 		{
@@ -83,6 +84,11 @@ func TestNewNamesTwoTargets(t *testing.T) {
 			"dm-fleet",
 			filepath.Join(f.home, ".pi/agent/skills/dm-fleet"),
 			filepath.Join(f.repo, "skills/dm-fleet"),
+		},
+		{
+			"dungeon",
+			filepath.Join(f.home, ".pi/agent/skills/dungeon"),
+			filepath.Join(f.repo, "skills/dungeon"),
 		},
 	}
 	for i, w := range want {
@@ -201,8 +207,8 @@ func TestApplyCreatesLinksThenLeavesThemAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if got := actionsOf(changes); len(got) != 2 || got[0] != ActionCreated || got[1] != ActionCreated {
-		t.Fatalf("first apply = %v, want two created", got)
+	if got := actionsOf(changes); len(got) != 3 || got[0] != ActionCreated || got[1] != ActionCreated || got[2] != ActionCreated {
+		t.Fatalf("first apply = %v, want three created", got)
 	}
 	for _, target := range f.plan.Targets {
 		points, err := os.Readlink(target.Link)
@@ -390,9 +396,13 @@ func TestRemoveLeavesForeignEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
-	for _, c := range changes {
-		if c.Action != ActionKept {
-			t.Errorf("remove of a foreign %s = %s, want kept", c.Target.Link, c.Action)
+	for i, c := range changes {
+		want := ActionUnchanged
+		if i < 2 {
+			want = ActionKept
+		}
+		if c.Action != want {
+			t.Errorf("remove of %s = %s, want %s", c.Target.Link, c.Action, want)
 		}
 	}
 	if body, err := os.ReadFile(f.plan.Targets[0].Link); err != nil || string(body) != "hand written" {
@@ -413,6 +423,87 @@ func TestRemoveOnCleanTreeSaysUnchanged(t *testing.T) {
 	for _, c := range changes {
 		if c.Action != ActionUnchanged {
 			t.Errorf("remove with nothing installed at %s = %s, want unchanged", c.Target.Link, c.Action)
+		}
+	}
+}
+
+// TestPiLinksTwoSkills proves one provision links both skills side by side:
+// two KindSkill mounts, each a link that resolves into the checkout.
+func TestPiLinksTwoSkills(t *testing.T) {
+	f := newFixture(t)
+	skillDir := filepath.Join(f.home, ".pi/agent/skills")
+	var mounts []Target
+	for _, target := range f.plan.Targets {
+		if filepath.Dir(target.Link) == skillDir {
+			mounts = append(mounts, target)
+		}
+	}
+	if len(mounts) != 2 {
+		t.Fatalf("skill mounts = %d, want 2: %+v", len(mounts), f.plan.Targets)
+	}
+	want := []struct{ name, source string }{
+		{"dm-fleet", filepath.Join(f.repo, "skills/dm-fleet")},
+		{"dungeon", filepath.Join(f.repo, "skills/dungeon")},
+	}
+	for i, w := range want {
+		if mounts[i].Name != w.name || mounts[i].Source != w.source {
+			t.Errorf("skill mount %d = %+v, want %s -> %s", i, mounts[i], w.name, w.source)
+		}
+	}
+	if _, err := Apply(f.plan); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	for _, mount := range mounts {
+		points, err := os.Readlink(mount.Link)
+		if err != nil {
+			t.Fatalf("readlink %s: %v", mount.Link, err)
+		}
+		if points != mount.Source {
+			t.Errorf("%s -> %s, want %s", mount.Link, points, mount.Source)
+		}
+		if _, err := os.Stat(mount.Link); err != nil {
+			t.Errorf("%s does not resolve into the checkout: %v", mount.Link, err)
+		}
+	}
+	statuses, err := Check(f.plan)
+	if err != nil || !OK(statuses) {
+		t.Fatalf("check after apply = %+v, %v; want all ok", statuses, err)
+	}
+}
+
+// TestRemoveRemovesOnlyWhatProvisionCreated proves an uninstall carries both
+// skill links away and leaves what provision did not make: a hand-written skill
+// directory beside them, and the checkout's own skill directories.
+func TestRemoveRemovesOnlyWhatProvisionCreated(t *testing.T) {
+	f := newFixture(t)
+	mine := filepath.Join(f.home, ".pi/agent/skills/mine")
+	writeFile(t, filepath.Join(mine, "SKILL.md"), "---\nname: mine\n---\n")
+	if _, err := Apply(f.plan); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	changes, err := Remove(f.plan)
+	if err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	removed := 0
+	for _, c := range changes {
+		if c.Action != ActionRemoved {
+			t.Errorf("remove of %s = %s, want removed", c.Target.Link, c.Action)
+			continue
+		}
+		removed++
+	}
+	if removed != len(f.plan.Targets) {
+		t.Fatalf("removed %d links, want all %d", removed, len(f.plan.Targets))
+	}
+	for _, target := range f.plan.Targets {
+		if _, err := os.Lstat(target.Link); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s survived remove: %v", target.Link, err)
+		}
+	}
+	for _, dir := range []string{mine, filepath.Join(f.repo, skillSource), filepath.Join(f.repo, dungeonSource)} {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("remove touched %s, which provision did not create: %v", dir, err)
 		}
 	}
 }

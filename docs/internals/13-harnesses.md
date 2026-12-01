@@ -5,9 +5,9 @@ extension file that registers dm's actions as tools. Only the extension knows a
 harness API. Read this page to see what the installer assumes, and what a
 second harness costs.
 
-## Two mounts
+## Three mounts
 
-`dm provision` links two mounts from this checkout
+`dm provision` links three mounts from this checkout
 (`internal/provision/provision.go#kit`):
 
 - The skill, `skills/dm-fleet`, mounts as `KindSkill`
@@ -15,6 +15,10 @@ second harness costs.
   `SKILL.md` in the Agent Skills layout: prose and `dm` verbs, with no harness
   API. pi, Claude Code and opencode all read that layout. Only the directory
   differs.
+- The dungeon skill, `skills/dungeon`, mounts as `KindSkill` at its own name.
+  It carries `SKILL.md` in the same layout, plus the watch script
+  `dungeon-watch.ts`. A skill mount is a directory, so the two skills sit side
+  by side under the one skills directory.
 - The extension, `skills/dm-agent/dm-agent.ts`, mounts as `KindExtension`
   (`internal/provision/provision.go#KindExtension`). It is pi's extension API:
   it imports `ExtensionAPI` and registers each tool with `pi.registerTool`

@@ -1,10 +1,10 @@
 // Package provision installs one harness's copy of dm's teaching kit.
 //
-// The kit is two artefacts from this repo: the dm-agent extension and the
-// dm-fleet skill. Plan names the two targets, Apply and Remove carry the plan
-// out, and Check reports what each target holds. Both artefacts are symlinks
-// into the repo, so an edit in the repo is live in the harness at once and a
-// binary never ships a stale lesson.
+// The kit is three artefacts from this repo: the dm-agent extension and the
+// dm-fleet and dungeon skills. Plan names the targets, Apply and Remove carry
+// the plan out, and Check reports what each target holds. All artefacts are
+// symlinks into the repo, so an edit in the repo is live in the harness at once
+// and a binary never ships a stale lesson.
 //
 // The package knows pi through one adapter file, adapter_pi.go. The plan and
 // the link rules are harness-free: a second harness adds a function there and
@@ -19,10 +19,11 @@ import (
 )
 
 // The artefacts this repo installs, relative to the repo root. The paths are
-// the repo side: a harness never names them, it names a Kind.
+// the repo side: a harness never names them, it names a Kind and a mount name.
 const (
 	extensionSource = "skills/dm-agent/dm-agent.ts"
 	skillSource     = "skills/dm-fleet"
+	dungeonSource   = "skills/dungeon"
 )
 
 // Kind names one artefact the kit installs.
@@ -38,16 +39,27 @@ const (
 	KindSkill Kind = "skill"
 )
 
-// kit is the repo side of every artefact: the path a mount's Kind points at.
-// A new artefact is one row here and one Mount in each harness that carries it.
-var kit = map[Kind]string{
-	KindExtension: extensionSource,
-	KindSkill:     skillSource,
+// artefact is one row of the kit: the kind a mount asks for and the name it
+// takes in the harness. Two skills differ only by name, so the name is part of
+// the key.
+type artefact struct {
+	kind Kind
+	name string
+}
+
+// kit is the repo side of every artefact: the path a mount of this kind and
+// name points at. A new artefact is one row here and one Mount in each harness
+// that carries it.
+var kit = map[artefact]string{
+	{kind: KindExtension, name: "dm-agent.ts"}: extensionSource,
+	{kind: KindSkill, name: "dm-fleet"}:        skillSource,
+	{kind: KindSkill, name: "dungeon"}:         dungeonSource,
 }
 
 // Mount is one artefact placed in a harness: where its link lands, and the
 // name it takes there. A harness with no extension concept lists no extension
-// mount, so one mount is a complete install.
+// mount, so one mount is a complete install. Two mounts of one kind at two
+// names are two artefacts of that kind.
 type Mount struct {
 	Kind Kind
 	Dir  string
@@ -89,8 +101,6 @@ type Plan struct {
 	Targets  []Target
 }
 
-// New returns the install plan for one harness. It refuses when the harness
-// directory is absent and names the adapter, because pi is the only one.
 // New returns the install plan for one harness. The plan is built from the
 // harness's mounts and the kit table alone: this function names no harness.
 // It refuses a harness root that is absent, a harness with no mount, a mount
@@ -114,12 +124,12 @@ func New(repoRoot string, h Harness) (Plan, error) {
 	targets := make([]Target, 0, len(h.Mounts))
 	seen := make(map[string]bool, len(h.Mounts))
 	for _, m := range h.Mounts {
-		source, known := kit[m.Kind]
-		if !known {
-			return Plan{}, fmt.Errorf("provision: %s mounts unknown artefact %q", h.Name, m.Kind)
-		}
 		if m.Dir == "" || m.Name == "" {
 			return Plan{}, fmt.Errorf("provision: %s mounts %q with no directory or name", h.Name, m.Kind)
+		}
+		source, known := kit[artefact{kind: m.Kind, name: m.Name}]
+		if !known {
+			return Plan{}, fmt.Errorf("provision: %s mounts unknown artefact %q named %q", h.Name, m.Kind, m.Name)
 		}
 		link := filepath.Join(m.Dir, m.Name)
 		if seen[link] {

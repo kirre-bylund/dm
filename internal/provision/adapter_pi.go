@@ -8,8 +8,9 @@ import "path/filepath"
 //
 // Pi loads ~/.pi/agent/extensions/*.ts by directory and discovers skill
 // directories under ~/.pi/agent/skills, so the extension is a link file and
-// the skill is a link directory. A harness with no extension concept mounts
-// KindSkill alone; see docs/internals/13-harnesses.md.
+// each skill is a link directory. Pi carries two skills side by side: dm-fleet
+// for the panes and dungeon for the plan. A harness with no extension concept
+// mounts the skills alone; see docs/internals/13-harnesses.md.
 func Pi(home string) Harness {
 	dir := filepath.Join(home, ".pi", "agent")
 	return Harness{
@@ -25,6 +26,11 @@ func Pi(home string) Harness {
 				Kind: KindSkill,
 				Dir:  filepath.Join(dir, "skills"),
 				Name: "dm-fleet",
+			},
+			{
+				Kind: KindSkill,
+				Dir:  filepath.Join(dir, "skills"),
+				Name: "dungeon",
 			},
 		},
 	}
