@@ -2018,6 +2018,11 @@ function flushScreen(at) {
 function openTextStream(at) {
   closeTextStream(at);
   at.recs = true;
+  // A pane is opened at its top left, whatever the box was showing before it:
+  // the element outlives the pane, and a scroll position carried over from the
+  // last pane's content put the first frame of a grid at its bottom and its
+  // right edge.
+  at.resetView = true;
   const es = new EventSource(api("/api/stream?records=1&pane=" + encodeURIComponent(at.id)));
   at.recSource = es;
   es.addEventListener("record", (ev) => {
