@@ -1401,6 +1401,14 @@ async function openPane(id, view) {
     // above it. recs is true when the screen comes from the record stream
     // instead of the read poll: a shell pane has no session to read.
     text: [],
+    // The box is painted once a frame from these: pending holds the rows that
+    // only appended since the last paint, domRows what the box holds, and
+    // fullPaint says a row was rewritten so the whole block goes again.
+    pending: [],
+    pendingRows: 0,
+    domRows: 0,
+    fullPaint: false,
+    flushQueued: false,
     recs: false,
     recSource: null,
     streamWhy: "",
@@ -1700,6 +1708,10 @@ function paintScreenText(at) {
   const fromBottom = pre.scrollHeight - pre.scrollTop;
   const rows = (at.hist || []).concat(at.text || []);
   pre.textContent = rows.join("\n");
+  at.domRows = rows.length;
+  at.pending = [];
+  at.pendingRows = 0;
+  at.fullPaint = false;
   if ((at.hist || []).length > 0) pre.scrollTop = Math.max(0, pre.scrollHeight - fromBottom);
 }
 
@@ -1753,8 +1765,13 @@ async function loadOlder() {
 // bound one string would grow for as long as it prints. A continuation past the
 // bound starts a new row instead of joining, which is one break this page adds
 // on the one case the pty gave it no line structure for.
-const RECORD_LINES_MAX = 4000;
+const RECORD_LINES_MAX = 1000;
 const RECORD_LINE_MAX = 8192;
+// SCREEN_SLACK is how many rows the box may still show after the model has
+// dropped them. Appending a row is cheap and rebuilding the block is not, so
+// the box is allowed to carry rows the model no longer holds, and is rebuilt
+// only once that tail passes the slack.
+const SCREEN_SLACK = 1000;
 
 // recordLines folds one record's lines into the page's, joining a soft line to
 // the one before it: w names the wrap the pty applied and the page re-wraps.
@@ -1771,23 +1788,40 @@ function recordLines(lines, into) {
   return into;
 }
 
-// applyRecord paints one record of the open pane's own stream.
+// applyRecord takes one record of the open pane's own stream into the model and
+// asks for a paint. It never touches the box: a record is data, and a frame is
+// the one place the DOM changes. A `tree` over /usr rebuilt a 4000 row block on
+// every record and wedged the page on layout alone.
 function applyRecord(at, rec) {
   switch (rec.t) {
     case "lines":
       at.text = recordLines(rec.l, []);
+      scheduleScreen(at, true);
       break;
-    case "line":
+    case "line": {
+      // A soft continuation rewrites the row above it, so only a row that was
+      // added can ride the end of the block.
+      const before = at.text.length;
       recordLines([rec], at.text);
+      if (at.text.length === before) {
+        scheduleScreen(at, true);
+      } else {
+        at.pending.push(at.text[at.text.length - 1]);
+        at.pendingRows += 1;
+        scheduleScreen(at, false);
+      }
       break;
+    }
     case "update":
       // The last line is rewritten in place, as a progress bar or a spinner is.
       if (at.text.length) at.text[at.text.length - 1] = recordLines([rec], []).pop() || "";
+      scheduleScreen(at, true);
       break;
     case "screen":
       // A program on the alternate screen has cells, not lines. Its text lands
       // as one block at the pty's width, which is all the pane can print.
       at.text = String(rec.cells || "").split("\n");
+      scheduleScreen(at, true);
       break;
     case "mode":
       // A program on the alternate screen emits a whole cells screen per
@@ -1801,9 +1835,43 @@ function applyRecord(at, rec) {
   }
   at.streamWhy = "";
   if (at.text.length > RECORD_LINES_MAX) at.text = at.text.slice(-RECORD_LINES_MAX);
+  // A hidden page runs no frame, so the rows waiting for one are bounded too.
+  // Past the bound the model is the whole answer and one paint rebuilds it.
+  if (at.pending.length > RECORD_LINES_MAX) {
+    at.pending = [];
+    at.pendingRows = 0;
+    at.fullPaint = true;
+  }
+}
+
+// scheduleScreen asks for one paint of the pane's screen on the next frame. A
+// record stream delivers hundreds of records a second; one paint a frame is
+// what the box can take.
+function scheduleScreen(at, full) {
+  if (full) at.fullPaint = true;
+  if (at.flushQueued) return;
+  at.flushQueued = true;
+  requestAnimationFrame(() => flushScreen(at));
+}
+
+// flushScreen paints what the records since the last frame left. Rows that only
+// appended go on the end of the block; anything that rewrote a row rebuilds it.
+function flushScreen(at) {
+  at.flushQueued = false;
   if (pane !== at) return;
-  paintScreenText(at);
-  if (at.view === "screen" && !at.hold) $("text").scrollTop = $("text").scrollHeight;
+  const pre = $("text");
+  if (at.domRows > at.text.length + SCREEN_SLACK) at.fullPaint = true;
+  if (at.fullPaint) {
+    paintScreenText(at);
+  } else if (at.pending.length) {
+    const add = at.pending.join("\n");
+    const rows = at.pendingRows;
+    at.pending = [];
+    at.pendingRows = 0;
+    at.domRows += rows;
+    pre.appendChild(document.createTextNode("\n" + add));
+  }
+  if (at.view === "screen" && !at.hold) pre.scrollTop = pre.scrollHeight;
   markFollow();
 }
 
@@ -1864,6 +1932,10 @@ function dropRecordStream(at) {
   at.recs = false;
   at.recAlt = true;
   at.text = [];
+  at.pending = [];
+  at.pendingRows = 0;
+  at.domRows = 0;
+  at.fullPaint = false;
   if (pane !== at) return;
   $("text").textContent = "";
   pollText();
