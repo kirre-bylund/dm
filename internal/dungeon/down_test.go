@@ -163,7 +163,8 @@ func TestDownInterruptsATokenizedPinnedLane(t *testing.T) {
 	calls, _ := os.ReadFile(log)
 	// The derived name is what dm resolves to a pane, so an interrupt that
 	// reached w9:p2 twice proves the name was found, not guessed.
-	if n := strings.Count(string(calls), `"action":"keys","keys":"Y3RybCtj","target":"w9:p2"`); n != 2 {
+	if n := strings.Count(string(calls), `"action":"keys","target":"w9:p2"`); n != 2 ||
+		strings.Count(string(calls), `"keys":"Y3RybCtj"`) != 2 {
 		t.Fatalf("a pinned lane needs two ctrl+c writes under the derived name, got %d:\n%s", n, calls)
 	}
 }

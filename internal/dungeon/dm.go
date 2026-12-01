@@ -1,71 +1,96 @@
 package dungeon
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
+
+	"dm/internal/transport"
+	"dm/internal/wire"
 )
 
-// dmAgent is the shape dm reports for one pane in its list-panes action.
+// dmAgent is one pane as dm's list-panes reports it: the agent name recorded on
+// the pane, the pane it lives in, and the status the pane's program reports.
 type dmAgent struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Status string `json:"status"`
 }
 
-// dm is the dm backend: the only file that speaks dm's command line. dm is a
-// durable multiplexer, so its panes carry the agent name in state.json and its
-// OSC 7501 status is real, not inferred.
+// dm is the dm backend: the only file that speaks dm's socket. dm is a durable
+// multiplexer, so its panes carry the agent name in state.json and its OSC 7501
+// status is real, not inferred.
 type dm struct {
-	bin     string
 	session string
 }
 
 func newDM() dm {
-	bin := os.Getenv("DM_BIN")
-	if bin == "" {
-		bin = "dm"
-	}
-	return dm{bin: bin, session: os.Getenv("DM_SESSION")}
+	return dm{session: os.Getenv("DM_SESSION")}
 }
 
-// call sends one action to the session and decodes its result. dm's exec prints
-// the result as JSON, and nothing at all when there is none.
-func (d dm) call(ctx context.Context, action map[string]any, out any) error {
-	raw, err := json.Marshal(action)
-	if err != nil {
-		return err
+// sessionName is the session this backend addresses: DM_SESSION, else main,
+// which is what dm's own command line falls back to.
+func (d dm) sessionName() string {
+	if d.session != "" {
+		return d.session
 	}
+	return "main"
+}
+
+// call sends one request to the session and decodes its reply. The request
+// carries an id and the reply is matched on it, so a status or snapshot frame
+// that lands between the two is skipped rather than mistaken for the answer.
+//
+// It dials per call: a call is one unit of work, and a fresh connection per
+// action is what the old subprocess bought. The deadline covers the read, so a
+// server that answers nothing fails in the same minute the subprocess did.
+func (d dm) call(ctx context.Context, m wire.Msg, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	args := []string{"exec", string(raw)}
-	if d.session != "" {
-		args = append(args, "-s", d.session)
+	conn, err := transport.Dial(d.sessionName())
+	if err != nil {
+		return fmt.Errorf("dm %s: %w", m.Action, err)
 	}
-	cmd := exec.CommandContext(ctx, d.bin, args...)
-	cmd.Env = os.Environ()
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
+	defer func() { _ = conn.Close() }()
+	// A spawn can outlast the deadline: dialing owns its own timeouts, so the
+	// context is checked once the connection is in hand.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("dm %s: %w", m.Action, err)
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := conn.SetDeadline(deadline); err != nil {
+			return fmt.Errorf("dm %s: %w", m.Action, err)
 		}
-		return fmt.Errorf("dm %s: %s", action["action"], msg)
 	}
-	if out == nil || strings.TrimSpace(stdout.String()) == "" {
+	m.Type, m.ID = "req", 1
+	if err := conn.Send(m); err != nil {
+		return fmt.Errorf("dm %s: %w", m.Action, err)
+	}
+	for {
+		got, err := wire.ReadMsg(conn)
+		if err != nil {
+			return fmt.Errorf("dm %s: %w", m.Action, err)
+		}
+		if got.Type != "resp" || got.ID != m.ID {
+			continue
+		}
+		if !got.OK {
+			if got.Error == "" {
+				return fmt.Errorf("dm %s: refused", m.Action)
+			}
+			return fmt.Errorf("dm %s: %s", m.Action, got.Error)
+		}
+		if out == nil || len(got.Res) == 0 {
+			return nil
+		}
+		if err := json.Unmarshal(got.Res, out); err != nil {
+			return fmt.Errorf("dm %s: %w", m.Action, err)
+		}
 		return nil
 	}
-	if err := json.Unmarshal(stdout.Bytes(), out); err != nil {
-		return fmt.Errorf("dm %s: %w", action["action"], err)
-	}
-	return nil
 }
 
 // Agents reads every pane that carries a recorded agent name. dm persists the
@@ -76,7 +101,7 @@ func (d dm) Agents(ctx context.Context) (map[string]Agent, error) {
 	var payload struct {
 		Panes []dmAgent `json:"panes"`
 	}
-	if err := d.call(ctx, map[string]any{"action": "list-panes"}, &payload); err != nil {
+	if err := d.call(ctx, wire.Msg{Action: "list-panes"}, &payload); err != nil {
 		return nil, err
 	}
 	agents := map[string]Agent{}
@@ -110,12 +135,12 @@ func (d dm) SelfPane(ctx context.Context) string {
 }
 
 func (d dm) Workspaces(ctx context.Context) []workspace {
-	// The action returns a bare array.
+	// The action answers a bare array.
 	var list []struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	if err := d.call(ctx, map[string]any{"action": "list-workspaces"}, &list); err != nil {
+	if err := d.call(ctx, wire.Msg{Action: "list-workspaces"}, &list); err != nil {
 		return nil
 	}
 	out := make([]workspace, 0, len(list))
@@ -131,9 +156,9 @@ func (d dm) CreateWorkspace(ctx context.Context, label, tabLabel, cwd string) (w
 		Window    string `json:"window"`
 		Pane      string `json:"pane"`
 	}
-	err = d.call(ctx, map[string]any{
-		"action": "new-workspace", "name": label, "window": tabLabel,
-		"cwd": cwd, "nofocus": true,
+	err = d.call(ctx, wire.Msg{
+		Action: "new-workspace", Name: label, Window: tabLabel,
+		Cwd: cwd, NoFocus: true,
 	}, &res)
 	return res.Workspace, res.Window, res.Pane, err
 }
@@ -141,9 +166,7 @@ func (d dm) CreateWorkspace(ctx context.Context, label, tabLabel, cwd string) (w
 // SetProject puts a workspace in a project group. dm keeps the workspace, its
 // tabs and its panes, and moves the row into that group's block.
 func (d dm) SetProject(ctx context.Context, ws, project string) error {
-	return d.call(ctx, map[string]any{
-		"action": "set-project", "target": ws, "name": project,
-	}, nil)
+	return d.call(ctx, wire.Msg{Action: "set-project", Target: ws, Name: project}, nil)
 }
 
 func (d dm) CreateTab(ctx context.Context, ws, label, cwd string) (tabID, rootPane string, err error) {
@@ -151,11 +174,9 @@ func (d dm) CreateTab(ctx context.Context, ws, label, cwd string) (tabID, rootPa
 		Window string `json:"window"`
 		Pane   string `json:"pane"`
 	}
-	action := map[string]any{"action": "new-window", "name": label, "cwd": cwd, "nofocus": true}
-	if ws != "" {
-		action["target"] = ws
-	}
-	err = d.call(ctx, action, &res)
+	err = d.call(ctx, wire.Msg{
+		Action: "new-window", Target: ws, Name: label, Cwd: cwd, NoFocus: true,
+	}, &res)
 	return res.Window, res.Pane, err
 }
 
@@ -163,9 +184,9 @@ func (d dm) SplitPane(ctx context.Context, target, direction, cwd string, ratio 
 	var res struct {
 		Pane string `json:"pane"`
 	}
-	err := d.call(ctx, map[string]any{
-		"action": "split", "target": target, "dir": direction,
-		"cwd": cwd, "ratio": ratio, "nofocus": true,
+	err := d.call(ctx, wire.Msg{
+		Action: "split", Target: target, Dir: direction,
+		Cwd: cwd, Ratio: ratio, NoFocus: true,
 	}, &res)
 	if err != nil {
 		return "", err
@@ -182,7 +203,7 @@ func (d dm) Pane(ctx context.Context, id string) (pane, error) {
 		Workspace string `json:"workspace"`
 		Window    string `json:"window"`
 	}
-	err := d.call(ctx, map[string]any{"action": "pane", "target": id}, &res)
+	err := d.call(ctx, wire.Msg{Action: "pane", Target: id}, &res)
 	if err != nil {
 		return pane{}, err
 	}
@@ -196,7 +217,7 @@ func (d dm) Read(ctx context.Context, id string) (string, error) {
 	var res struct {
 		Lines []string `json:"lines"`
 	}
-	if err := d.call(ctx, map[string]any{"action": "read", "target": id}, &res); err != nil {
+	if err := d.call(ctx, wire.Msg{Action: "read", Target: id}, &res); err != nil {
 		return "", err
 	}
 	return strings.Join(res.Lines, "\n"), nil
@@ -206,9 +227,7 @@ func (d dm) Read(ctx context.Context, id string) (string, error) {
 // pane. It waits until the pane reports a status, which is the signal that the
 // program is up and the feature query was answered.
 func (d dm) StartAgent(ctx context.Context, name, pane string, args []string) error {
-	if err := d.call(ctx, map[string]any{
-		"action": "set-pane-name", "target": pane, "name": name,
-	}, nil); err != nil {
+	if err := d.call(ctx, wire.Msg{Action: "set-pane-name", Target: pane, Name: name}, nil); err != nil {
 		return err
 	}
 	started := false
@@ -220,15 +239,11 @@ func (d dm) StartAgent(ctx context.Context, name, pane string, args []string) er
 		// later up sees a live minion that does not exist.
 		unset, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_ = d.call(unset, map[string]any{
-			"action": "set-pane-name", "target": pane, "name": "",
-		}, nil)
+		_ = d.call(unset, wire.Msg{Action: "set-pane-name", Target: pane, Name: ""}, nil)
 	}()
 	// args are pi flags; the binary is implied by the mux, like dm's pane.
 	line := "exec " + shellJoin(append([]string{"pi"}, args...))
-	if err := d.call(ctx, map[string]any{
-		"action": "write-to", "target": pane, "msg": line, "enter": true,
-	}, nil); err != nil {
+	if err := d.call(ctx, wire.Msg{Action: "write-to", Target: pane, Msg: line, Enter: true}, nil); err != nil {
 		return err
 	}
 	// dm answers OSC 7501, so pi reports idle once it is ready. An unknown
@@ -238,7 +253,7 @@ func (d dm) StartAgent(ctx context.Context, name, pane string, args []string) er
 		var st struct {
 			State string `json:"state"`
 		}
-		if err := d.call(ctx, map[string]any{"action": "status", "target": pane}, &st); err == nil {
+		if err := d.call(ctx, wire.Msg{Action: "status", Target: pane}, &st); err == nil {
 			if st.State != "" && st.State != "unknown" {
 				started = true
 				return nil
@@ -256,9 +271,7 @@ func (d dm) Prompt(ctx context.Context, name, text string) error {
 	if err != nil {
 		return err
 	}
-	return d.call(ctx, map[string]any{
-		"action": "write-to", "target": p, "msg": text, "enter": true,
-	}, nil)
+	return d.call(ctx, wire.Msg{Action: "write-to", Target: p, Msg: text, Enter: true}, nil)
 }
 
 func (d dm) SendKeys(ctx context.Context, name string, keys ...string) error {
@@ -267,9 +280,7 @@ func (d dm) SendKeys(ctx context.Context, name string, keys ...string) error {
 		return err
 	}
 	for _, key := range keys {
-		if err := d.call(ctx, map[string]any{
-			"action": "keys", "target": p, "keys": base64.StdEncoding.EncodeToString([]byte(key)),
-		}, nil); err != nil {
+		if err := d.call(ctx, wire.Msg{Action: "keys", Target: p, Keys: []byte(key)}, nil); err != nil {
 			return err
 		}
 	}
@@ -281,7 +292,7 @@ func (d dm) SendKeys(ctx context.Context, name string, keys ...string) error {
 func (d dm) PingCommand(pane, message string) string {
 	// The line is typed and then Enter is sent; a typed but unsubmitted line
 	// does not wake an agent reading its own input.
-	args := []string{d.bin, "write-to", pane, "--msg", shellQuote(message), "--enter"}
+	args := []string{"dm", "write-to", pane, "--msg", shellQuote(message), "--enter"}
 	if d.session != "" {
 		args = append(args, "-s", d.session)
 	}
@@ -292,7 +303,7 @@ func (d dm) PingCommand(pane, message string) string {
 // parent reads the box; no pane is typed into. The key names the lane, so the
 // parent can filter with --prefix lane/ and map the entry back to a minion.
 func (d dm) BoxPing(key, message string) string {
-	args := []string{d.bin, "msg", "post", "--key", key, "--state", "done", "--msg", shellQuote(message)}
+	args := []string{"dm", "msg", "post", "--key", key, "--state", "done", "--msg", shellQuote(message)}
 	if d.session != "" {
 		args = append(args, "-s", d.session)
 	}
@@ -304,33 +315,34 @@ func (d dm) FocusAgent(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	return d.call(ctx, map[string]any{"action": "focus", "target": p}, nil)
+	return d.call(ctx, wire.Msg{Action: "focus", Target: p}, nil)
 }
 
 func (d dm) FocusTab(ctx context.Context, tab string) error {
-	return d.call(ctx, map[string]any{"action": "focus-window", "target": tab}, nil)
+	return d.call(ctx, wire.Msg{Action: "focus-window", Target: tab}, nil)
 }
 
 func (d dm) ClosePane(ctx context.Context, pane string) error {
-	return ignoreGone(d.call(ctx, map[string]any{"action": "close-pane", "target": pane}, nil), "no pane")
+	return ignoreGone(d.call(ctx, wire.Msg{Action: "close-pane", Target: pane}, nil), "no pane")
 }
 
 func (d dm) CloseWorkspace(ctx context.Context, ws string) error {
-	return ignoreGone(d.call(ctx, map[string]any{"action": "close-workspace", "target": ws}, nil), "no workspace")
+	return ignoreGone(d.call(ctx, wire.Msg{Action: "close-workspace", Target: ws}, nil), "no workspace")
 }
 
 // MarkReadyToReap posts a done message under the lane's box key, so a parent
 // watching the lane/ prefix sees a lane it no longer needs, and the
 // multiplexer can reap the pane.
 func (d dm) MarkReadyToReap(ctx context.Context, key string) error {
-	return d.call(ctx, map[string]any{
-		"action": "msg-post",
-		"res": map[string]any{
-			"key":   key,
-			"state": "done",
-			"msg":   "lane done, ready to be reaped",
-		},
-	}, nil)
+	res, err := json.Marshal(map[string]string{
+		"key":   key,
+		"state": "done",
+		"msg":   "lane done, ready to be reaped",
+	})
+	if err != nil {
+		return err
+	}
+	return d.call(ctx, wire.Msg{Action: "msg-post", Res: res}, nil)
 }
 
 // ignoreGone treats closing something already closed as success. `down` may

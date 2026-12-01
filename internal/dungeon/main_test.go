@@ -15,6 +15,14 @@ import (
 // config keeps dungeon's own worktree convention and adds no hooks: a post-start
 // hook would run inside a test repo and race the temp directory cleanup.
 func TestMain(m *testing.M) {
+	// transport.Dial spawns os.Executable() as a dm server when a session has
+	// no socket. This package never hosts one: the tests open a peer instead.
+	// A spawn that reached here exits at once, so the dial fails loudly rather
+	// than running the suite inside the process that spawned it.
+	if len(os.Args) > 1 && os.Args[1] == "__server" {
+		fmt.Fprintln(os.Stderr, "dungeon tests never host a dm server")
+		os.Exit(1)
+	}
 	dir, err := os.MkdirTemp("", "dungeon-wt")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -28,11 +36,21 @@ worktree-path = "{{ repo_path }}/../{{ repo }}.worktrees/{{ branch | sanitize }}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	// No test may reach the operator's live session by accident: an unset
+	// DM_STATE would dial the real one. A test that needs the backend opens a
+	// peer, which pins its own root.
+	state, err := os.MkdirTemp("", "dungeon-state")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	os.Setenv("DM_STATE", state)
 	os.Setenv("WORKTRUNK_CONFIG_PATH", cfg)
 	os.Setenv("DM_PANE", "w9:p9") // every dispatch has a parent pane
 	os.Unsetenv("DM_SESSION")     // never inherit the operator's dm session
 	code := m.Run()
 	os.RemoveAll(dir)
+	os.RemoveAll(state)
 	os.Exit(code)
 }
 

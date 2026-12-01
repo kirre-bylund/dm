@@ -3,6 +3,7 @@ package dungeon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -12,210 +13,6 @@ import (
 	"testing"
 	"time"
 )
-
-// fakeDM puts a dm on PATH that records what it was asked, tracks the lanes it
-// started, and can write the report a real lane would write. One test can
-// therefore run a whole dispatch without a pane.
-//
-// Calls are logged as the argv dm was run with, so an assertion reads the JSON
-// action dm was asked to run. The started argument seeds the live fleet, one
-// "name:status" or "name:pane:status" per line.
-func fakeDM(t *testing.T, started string) string {
-	t.Helper()
-	dir := t.TempDir()
-	log := filepath.Join(dir, "calls.log")
-	startedFile := filepath.Join(dir, "started")
-	namesFile := filepath.Join(dir, "names")
-	counterFile := filepath.Join(dir, "counter")
-	// A short "name:status" seed takes the default pane, written out in full so
-	// every later edit of the file addresses the same shape.
-	var fleet strings.Builder
-	for _, line := range strings.Split(started, "\n") {
-		if line == "" {
-			continue
-		}
-		if parts := strings.Split(line, ":"); len(parts) == 2 {
-			line = parts[0] + ":w9:p2:" + parts[1]
-		}
-		fleet.WriteString(line + "\n")
-	}
-	if err := os.WriteFile(startedFile, []byte(fleet.String()), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	script := `#!/bin/sh
-echo "$@" >> "$FAKE_LOG"
-action=""
-target=""
-case "$1" in
-  write-to|msg) exit 0 ;;
-  exec) json="$2" ;;
-  *) exit 0 ;;
-esac
-action=$(printf '%s' "$json" | sed -n 's/.*"action":"\([^"]*\)".*/\1/p')
-target=$(printf '%s' "$json" | sed -n 's/.*"target":"\([^"]*\)".*/\1/p')
-name=$(printf '%s' "$json" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
-msg=$(printf '%s' "$json" | sed -n 's/.*"msg":"\(.*\)","target".*/\1/p')
-next() {
-  n=$(cat "$FAKE_COUNTER" 2>/dev/null || echo 0)
-  n=$((n+1))
-  echo "$n" > "$FAKE_COUNTER"
-  printf 'p%s' "$n"
-}
-drop_started() {
-  awk -v p=":$1:" 'index($0, p) == 0' "$FAKE_STARTED" > "$FAKE_STARTED.tmp"
-  mv "$FAKE_STARTED.tmp" "$FAKE_STARTED"
-}
-# each_line walks the live fleet, one "name:pane:status" per line, and sets
-# WHO, PANE and STATUS. A short "name:status" line takes the default pane.
-each_line() {
-  WHO=${1%%:*}
-  REST=${1#*:}
-  case "$REST" in
-    *:*) PANE=${REST%:*}; STATUS=${REST##*:} ;;
-    *) PANE=w9:p2; STATUS=$REST ;;
-  esac
-}
-case "$action" in
-  list-panes)
-    printf '{"panes":['
-    first=1
-    while IFS= read -r line; do
-      [ -z "$line" ] && continue
-      each_line "$line"
-      [ -z "$STATUS" ] && STATUS=idle
-      [ "$first" = "0" ] && printf ','
-      first=0
-      printf '{"id":"%s","name":"%s","status":"%s"}' "$PANE" "$WHO" "$STATUS"
-    done < "$FAKE_STARTED"
-    printf ']}'
-    ;;
-  list-workspaces)
-    if [ -f "$FAKE_WS" ]; then printf '[{"id":"s1","name":"enc"}]'; else printf '[]'; fi
-    ;;
-  new-workspace)
-    touch "$FAKE_WS"
-    printf '{"workspace":"s1","window":"t1","pane":"%s"}' "$(next)"
-    ;;
-  new-window)
-    p=$(next)
-    printf '{"window":"t%s","pane":"%s"}' "$p" "$p"
-    ;;
-  split)
-    printf '{"pane":"%s"}' "$(next)"
-    ;;
-  pane)
-    case "$target" in gone*) echo 'dm: no pane' >&2; exit 1 ;; esac
-    printf '{"id":"%s","workspace":"s1","window":"t1"}' "$target"
-    ;;
-  read)
-    printf '{"lines":["one","two"]}'
-    ;;
-  set-pane-name)
-    awk -F'\t' -v p="$target" '$1 != p' "$FAKE_NAMES" > "$FAKE_NAMES.tmp"
-    mv "$FAKE_NAMES.tmp" "$FAKE_NAMES"
-    drop_started "$target"
-    # dm answers OSC 7501 from the moment a name is recorded, so the pane is
-    # idle at once and StartAgent's ready poll returns instead of waiting out
-    # its deadline. A real dm is what makes that poll worth having.
-    if [ -n "$name" ]; then
-      printf '%s\t%s\n' "$target" "$name" >> "$FAKE_NAMES"
-      printf '%s:%s:%s\n' "$name" "$target" "${FAKE_STATUS:-idle}" >> "$FAKE_STARTED"
-    fi
-    ;;
-  write-to)
-    case "$msg" in
-      exec*)
-        # The name was recorded before the line was written; the program is now
-        # up, which is what the ready poll waits for.
-        drop_started "$target"
-        who=$(awk -F'\t' -v p="$target" '$1 == p {print $2}' "$FAKE_NAMES")
-        printf '%s:%s:%s\n' "$who" "$target" "${FAKE_STATUS:-idle}" >> "$FAKE_STARTED"
-        ;;
-      *)
-        # The prompt names the brief, so any encounter's lane can answer: the
-        # report sits in the encounter directory, one level above briefs/.
-        brief=$(printf '%s' "$msg" | sed -n 's/^Read \(.*\) and do it\..*$/\1/p')
-        unit=$(basename "$brief" .md)
-        enc=$(dirname "$(dirname "$brief")")
-        if [ -n "$brief" ] && [ "$FAKE_REPORT" = "1" ]; then
-          mkdir -p "$enc/reports"
-          echo "did the thing" > "$enc/reports/$unit.md"
-        fi
-        if [ -n "$FAKE_LANE_SH" ]; then
-          # A lane that does git work of its own: merge a landed branch,
-          # fast-forward, cherry-pick. The script runs where the lane is.
-          ( cd "$FAKE_WT" && sh "$FAKE_LANE_SH" )
-        fi
-        if [ -n "$FAKE_COMMITS" ] && [ -f "$FAKE_COMMITS" ]; then
-          # One line per unit: unit:path:message. The lane writes the file and
-          # commits it, the way a lane that ignores the rule would.
-          line=$(sed -n "s/^$unit://p" "$FAKE_COMMITS" | head -1)
-          if [ -n "$line" ]; then
-            file=${line%%:*}
-            text=${line#*:}
-            mkdir -p "$(dirname "$FAKE_WT/$file")"
-            echo "lane work" > "$FAKE_WT/$file"
-            git -C "$FAKE_WT" add -A
-            git -C "$FAKE_WT" -c user.name=test -c user.email=test@example.com \
-              commit -q -m "$text"
-          fi
-        fi
-        ;;
-    esac
-    ;;
-  status)
-    state=""
-    while IFS= read -r line; do
-      [ -z "$line" ] && continue
-      each_line "$line"
-      [ "$PANE" = "$target" ] && state=$STATUS
-    done < "$FAKE_STARTED"
-    [ -z "$state" ] && state=unknown
-    printf '{"state":"%s"}' "$state"
-    ;;
-  keys)
-    # One ctrl+c interrupts a turn and a second exits the agent. Both writes
-    # address the pane by the name dm still holds, so the name survives the
-    # first one.
-    if grep -qx "$target" "$FAKE_STARTED.interrupted" 2>/dev/null; then
-      drop_started "$target"
-    else
-      printf '%s\n' "$target" >> "$FAKE_STARTED.interrupted"
-    fi
-    ;;
-  focus)
-    printf '{}'
-    ;;
-  focus-window)
-    printf '{}'
-    ;;
-  close-pane)
-    case "$target" in gone*) echo 'dm: no pane' >&2; exit 1 ;; esac
-    drop_started "$target"
-    ;;
-  close-workspace)
-    case "$target" in gone*) echo 'dm: no workspace' >&2; exit 1 ;; esac
-    rm -f "$FAKE_WS"
-    ;;
-  set-project)
-    printf '{}'
-    ;;
-  msg-post)
-    printf '{}'
-    ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(dir, "dm"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("DM_BIN", filepath.Join(dir, "dm"))
-	t.Setenv("FAKE_LOG", log)
-	t.Setenv("FAKE_STARTED", startedFile)
-	t.Setenv("FAKE_NAMES", namesFile)
-	t.Setenv("FAKE_COUNTER", counterFile)
-	t.Setenv("FAKE_WS", filepath.Join(dir, "workspace"))
-	return log
-}
 
 // gitRepo builds a real repository so worktree creation is exercised, not mocked.
 func gitRepo(t *testing.T) string {
@@ -1210,6 +1007,20 @@ func TestAGateThatExitsZeroIsProvenEvenIfItLeavesAChild(t *testing.T) {
 	if got := st.UnitStatus("A"); got != "done" {
 		t.Fatalf("unit %q, want done: %s", got, st.Units["A"].Note)
 	}
+}
+
+// running reports whether pid is a live process, not a zombie. A child this
+// process killed stays in the table until it is waited for, so a kill(pid, 0)
+// that succeeds is not proof of life.
+func running(pid int) bool {
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	text := string(raw)
+	// The state is the field after the parenthesised command name.
+	end := strings.LastIndex(text, ")")
+	return end >= 0 && end+2 < len(text) && text[end+2] != 'Z'
 }
 
 // waitGone blocks until pid is no longer a live process.
