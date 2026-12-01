@@ -1662,7 +1662,9 @@ function awayFromEdge() {
 // place in the view. One rule owns both, so a scroll, a poll and a tap on the
 // control cannot disagree.
 function markFollow() {
-  const away = !!pane && awayFromEdge();
+  // The latest control belongs to a log. A grid is read from the top left, so
+  // being away from its bottom is ordinary and offers nothing to jump to.
+  const away = !!pane && !pane.alt && awayFromEdge();
   if (pane) pane.hold = away;
   $("latest").classList.toggle("show", away);
 }
@@ -1711,10 +1713,12 @@ function paintText(at, d) {
 function paintScreenText(at) {
   const pre = $("text");
   const fromBottom = pre.scrollHeight - pre.scrollTop;
-  // A reader panning across a full-screen program keeps their column: the
-  // block is redrawn every poll, and a jump back to column zero mid-read is
-  // the one thing that makes a wide grid unreadable.
-  const fromRight = pre.scrollWidth - pre.scrollLeft;
+  // A reader panning across a full-screen program keeps their column, but only
+  // a box that was already wider than the view has a column to keep: a short
+  // block would say the reader sits at its right edge, and the first wide frame
+  // would then open panned to the middle of the screen.
+  const panWidth = pre.scrollWidth > pre.clientWidth;
+  const fromRight = panWidth ? pre.scrollWidth - pre.scrollLeft : 0;
   const rows = (at.hist || []).concat(at.text || []);
   const frag = document.createDocumentFragment();
   rows.forEach((row, i) => {
@@ -1728,7 +1732,7 @@ function paintScreenText(at) {
   at.pendingRows = 0;
   at.fullPaint = false;
   if ((at.hist || []).length > 0) pre.scrollTop = Math.max(0, pre.scrollHeight - fromBottom);
-  if (pre.scrollWidth > pre.clientWidth) pre.scrollLeft = Math.max(0, pre.scrollWidth - fromRight);
+  pre.scrollLeft = panWidth ? Math.max(0, pre.scrollWidth - fromRight) : 0;
 }
 
 // XTERM_LEVELS is the 6x6x6 colour cube of the 256 palette, the same one the
@@ -1990,7 +1994,9 @@ function flushScreen(at) {
     }
     pre.append(frag);
   }
-  if (at.view === "screen" && !at.hold) pre.scrollTop = pre.scrollHeight;
+  // A full-screen program is one screen, not a log: it is read from the top
+  // left, and the box never chases its bottom.
+  if (at.view === "screen" && !at.hold && !at.alt) pre.scrollTop = pre.scrollHeight;
   markFollow();
 }
 
