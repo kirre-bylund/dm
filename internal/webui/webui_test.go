@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -155,15 +156,28 @@ func TestTokenRule(t *testing.T) {
 	}
 }
 
-// TestFontsAreServedForThePage proves the two faces reach a phone with the cache
-// header the no-store route refuses them, and that the embedded bytes are a
-// font: a broken asset fails here instead of in a browser that shows boxes.
+// TestFontsAreServedForThePage proves the two faces reach a phone with a cache
+// story that cannot outlive a rebuild, and that the embedded bytes are a font: a
+// broken asset fails here instead of in a browser that shows boxes.
 func TestFontsAreServedForThePage(t *testing.T) {
 	srv := httptest.NewServer(handler(Config{Session: "main", Root: root(t, "main"), Token: "t"}))
 	defer srv.Close()
 
-	for _, name := range []string{"dm-mono-text.woff2", "dm-mono-symbols.woff2"} {
-		res := get(t, srv.URL, "/static/fonts/"+name+"?t=t")
+	// The name the page asks for is built from the bytes, so it changes with the
+	// font. A cached response kept the freshness it was fetched with, and a font
+	// fetched under a fixed name stayed for a day after the fix reached the build.
+	page, err := io.ReadAll(get(t, srv.URL, "/?t=t").Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`/static/fonts/([0-9a-f]{12})/dm-mono-text\.woff2`).FindSubmatch(page)
+	if m == nil {
+		t.Fatalf("the page's font URL carries no version: %s", page)
+	}
+	version := string(m[1])
+
+	for _, name := range fontNames {
+		res := get(t, srv.URL, "/static/fonts/"+version+"/"+name+"?t=t")
 		body, err := io.ReadAll(res.Body)
 		_ = res.Body.Close()
 		if err != nil {
@@ -177,12 +191,19 @@ func TestFontsAreServedForThePage(t *testing.T) {
 		}
 		cc := res.Header.Get("Cache-Control")
 		etag := res.Header.Get("ETag")
-		if cc != "no-cache" || etag == "" {
-			t.Errorf("%s: Cache-Control %q, ETag %q, want a revalidating cache", name, cc, etag)
+		if !strings.Contains(cc, "immutable") || etag == "" {
+			t.Errorf("%s: Cache-Control %q, ETag %q, want a versioned cache", name, cc, etag)
+		}
+		// The old path still answers, revalidating, for a page served before the
+		// version entered the URL.
+		old := get(t, srv.URL, "/static/fonts/"+name+"?t=t")
+		old.Body.Close()
+		if old.StatusCode != http.StatusOK {
+			t.Fatalf("%s: the unversioned path answers %d", name, old.StatusCode)
 		}
 		// A rebuild must reach the phone on the next load: an unchanged font
 		// answers the conditional request with no body at all.
-		req, err := http.NewRequest(http.MethodGet, srv.URL+"/static/fonts/"+name+"?t=t", nil)
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/static/fonts/"+version+"/"+name+"?t=t", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1766,8 +1787,8 @@ func TestPageIsOneLook(t *testing.T) {
 		`--mono: "dm mono"`,
 		`font: 13px/1.5 var(--mono)`,
 		`button, input, select, textarea { font-family: var(--mono); }`,
-		`src: url("/static/fonts/dm-mono-text.woff2")`,
-		`src: url("/static/fonts/dm-mono-symbols.woff2")`,
+		`src: url("/static/fonts/__FONT_VERSION__/dm-mono-text.woff2")`,
+		`src: url("/static/fonts/__FONT_VERSION__/dm-mono-symbols.woff2")`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("the page misses %q", want)

@@ -9,6 +9,7 @@
 package webui
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -259,6 +260,10 @@ func loopback(addr net.Addr) bool {
 // socket, so the web server holds no session state of its own.
 type Handler struct {
 	cfg Config
+	// fontVersion names the built fonts by their own bytes. It rides the page's
+	// font URLs, so a rebuild changes the URL and no cache can serve the face the
+	// page no longer ships.
+	fontVersion string
 	// state is the push half: the VAPID key pair and the one subscription
 	// Store. Both live for the process, so two writes cannot race through two
 	// Stores over one file.
@@ -269,7 +274,7 @@ type Handler struct {
 
 // NewHandler returns the authenticated surface for cfg.
 func NewHandler(cfg Config) http.Handler {
-	h := &Handler{cfg: cfg}
+	h := &Handler{cfg: cfg, fontVersion: fontVersion()}
 	files, err := fs.Sub(staticFS, "static")
 	if err != nil {
 		// The embed is part of the build, so a broken subtree is a programming
@@ -282,8 +287,16 @@ func NewHandler(cfg Config) http.Handler {
 	// The fonts are the one thing a phone keeps: they change only with a build,
 	// and a page that reloads should not pay a megabyte of icons again. The
 	// name carries no hash, so the life is a day rather than a year.
-	mux.Handle("GET /static/fonts/dm-mono-text.woff2", fontFile("static/fonts/dm-mono-text.woff2"))
-	mux.Handle("GET /static/fonts/dm-mono-symbols.woff2", fontFile("static/fonts/dm-mono-symbols.woff2"))
+	// A font is asked for under a name built from its own bytes, so a rebuild
+	// changes the URL and a phone that cached the old file cannot keep drawing
+	// stale glyphs: a cached response carries the freshness it was fetched with,
+	// and one fetched while this route was cacheable stayed fresh for a day after
+	// the header changed. The name is the whole cache story; the old paths stay
+	// for a page served before the change.
+	for _, name := range fontNames {
+		mux.Handle("GET /static/fonts/{version}/"+name, fontFile("static/fonts/"+name, fontCacheImmutable))
+		mux.Handle("GET /static/fonts/"+name, fontFile("static/fonts/"+name, fontCacheRevalidate))
+	}
 	mux.HandleFunc("GET /api/fleet", h.fleet)
 	mux.HandleFunc("GET /api/text", h.text)
 	mux.HandleFunc("GET /api/history", h.history)
@@ -312,12 +325,19 @@ func NewHandler(cfg Config) http.Handler {
 	return root
 }
 
-// fontFile serves one embedded web font. A font is the same bytes until a build
-// changes them, so a phone may keep it, and a build must reach it on the next
-// load: no-cache asks the browser to check, and the ETag is the whole answer, so
-// an unchanged font costs a 304 and no body. A name-keyed cache with a day to
-// live served a stale face for a day after a rebuild, which read as a font bug.
-func fontFile(name string) http.Handler {
+// fontNames are the faces a page asks for, in the order the page declares them.
+var fontNames = []string{"dm-mono-text.woff2", "dm-mono-symbols.woff2"}
+
+// The two cache stories a font has: a name built from its bytes may be kept for
+// good, and the name a build changes is the whole invalidation.
+const (
+	fontCacheImmutable  = "public, max-age=31536000, immutable"
+	fontCacheRevalidate = "no-cache"
+)
+
+// fontFile serves one embedded web font under the cache policy its caller names.
+// It always carries the ETag, so even the revalidating path answers a 304.
+func fontFile(name, cacheControl string) http.Handler {
 	b, err := fs.ReadFile(staticFS, name)
 	if err != nil {
 		panic("webui: " + err.Error())
@@ -326,7 +346,7 @@ func fontFile(name string) http.Handler {
 	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", etag)
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Cache-Control", cacheControl)
 		if strings.Contains(r.Header.Get("If-None-Match"), etag) {
 			w.WriteHeader(http.StatusNotModified)
 			return
@@ -334,6 +354,21 @@ func fontFile(name string) http.Handler {
 		w.Header().Set("Content-Type", "font/woff2")
 		_, _ = w.Write(b)
 	})
+}
+
+// fontVersion is a name for the built fonts, taken from their own bytes. The
+// page is served with it in the font URLs, so a rebuild changes the URL and no
+// cache anywhere can hand back the face the page no longer ships.
+func fontVersion() string {
+	sum := sha256.New()
+	for _, name := range fontNames {
+		b, err := fs.ReadFile(staticFS, "static/fonts/"+name)
+		if err != nil {
+			panic("webui: " + err.Error())
+		}
+		sum.Write(b)
+	}
+	return hex.EncodeToString(sum.Sum(nil))[:12]
 }
 
 // embedFile serves one embedded file at a fixed path with the type it must
@@ -374,6 +409,9 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "dm web: no page", http.StatusInternalServerError)
 		return
 	}
+	// The fonts are named by their own bytes, so the page asks for the ones this
+	// build carries.
+	b = bytes.ReplaceAll(b, []byte("__FONT_VERSION__"), []byte(h.fontVersion))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(b)
