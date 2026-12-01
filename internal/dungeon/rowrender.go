@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"fmt"
 	"strings"
 )
@@ -10,7 +11,7 @@ import (
 // child hides the long goal and the loop id prefix. The card still reads the
 // unit, so nothing is lost.
 type displayRow struct {
-	u    UnitRow
+	u    plan.UnitRow
 	id   string // display id
 	goal string // display goal
 	lane string // lane column; empty leaves it out
@@ -35,7 +36,7 @@ func collapseSpace(s string) string {
 }
 
 // laneText is the minion and its live pane, or the pane hint with no agent.
-func laneText(u UnitRow) string {
+func laneText(u plan.UnitRow) string {
 	where := u.Minion
 	if u.Pane != "" {
 		where += " " + u.Pane
@@ -44,7 +45,7 @@ func laneText(u UnitRow) string {
 }
 
 // unitRow is a display row for a snapshot unit.
-func unitRow(u UnitRow) displayRow {
+func unitRow(u plan.UnitRow) displayRow {
 	return displayRow{u: u, id: u.ID, goal: u.Goal, lane: laneText(u)}
 }
 
@@ -58,7 +59,7 @@ func (m viewModel) rowParts(d displayRow, prefix, suffix, fold string) rowCells 
 	}
 	lane := d.lane
 	if lane != "" {
-		lane = pad(truncate(lane, 22), whereWidth(m.snap))
+		lane = plan.Pad(plan.Truncate(lane, 22), whereWidth(m.snap))
 	}
 	mark := []string{}
 	for _, p := range []string{join, lane} {
@@ -69,12 +70,12 @@ func (m viewModel) rowParts(d displayRow, prefix, suffix, fold string) rowCells 
 	pieces := append(mark, collapseSpace(d.goal))
 	laneWidth := 0
 	if len(mark) > 0 {
-		laneWidth = runeLen(strings.Join(mark, " ")) + 1
+		laneWidth = plan.RuneLen(strings.Join(mark, " ")) + 1
 	}
 	return rowCells{
 		head:  prefix + fold,
 		lead:  leadFor(prefix + fold),
-		id:    pad(d.id, idWidth(m.snap)),
+		id:    plan.Pad(d.id, idWidth(m.snap)),
 		rest:  strings.Join(pieces, " "),
 		right: linkMark(u) + m.statusText(u) + suffix,
 		lane:  laneWidth,
@@ -95,7 +96,7 @@ func (m viewModel) metricsOf(rows []rowCells, avail int) rowMetrics {
 	const pad = 2
 	right := 0
 	for _, c := range rows {
-		right = max(right, runeLen(c.right))
+		right = max(right, plan.RuneLen(c.right))
 	}
 	left := max(1, avail-right-pad)
 	return rowMetrics{left: left, right: right, pad: pad}
@@ -108,31 +109,31 @@ func (m viewModel) metricsOf(rows []rowCells, avail int) rowMetrics {
 func (m viewModel) rowLine(d displayRow, width int, prefix, suffix, fold string, mt rowMetrics) string {
 	c := m.rowParts(d, prefix, suffix, fold)
 
-	right := truncate(c.right, mt.right)
-	if mt.right > runeLen(right) {
-		right = strings.Repeat(" ", mt.right-runeLen(right)) + right
+	right := plan.Truncate(c.right, mt.right)
+	if mt.right > plan.RuneLen(right) {
+		right = strings.Repeat(" ", mt.right-plan.RuneLen(right)) + right
 	}
 	tail := strings.Repeat(" ", mt.pad) + m.paintRight(d.u, right)
 
-	fixed := runeLen(c.head) + runeLen(c.lead) + runeLen(c.id) + 1
+	fixed := plan.RuneLen(c.head) + plan.RuneLen(c.lead) + plan.RuneLen(c.id) + 1
 	if mt.left < fixed {
-		plain := pad(truncate(c.head+c.lead+c.id, mt.left), mt.left)
+		plain := plan.Pad(plan.Truncate(c.head+c.lead+c.id, mt.left), mt.left)
 		return m.paintRow(d.u, plain, "", "", "", 0) + tail
 	}
 	// The padding belongs to the rest of the row, not to the line: paintRow
 	// rebuilds the row from its parts, so spaces added to the assembled string
 	// would be dropped and the status would drift left on short rows.
-	rest := truncate(c.rest, max(0, mt.left-fixed))
-	rest += strings.Repeat(" ", max(0, mt.left-fixed-runeLen(rest)))
+	rest := plan.Truncate(c.rest, max(0, mt.left-fixed))
+	rest += strings.Repeat(" ", max(0, mt.left-fixed-plan.RuneLen(rest)))
 	plain := c.head + c.lead + c.id + " " + rest
 
-	return m.paintRow(d.u, plain, c.head+c.lead, c.id, rest, min(c.lane, runeLen(rest))) + tail
+	return m.paintRow(d.u, plain, c.head+c.lead, c.id, rest, min(c.lane, plan.RuneLen(rest))) + tail
 }
 
 // paintRow styles the left side. The selected row is plain text inside reverse
 // video, so nesting colours inside the highlight cannot fight it. The id and
 // lane stay bold; the goal is faint.
-func (m viewModel) paintRow(u UnitRow, plain, head, id, rest string, lane int) string {
+func (m viewModel) paintRow(u plan.UnitRow, plain, head, id, rest string, lane int) string {
 	if u.ID == m.selectedID() {
 		return selectedStyle.Render(plain)
 	}

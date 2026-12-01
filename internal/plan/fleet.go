@@ -1,4 +1,4 @@
-package dungeon
+package plan
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 )
 
 // FleetModel is the whole fleet as plain data: one row per unit over every
-// encounter discoverPlans finds. It renders nothing, starts nothing, and keeps
+// encounter DiscoverPlans finds. It renders nothing, starts nothing, and keeps
 // no state of its own.
 type FleetModel struct {
 	Encounters []FleetEncounter `json:"encounters"`
@@ -104,7 +104,7 @@ type FleetOptions struct {
 
 // The worktrunk call is the expensive one. A few seconds keeps a refresh tick
 // from repeating it without showing a figure that has already gone stale.
-const fleetWTCacheTTL = 5 * time.Second
+const FleetWTCacheTTL = 5 * time.Second
 
 // FleetCache holds the last worktrunk answer per repo. The zero value is ready.
 // It is passed in rather than kept in a global, so the caller owns its lifetime.
@@ -127,7 +127,7 @@ func (c *FleetCache) lookup(repo string, now time.Time) (fleetWTCacheEntry, bool
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.wt[repo]
-	if !ok || now.Sub(entry.At) >= fleetWTCacheTTL {
+	if !ok || now.Sub(entry.At) >= FleetWTCacheTTL {
 		return fleetWTCacheEntry{}, false
 	}
 	return entry, true
@@ -145,7 +145,7 @@ func (c *FleetCache) store(repo string, entry fleetWTCacheEntry) {
 	c.wt[repo] = entry
 }
 
-// BuildFleetModel reads every encounter discoverPlans finds and returns one
+// BuildFleetModel reads every encounter DiscoverPlans finds and returns one
 // snapshot. An unreadable encounter is named in Encounters and contributes no
 // rows; the rest still load.
 func BuildFleetModel(ctx context.Context, opts FleetOptions) FleetModel {
@@ -172,7 +172,7 @@ func BuildFleetModel(ctx context.Context, opts FleetOptions) FleetModel {
 	var encounters []loaded
 	repos := map[string]bool{}
 
-	for _, e := range discoverPlans() {
+	for _, e := range DiscoverPlans() {
 		row := FleetEncounter{
 			Name:      e.Name,
 			Path:      e.Path,
@@ -183,7 +183,7 @@ func BuildFleetModel(ctx context.Context, opts FleetOptions) FleetModel {
 			model.Encounters = append(model.Encounters, row)
 			continue
 		}
-		plan, findings, err := loadPlan(e.Path)
+		plan, findings, err := LoadPlan(e.Path)
 		if err != nil {
 			row.Err = err.Error()
 			model.Encounters = append(model.Encounters, row)

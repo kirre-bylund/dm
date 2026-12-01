@@ -1,4 +1,4 @@
-package dungeon
+package plan
 
 import (
 	"crypto/rand"
@@ -116,8 +116,8 @@ const (
 	tokenAlphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
 )
 
-// newToken is injectable so a test can make the re-roll deterministic.
-var newToken = randomToken
+// NewToken is injectable so a test can make the re-roll deterministic.
+var NewToken = randomToken
 
 func randomToken() string {
 	var b [tokenLen]byte
@@ -136,10 +136,10 @@ func randomToken() string {
 	return string(b[:])
 }
 
-// AgentName is the agent name for one minion: the minion id truncated to
+// agentName is the agent name for one minion: the minion id truncated to
 // fit, a hyphen, then the token. Without a token it is the bare id, so a run
 // that started before tokens keeps the agent it already has.
-func AgentName(token, minion string) string {
+func agentName(token, minion string) string {
 	if token == "" {
 		return minion
 	}
@@ -149,18 +149,19 @@ func AgentName(token, minion string) string {
 	return minion + "-" + token
 }
 
-func (s State) AgentName(minion string) string { return AgentName(s.Token, minion) }
+// AgentName is the agent name this run gives one minion.
+func (s State) AgentName(minion string) string { return agentName(s.Token, minion) }
 
-// pickToken draws whole tokens until none of the derived names is live. A
+// PickToken draws whole tokens until none of the derived names is live. A
 // token that collides anywhere is abandoned, so a live collision is impossible
 // rather than merely unlikely.
-func pickToken(agents map[string]Agent, minions []Minion, gen func() string) (string, error) {
+func PickToken(agents map[string]Agent, minions []Minion, gen func() string) (string, error) {
 	last := ""
 	for i := 0; i < tokenTries; i++ {
 		token := gen()
 		clash := ""
 		for _, m := range minions {
-			name := AgentName(token, m.ID)
+			name := agentName(token, m.ID)
 			if _, live := agents[name]; live {
 				clash = name
 				break
@@ -208,7 +209,7 @@ func LoadState(path string) (State, error) {
 
 // Save writes through a temporary file so a reader never sees half a state.
 func SaveState(path string, s State) error {
-	s.UpdatedAt = now()
+	s.UpdatedAt = Now()
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
@@ -229,10 +230,10 @@ func (s *State) SetUnit(id, status, note string) error {
 		return fmt.Errorf("unit status %q is not one of %s", status, strings.Join(unitStatuses, ", "))
 	}
 	u := s.Units[id]
-	u.History = append(u.History, Change{At: now(), From: u.Status, To: status, Note: note})
+	u.History = append(u.History, Change{At: Now(), From: u.Status, To: status, Note: note})
 	u.Status = status
 	u.Note = note
-	u.At = now()
+	u.At = Now()
 	if status != "working" {
 		// The marker only means something on a working unit: leaving it set
 		// would tell a later run to re-prompt a lane that has moved on.
@@ -246,7 +247,7 @@ func (s *State) SetUnit(id, status, note string) error {
 // no Landed, which is what a cross-plan dep checks.
 func (s *State) SetLanded(id, ref, commit string) {
 	u := s.Units[id]
-	u.Landed = &Landed{Ref: ref, Commit: commit, At: now()}
+	u.Landed = &Landed{Ref: ref, Commit: commit, At: Now()}
 	s.Units[id] = u
 }
 
@@ -294,7 +295,7 @@ func (s *State) Attach(unit, path string) error {
 	}
 	u.Files = append(u.Files, path)
 	if u.At == "" {
-		u.At = now()
+		u.At = Now()
 	}
 	s.Units[unit] = u
 	return nil
@@ -305,13 +306,28 @@ func (s *State) SetMinion(id, status, note string) error {
 		return fmt.Errorf("minion status %q is not one of %s", status, strings.Join(minionStatuses, ", "))
 	}
 	m := s.Minions[id]
-	m.Status, m.Note, m.At = status, note, now()
+	m.Status, m.Note, m.At = status, note, Now()
 	s.Minions[id] = m
 	return nil
 }
 
+// LaneCut is what up learned about a lane's branch when it cut or reused the
+// worktree. The facts go into the state and the brief, so the agent driving the
+// lane sees the branch it inherited before it writes. It lives here because the
+// state records it, and the state is the plan's.
+type LaneCut struct {
+	Path      string
+	Branch    string
+	Head      string
+	Subject   string
+	Ahead     int
+	Dirty     int
+	Resumed   bool
+	Recreated bool
+}
+
 // SetLane records what the lane's branch was when up cut or reused it.
-func (s *State) SetLane(id string, lane laneCut) {
+func (s *State) SetLane(id string, lane LaneCut) {
 	m := s.Minions[id]
 	m.Worktree, m.Branch = lane.Path, lane.Branch
 	m.Head, m.Subject = lane.Head, lane.Subject
@@ -366,4 +382,5 @@ func (s State) MinionStatus(id string) string {
 	return "absent"
 }
 
-func now() string { return time.Now().UTC().Format(time.RFC3339) }
+// Now is the timestamp the state writes: UTC, RFC 3339.
+func Now() string { return time.Now().UTC().Format(time.RFC3339) }

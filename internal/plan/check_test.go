@@ -1,6 +1,8 @@
-package dungeon
+package plan
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -45,7 +47,7 @@ func decodeOK(t *testing.T, src string) Plan {
 }
 
 // edit applies old/new pairs to the good plan source. A pair that does not
-// match is a broken test, not a broken plan.
+// match is a broken test, not a broken
 func edit(t *testing.T, pairs ...string) Plan {
 	t.Helper()
 	if len(pairs)%2 != 0 {
@@ -441,4 +443,17 @@ func TestLongMinionIDsStayDistinct(t *testing.T) {
 		"  - {id: " + base + "aa, role: worker, worktree: w1}\n" +
 		"  - {id: " + base + "bb, role: worker, worktree: w2}\n"
 	wantCodes(t, Validate(decodeOK(t, src)))
+}
+
+// writeEncounter writes a plan under a named encounter, the shape every
+// discovery and fleet test needs.
+func writeEncounter(t *testing.T, path, name string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plan := strings.Replace(goodPlan, "encounter: fix-auth-timeouts", "encounter: "+name, 1)
+	if err := os.WriteFile(path, []byte(plan), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }

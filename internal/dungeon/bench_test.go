@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -51,11 +52,11 @@ func BenchmarkSparseStyleRender(b *testing.B) {
 // Scrolling calls View per keystroke. It must not render markdown at all.
 func BenchmarkReaderViewScrolling(b *testing.B) {
 	dir := b.TempDir()
-	plan := filepath.Join(dir, ".dungeon", "plan.yaml")
-	if err := os.MkdirAll(filepath.Dir(plan), 0o755); err != nil {
+	planPath := filepath.Join(dir, ".dungeon", "plan.yaml")
+	if err := os.MkdirAll(filepath.Dir(planPath), 0o755); err != nil {
 		b.Fatal(err)
 	}
-	if err := os.WriteFile(plan, []byte(statusPlan), 0o644); err != nil {
+	if err := os.WriteFile(planPath, []byte(statusPlan), 0o644); err != nil {
 		b.Fatal(err)
 	}
 	report := filepath.Join(dir, ".dungeon", "reports", "A.md")
@@ -65,18 +66,18 @@ func BenchmarkReaderViewScrolling(b *testing.B) {
 	if err := os.WriteFile(report, []byte(bigReport(40)), 0o644); err != nil {
 		b.Fatal(err)
 	}
-	st := State{Encounter: "st", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	if err := st.Attach("A", report); err != nil {
 		b.Fatal(err)
 	}
 	state := filepath.Join(dir, ".dungeon", "state.json")
-	if err := SaveState(state, st); err != nil {
+	if err := plan.SaveState(state, st); err != nil {
 		b.Fatal(err)
 	}
 
-	m := newViewModel(plan, state, 0)
+	m := newViewModel(planPath, state, 0)
 	m.width, m.height = 120, 40
-	m = m.applyRefresh(loadSnapshot(plan, state))
+	m = m.applyRefresh(loadSnapshot(planPath, state))
 	m.overlay, m.artIdx = "detail", 0
 	m.openArtifact()
 	if m.overlay != "reader" {

@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,17 +37,17 @@ func gitRepo(t *testing.T) string {
 	return dir
 }
 
-func encounter(t *testing.T, repo, plan string) (planPath, statePath, dir string) {
+func encounter(t *testing.T, repo, p string) (planPath, statePath, dir string) {
 	t.Helper()
 	dir = t.TempDir()
 	planPath = filepath.Join(dir, ".dungeon", "plan.yaml")
 	if err := os.MkdirAll(filepath.Dir(planPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(planPath, []byte(plan), 0o644); err != nil {
+	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	statePath = StatePath(planPath)
+	statePath = plan.StatePath(planPath)
 	t.Setenv("FAKE_ENCOUNTER", filepath.Dir(planPath))
 	t.Setenv("FAKE_UNIT", "A")
 	return planPath, statePath, dir
@@ -82,14 +83,14 @@ func TestUpSpawnsOneLaneAndCutsAWorktree(t *testing.T) {
 	if !strings.Contains(stdout, "1 spawned") {
 		t.Fatalf("output %q", stdout)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := st.MinionStatus("w1"); got != "spawned" {
 		t.Fatalf("minion %q, want spawned", got)
 	}
-	wt := worktreePath(repo, "enc", "w1")
+	wt := plan.WorktreePath(repo, "enc", "w1")
 	if _, err := os.Stat(filepath.Join(wt, "README.md")); err != nil {
 		t.Fatalf("worktree not cut at %s: %v", wt, err)
 	}
@@ -110,11 +111,11 @@ func TestUpResumesABranchWithNoWorktree(t *testing.T) {
 	repo := gitRepo(t)
 	fakeDM(t, "")
 	work := filepath.Join(t.TempDir(), "work")
-	if _, err := gitRun(repo, "worktree", "add", "-b", "enc/w1", work, "main"); err != nil {
+	if _, err := plan.GitRun(repo, "worktree", "add", "-b", "enc/w1", work, "main"); err != nil {
 		t.Fatal(err)
 	}
 	commitIn(t, work, "work.txt", "one\n", "w1 work")
-	if _, err := gitRun(repo, "worktree", "remove", work); err != nil {
+	if _, err := plan.GitRun(repo, "worktree", "remove", work); err != nil {
 		t.Fatal(err)
 	}
 	planPath, statePath, _ := encounter(t, repo, planFor(repo))
@@ -126,7 +127,7 @@ func TestUpResumesABranchWithNoWorktree(t *testing.T) {
 	if !strings.Contains(stdout, "w1: resumed enc/w1") || !strings.Contains(stdout, "ahead of main: 1") {
 		t.Fatalf("output %q", stdout)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +176,7 @@ func TestNextDispatchesAndSettlesOnTheAcceptCommand(t *testing.T) {
 	if !strings.Contains(stdout, "dispatched: A") || !strings.Contains(stdout, "done: A") {
 		t.Fatalf("output:\n%s", stdout)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,8 +202,8 @@ func TestNextRejectsWhenTheAcceptCommandFails(t *testing.T) {
 	repo := gitRepo(t)
 	fakeDM(t, "")
 	t.Setenv("FAKE_REPORT", "1")
-	plan := strings.Replace(planFor(repo), "accept: true", "accept: false", 1)
-	planPath, statePath, _ := encounter(t, repo, plan)
+	p := strings.Replace(planFor(repo), "accept: true", "accept: false", 1)
+	planPath, statePath, _ := encounter(t, repo, p)
 
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
@@ -214,7 +215,7 @@ func TestNextRejectsWhenTheAcceptCommandFails(t *testing.T) {
 	if !strings.Contains(stdout, "rejected: A") {
 		t.Fatalf("output:\n%s", stdout)
 	}
-	st, _ := LoadState(statePath)
+	st, _ := plan.LoadState(statePath)
 	if got := st.UnitStatus("A"); got != "rejected" {
 		t.Fatalf("unit %q, want rejected", got)
 	}
@@ -236,7 +237,7 @@ func TestNextBlocksWhenTheLaneLeavesNoReport(t *testing.T) {
 	if !strings.Contains(stdout, "blocked: A") {
 		t.Fatalf("output:\n%s", stdout)
 	}
-	st, _ := LoadState(statePath)
+	st, _ := plan.LoadState(statePath)
 	if got := st.Units["A"].Note; !strings.Contains(got, "no report") {
 		t.Fatalf("note %q", got)
 	}
@@ -254,7 +255,7 @@ func TestNextRefusesToDispatchWithNoLane(t *testing.T) {
 	if !strings.Contains(stdout, "no lane: A") {
 		t.Fatalf("output:\n%s", stdout)
 	}
-	st, _ := LoadState(statePath)
+	st, _ := plan.LoadState(statePath)
 	if got := st.UnitStatus("A"); got != "planned" {
 		t.Fatalf("unit %q, want planned", got)
 	}
@@ -263,10 +264,10 @@ func TestNextRefusesToDispatchWithNoLane(t *testing.T) {
 func TestNextRespectsConcurrency(t *testing.T) {
 	repo := gitRepo(t)
 	fakeDM(t, "w1-aa:working\nw2-aa:idle\n")
-	plan := strings.Replace(planFor(repo), "concurrency: 1", "concurrency: 1", 1)
-	plan = strings.Replace(plan, `  - {id: w1, role: worker, worktree: w1}`, `  - {id: w1, role: worker, worktree: w1}
+	p := strings.Replace(planFor(repo), "concurrency: 1", "concurrency: 1", 1)
+	p = strings.Replace(p, `  - {id: w1, role: worker, worktree: w1}`, `  - {id: w1, role: worker, worktree: w1}
   - {id: w2, role: worker, worktree: w2}`, 1)
-	plan = strings.Replace(plan, `  - id: A
+	p = strings.Replace(p, `  - id: A
     minion: w1
     paths: [src/**]
     goal: Do the thing.
@@ -280,11 +281,11 @@ func TestNextRespectsConcurrency(t *testing.T) {
     paths: [lib/**]
     goal: Two.
     accept: true`, 1)
-	planPath, statePath, _ := encounter(t, repo, plan)
+	planPath, statePath, _ := encounter(t, repo, p)
 	// The live lanes belong to this run: the state's token names them, so up
 	// does not mistake another run's bare w1 for its own.
-	own := State{Encounter: "enc", Token: "aa", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
-	if err := SaveState(statePath, own); err != nil {
+	own := plan.State{Encounter: "enc", Token: "aa", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
+	if err := plan.SaveState(statePath, own); err != nil {
 		t.Fatal(err)
 	}
 
@@ -296,15 +297,15 @@ func TestNextRespectsConcurrency(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("next exit %d: %s", code, stderr)
 	}
-	st, _ := LoadState(statePath)
+	st, _ := plan.LoadState(statePath)
 	if got := st.UnitStatus("B"); got != "planned" {
 		t.Fatalf("B is %q, want planned while the cap is full\n%s", got, stdout)
 	}
 }
 
 func TestBriefHasNoPingWithoutAParentPane(t *testing.T) {
-	m := Minion{ID: "w1", Role: RoleWorker}
-	u := Unit{ID: "A", Goal: "Do it.", Paths: []string{"src/**"}}
+	m := plan.Minion{ID: "w1", Role: plan.RoleWorker}
+	u := plan.Unit{ID: "A", Goal: "Do it.", Paths: []string{"src/**"}}
 	text := briefText(briefData{minion: m, unit: u, dir: "/repo", report: "/enc/reports/A.md"})
 	if strings.Contains(text, "Notify the parent") {
 		t.Fatalf("no parent pane means no ping:\n%s", text)
@@ -312,8 +313,8 @@ func TestBriefHasNoPingWithoutAParentPane(t *testing.T) {
 }
 
 func TestBriefNamesTheBoxWhenTheBackendPosts(t *testing.T) {
-	m := Minion{ID: "w1", Role: RoleWorker}
-	u := Unit{ID: "A", Goal: "Do it.", Paths: []string{"src/**"}}
+	m := plan.Minion{ID: "w1", Role: plan.RoleWorker}
+	u := plan.Unit{ID: "A", Goal: "Do it.", Paths: []string{"src/**"}}
 	text := briefText(briefData{
 		minion:   m,
 		unit:     u,
@@ -334,26 +335,26 @@ func TestBriefNamesTheBoxWhenTheBackendPosts(t *testing.T) {
 // not the base checkout. A staff minion with no pair keeps the base checkout.
 func TestMinionDirReadsThePairedWorktree(t *testing.T) {
 	p := decodeOK(t, goodPlan)
-	w1, _ := findMinion(p, "w1")
-	r1, _ := findMinion(p, "r1")
-	scout, _ := findMinion(p, "scout")
-	writerDir := worktreePath(p.Repo, p.Encounter, "w1")
+	w1, _ := plan.FindMinion(p, "w1")
+	r1, _ := plan.FindMinion(p, "r1")
+	scout, _ := plan.FindMinion(p, "scout")
+	writerDir := plan.WorktreePath(p.Repo, p.Encounter, "w1")
 
-	if got := minionDir(p, w1); got != writerDir {
+	if got := plan.MinionDir(p, w1); got != writerDir {
 		t.Fatalf("a writer works in its own worktree, got %q", got)
 	}
-	if got := minionDir(p, r1); got != writerDir {
+	if got := plan.MinionDir(p, r1); got != writerDir {
 		t.Fatalf("a reviewer of w1 must read w1's worktree, got %q", got)
 	}
-	if got := minionDir(p, scout); got != p.Repo {
+	if got := plan.MinionDir(p, scout); got != p.Repo {
 		t.Fatalf("a scout with no pair keeps the base checkout, got %q", got)
 	}
 }
 
 func TestBriefLeadsWithAReusedBranch(t *testing.T) {
 	p := decodeOK(t, goodPlan)
-	m, _ := findMinion(p, "w1")
-	var u Unit
+	m, _ := plan.FindMinion(p, "w1")
+	var u plan.Unit
 	for _, x := range p.Units {
 		if x.ID == "api-timeout" {
 			u = x
@@ -365,7 +366,7 @@ func TestBriefLeadsWithAReusedBranch(t *testing.T) {
 		dir:    "/lane",
 		report: "/enc/reports/api-timeout.md",
 		base:   p.Base,
-		lane: MinionState{
+		lane: plan.MinionState{
 			Branch: "enc/w1", Head: "1a2b3c4", Subject: "Fix auth",
 			Ahead: 3, Dirty: 2, Resumed: true,
 		},
@@ -392,8 +393,8 @@ func TestBriefNamesThePairedWorktreeAndDepReports(t *testing.T) {
 	dir := t.TempDir()
 	planPath := filepath.Join(dir, ".dungeon", "plan.yaml")
 	p := decodeOK(t, goodPlan)
-	m, _ := findMinion(p, "r1")
-	var u Unit
+	m, _ := plan.FindMinion(p, "r1")
+	var u plan.Unit
 	for _, x := range p.Units {
 		if x.ID == "review-api" {
 			u = x
@@ -401,7 +402,7 @@ func TestBriefNamesThePairedWorktreeAndDepReports(t *testing.T) {
 	}
 
 	path, err := writeBrief(newDM(), briefInput{
-		opts: dispatchOpts{planPath: planPath}, plan: p, minion: m, unit: u, state: &State{},
+		opts: dispatchOpts{planPath: planPath}, plan: p, minion: m, unit: u, state: &plan.State{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -412,7 +413,7 @@ func TestBriefNamesThePairedWorktreeAndDepReports(t *testing.T) {
 	}
 	text := string(raw)
 
-	if want := "worktree: " + worktreePath(p.Repo, p.Encounter, "w1"); !strings.Contains(text, want) {
+	if want := "worktree: " + plan.WorktreePath(p.Repo, p.Encounter, "w1"); !strings.Contains(text, want) {
 		t.Fatalf("brief missing %q:\n%s", want, text)
 	}
 	depReport, err := filepath.Abs(reportPath(planPath, "api-timeout"))
@@ -433,8 +434,8 @@ func TestBriefNamesThePairedWorktreeAndDepReports(t *testing.T) {
 // written once.
 func TestBriefTellsALaneToResumeWhenTheDispatchArrivesAgain(t *testing.T) {
 	p := decodeOK(t, goodPlan)
-	m, _ := findMinion(p, "w1")
-	var u Unit
+	m, _ := plan.FindMinion(p, "w1")
+	var u plan.Unit
 	for _, x := range p.Units {
 		if x.ID == "api-timeout" {
 			u = x
@@ -482,35 +483,35 @@ func TestBriefTellsALaneToResumeWhenTheDispatchArrivesAgain(t *testing.T) {
 }
 
 func TestOfMustNameAWriter(t *testing.T) {
-	plan := strings.Replace(goodPlan, "{id: r1, role: reviewer, of: w1}",
+	p := strings.Replace(goodPlan, "{id: r1, role: reviewer, of: w1}",
 		"{id: r1, role: reviewer, of: scout}", 1)
-	wantCodes(t, Validate(decodeOK(t, plan)), EOfNotWriter)
+	wantCodes(t, plan.Validate(decodeOK(t, p)), plan.EOfNotWriter)
 
-	plan = strings.Replace(goodPlan, "{id: r1, role: reviewer, of: w1}",
+	p = strings.Replace(goodPlan, "{id: r1, role: reviewer, of: w1}",
 		"{id: r1, role: reviewer, of: nope}", 1)
-	wantCodes(t, Validate(decodeOK(t, plan)), EUnknownMinion)
+	wantCodes(t, plan.Validate(decodeOK(t, p)), plan.EUnknownMinion)
 }
 
 // verdictCase builds a reviewer unit and, when report is not empty, writes that
 // report. The paired worktree exists so a no-verdict unit can still run its
 // accept command there.
-func verdictCase(t *testing.T, verdict, report string) (dispatchOpts, Plan, *State, Unit, Minion) {
+func verdictCase(t *testing.T, verdict, report string) (dispatchOpts, plan.Plan, *plan.State, plan.Unit, plan.Minion) {
 	t.Helper()
 	dir := t.TempDir()
 	planPath := filepath.Join(dir, ".dungeon", "plan.yaml")
-	p := Plan{Encounter: "enc", Repo: dir, Minions: []Minion{
-		{ID: "w1", Role: RoleWorker, Worktree: "w1"},
-		{ID: "r1", Role: RoleReviewer, Of: "w1"},
+	p := plan.Plan{Encounter: "enc", Repo: dir, Minions: []plan.Minion{
+		{ID: "w1", Role: plan.RoleWorker, Worktree: "w1"},
+		{ID: "r1", Role: plan.RoleReviewer, Of: "w1"},
 	}}
-	u := Unit{ID: "R", Minion: "r1", Verdict: verdict, Accept: "true"}
+	u := plan.Unit{ID: "R", Minion: "r1", Verdict: verdict, Accept: "true"}
 	if verdict == "" {
 		u.Minion = "w1"
 	}
-	m, ok := findMinion(p, u.Minion)
+	m, ok := plan.FindMinion(p, u.Minion)
 	if !ok {
 		t.Fatalf("minion %q not found", u.Minion)
 	}
-	if err := os.MkdirAll(worktreePath(p.Repo, p.Encounter, "w1"), 0o755); err != nil {
+	if err := os.MkdirAll(plan.WorktreePath(p.Repo, p.Encounter, "w1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if report != "" {
@@ -522,7 +523,7 @@ func verdictCase(t *testing.T, verdict, report string) (dispatchOpts, Plan, *Sta
 			t.Fatal(err)
 		}
 	}
-	st := &State{Encounter: "enc", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := &plan.State{Encounter: "enc", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	o := dispatchOpts{planPath: planPath, acceptTimeout: time.Minute}
 	return o, p, st, u, m
 }
@@ -586,8 +587,8 @@ func TestNoVerdictStillRunsTheAcceptCommand(t *testing.T) {
 // The brief asks a lane to verify before it settles, and to say so when it
 // cannot. A confident summary is not evidence: most failed runs end with one.
 func TestBriefAsksTheLaneToVerifyBeforeSettling(t *testing.T) {
-	u := Unit{ID: "A", Goal: "Change it.", Accept: "go test ./..."}
-	m := Minion{ID: "a1", Role: RoleWorker}
+	u := plan.Unit{ID: "A", Goal: "Change it.", Accept: "go test ./..."}
+	m := plan.Minion{ID: "a1", Role: plan.RoleWorker}
 	text := briefText(briefData{minion: m, unit: u, dir: "/repo", report: "/enc/reports/A.md"})
 	for _, want := range []string{"## Before you settle", "write \"unverified\" in the report"} {
 		if !strings.Contains(text, want) {
@@ -597,8 +598,8 @@ func TestBriefAsksTheLaneToVerifyBeforeSettling(t *testing.T) {
 }
 
 func TestBriefStatesTheVerdictInsteadOfAccept(t *testing.T) {
-	u := Unit{ID: "R", Goal: "Review it.", Verdict: "Merge verdict: PASS", Accept: "should not appear"}
-	m := Minion{ID: "r1", Role: RoleReviewer}
+	u := plan.Unit{ID: "R", Goal: "Review it.", Verdict: "Merge verdict: PASS", Accept: "should not appear"}
+	m := plan.Minion{ID: "r1", Role: plan.RoleReviewer}
 	text := briefText(briefData{minion: m, unit: u, dir: "/repo", report: "/enc/reports/R.md"})
 	if !strings.Contains(text, "verdict: Merge verdict: PASS") {
 		t.Fatalf("brief should state the verdict line:\n%s", text)
@@ -627,7 +628,7 @@ func TestNextSettlesAnUnknownLaneByAccept(t *testing.T) {
 	if !strings.Contains(stdout, "done: A") {
 		t.Fatalf("an unknown lane should settle by accept, got:\n%s", stdout)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -655,7 +656,7 @@ func TestNextLeavesAnUnknownLaneUntilItsReportLands(t *testing.T) {
 	if !strings.Contains(stdout, "timeout: lanes still working") {
 		t.Fatalf("an unknown lane with no report must be held, got:\n%s", stdout)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,7 +679,7 @@ func TestNextLeavesAnUnknownLaneUntilItsReportLands(t *testing.T) {
 	if !strings.Contains(stdout, "done: A") {
 		t.Fatalf("the report should release the accept command, got:\n%s", stdout)
 	}
-	st, err = LoadState(statePath)
+	st, err = plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -698,12 +699,12 @@ func TestDungeonCommitsLaneWorkOnTheLaneBranch(t *testing.T) {
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
 	}
-	wt := worktreePath(repo, "enc", "w1")
+	wt := plan.WorktreePath(repo, "enc", "w1")
 	if err := os.WriteFile(filepath.Join(wt, "NOTES.md"), []byte("hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := strings.Replace(planFor(repo), "paths: [src/**]", "paths: [NOTES.md]", 1)
-	if err := os.WriteFile(planPath, []byte(plan), 0o644); err != nil {
+	p := strings.Replace(planFor(repo), "paths: [src/**]", "paths: [NOTES.md]", 1)
+	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -714,26 +715,26 @@ func TestDungeonCommitsLaneWorkOnTheLaneBranch(t *testing.T) {
 	if !strings.Contains(stdout, "done: A") {
 		t.Fatalf("output:\n%s", stdout)
 	}
-	st, _ := LoadState(statePath)
+	st, _ := plan.LoadState(statePath)
 	if got := st.UnitStatus("A"); got != "done" {
 		t.Fatalf("unit %q, want done: %s", got, st.Units["A"].Note)
 	}
 
-	subject, err := gitRun(repo, "log", "-1", "--format=%s", "enc/w1")
+	subject, err := plan.GitRun(repo, "log", "-1", "--format=%s", "enc/w1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(subject, "A") {
 		t.Fatalf("commit message %q does not name the unit", subject)
 	}
-	files, err := gitRun(repo, "show", "--name-only", "--format=", "enc/w1")
+	files, err := plan.GitRun(repo, "show", "--name-only", "--format=", "enc/w1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(files, "NOTES.md") {
 		t.Fatalf("lane branch does not hold NOTES.md:\n%s", files)
 	}
-	if clean, _ := changedFiles(wt); len(clean) != 0 {
+	if clean, _ := plan.ChangedFiles(wt); len(clean) != 0 {
 		t.Fatalf("worktree still dirty after the commit: %v", clean)
 	}
 	// Uncommitted work inside the paths is still dungeon's to commit, so the
@@ -757,7 +758,7 @@ func TestAChangeOutsideThePathsStillBlocks(t *testing.T) {
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
 	}
-	wt := worktreePath(repo, "enc", "w1")
+	wt := plan.WorktreePath(repo, "enc", "w1")
 	if err := os.WriteFile(filepath.Join(wt, "elsewhere.txt"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -772,18 +773,18 @@ func TestAChangeOutsideThePathsStillBlocks(t *testing.T) {
 	if !strings.Contains(stdout, "plan fix: A: widen the unit's paths") {
 		t.Fatalf("next must name the plan edit:\n%s", stdout)
 	}
-	st, _ := LoadState(statePath)
+	st, _ := plan.LoadState(statePath)
 	if got := st.Units["A"].Note; !strings.Contains(got, "outside your paths: elsewhere.txt") {
 		t.Fatalf("note %q", got)
 	}
-	if subject, _ := gitRun(repo, "log", "-1", "--format=%s", "enc/w1"); subject != "root" {
+	if subject, _ := plan.GitRun(repo, "log", "-1", "--format=%s", "enc/w1"); subject != "root" {
 		t.Fatalf("an outside change must not be committed, head %q", subject)
 	}
 }
 
 // reconcileFixture builds one working unit beside a fake dm. The plan is
 // built in memory: reconcile and dispatchUnit read the plan value, not the file.
-func reconcileFixture(t *testing.T, started string) (Plan, dispatchOpts, *State, string) {
+func reconcileFixture(t *testing.T, started string) (plan.Plan, dispatchOpts, *plan.State, string) {
 	t.Helper()
 	logPath := fakeDM(t, started)
 	dir := t.TempDir()
@@ -794,23 +795,23 @@ func reconcileFixture(t *testing.T, started string) (Plan, dispatchOpts, *State,
 	if err := os.WriteFile(planPath, []byte("encounter: enc\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p := Plan{
+	p := plan.Plan{
 		Encounter: "enc",
 		Repo:      filepath.Join(dir, "repo"),
 		Base:      "main",
-		Minions:   []Minion{{ID: "w1", Role: RoleWorker}},
-		Units: []Unit{{
+		Minions:   []plan.Minion{{ID: "w1", Role: plan.RoleWorker}},
+		Units: []plan.Unit{{
 			ID: "A", Minion: "w1", Paths: []string{"src/**"},
 			Goal: "Do the thing.", Accept: "true",
 		}},
 	}
-	st := &State{Encounter: "enc", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := &plan.State{Encounter: "enc", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	if err := st.SetUnit("A", "working", "brief "+briefPath(planPath, "A")); err != nil {
 		t.Fatal(err)
 	}
 	o := dispatchOpts{
 		planPath:      planPath,
-		statePath:     StatePath(planPath),
+		statePath:     plan.StatePath(planPath),
 		timeout:       time.Second,
 		acceptTimeout: time.Second,
 		poll:          time.Millisecond,
@@ -906,7 +907,7 @@ func TestReconcileLeavesALegacyWorkingStateUntouched(t *testing.T) {
 	if err := os.WriteFile(o.statePath, []byte(legacy), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := LoadState(o.statePath)
+	st, err := plan.LoadState(o.statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -932,11 +933,11 @@ func TestReconcileLeavesALegacyWorkingStateUntouched(t *testing.T) {
 // hint. A loop fix is unproven on purpose, so it never gets one.
 func TestPlanFixesNameThePlanEdit(t *testing.T) {
 	p := expanded(t)
-	st := &State{Units: map[string]UnitState{}}
-	st.Units["polish-fix-1"] = UnitState{Status: "unproven", Note: "no accept command, so nothing can prove it"}
-	st.Units["A"] = UnitState{Status: "unproven", Note: "no accept command, so nothing can prove it"}
-	st.Units["A2"] = UnitState{Status: "blocked", Note: "changed files outside your paths: b/other.go"}
-	st.Units["A3"] = UnitState{Status: "blocked", Note: "lane is waiting on you in w9p1"}
+	st := &plan.State{Units: map[string]plan.UnitState{}}
+	st.Units["polish-fix-1"] = plan.UnitState{Status: "unproven", Note: "no accept command, so nothing can prove it"}
+	st.Units["A"] = plan.UnitState{Status: "unproven", Note: "no accept command, so nothing can prove it"}
+	st.Units["A2"] = plan.UnitState{Status: "blocked", Note: "changed files outside your paths: b/other.go"}
+	st.Units["A3"] = plan.UnitState{Status: "blocked", Note: "lane is waiting on you in w9p1"}
 
 	fixes := planFixes(p, st, digest{Unproven: []string{"polish-fix-1", "A"}, Blocked: []string{"A2", "A3"}})
 	if len(fixes) != 2 {
@@ -954,7 +955,7 @@ func TestPlanFixesNameThePlanEdit(t *testing.T) {
 // parent watching the lane/ prefix sees it.
 func TestReconcileMarksTheLaneReadyToReapUnderItsKey(t *testing.T) {
 	p, o, st, logPath := reconcileFixture(t, "w1:idle\n")
-	if err := os.MkdirAll(lanePath(p, "w1"), 0o755); err != nil {
+	if err := os.MkdirAll(plan.LanePath(p, "w1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	report := reportPath(o.planPath, "A")
@@ -987,8 +988,8 @@ func TestAGateThatExitsZeroIsProvenEvenIfItLeavesAChild(t *testing.T) {
 	repo := gitRepo(t)
 	fakeDM(t, "")
 	t.Setenv("FAKE_REPORT", "1")
-	plan := strings.Replace(planFor(repo), "accept: true", "accept: (sleep 3; touch leak.txt) & true", 1)
-	planPath, statePath, _ := encounter(t, repo, plan)
+	p := strings.Replace(planFor(repo), "accept: true", "accept: (sleep 3; touch leak.txt) & true", 1)
+	planPath, statePath, _ := encounter(t, repo, p)
 
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
@@ -1000,7 +1001,7 @@ func TestAGateThatExitsZeroIsProvenEvenIfItLeavesAChild(t *testing.T) {
 	if !strings.Contains(stdout, "done: A") {
 		t.Fatalf("a gate that exited 0 must be proven:\n%s", stdout)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1130,13 +1131,13 @@ func TestLaneCommitInsidePathsSettlesDone(t *testing.T) {
 	fakeDM(t, "")
 	t.Setenv("FAKE_REPORT", "1")
 	planPath, statePath, _ := encounter(t, repo, planFor(repo))
-	wt := worktreePath(repo, "enc", "w1")
+	wt := plan.WorktreePath(repo, "enc", "w1")
 	fakeLaneCommits(t, wt, "A:src/lane.go:lane works")
 
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
 	}
-	base, err := gitRun(repo, "rev-parse", "main")
+	base, err := plan.GitRun(repo, "rev-parse", "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1147,7 +1148,7 @@ func TestLaneCommitInsidePathsSettlesDone(t *testing.T) {
 	if !strings.Contains(stdout, "done: A") {
 		t.Fatalf("output:\n%s", stdout)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1166,10 +1167,10 @@ func TestLaneCommitInsidePathsSettlesDone(t *testing.T) {
 		t.Fatalf("recorded head %q, want the dispatch head %q", got, base)
 	}
 	// The lane's commit is on the branch: dungeon did not add a second one.
-	if subject, err := gitRun(repo, "log", "-1", "--format=%s", "enc/w1"); err != nil || subject != "lane works" {
+	if subject, err := plan.GitRun(repo, "log", "-1", "--format=%s", "enc/w1"); err != nil || subject != "lane works" {
 		t.Fatalf("lane branch head %q: %v", subject, err)
 	}
-	if clean, _ := changedFiles(wt); len(clean) != 0 {
+	if clean, _ := plan.ChangedFiles(wt); len(clean) != 0 {
 		t.Fatalf("worktree still dirty: %v", clean)
 	}
 }
@@ -1183,7 +1184,7 @@ func TestLaneCommitOutsidePathsBlocks(t *testing.T) {
 	fakeDM(t, "")
 	t.Setenv("FAKE_REPORT", "1")
 	planPath, statePath, _ := encounter(t, repo, planFor(repo))
-	wt := worktreePath(repo, "enc", "w1")
+	wt := plan.WorktreePath(repo, "enc", "w1")
 	fakeLaneCommits(t, wt, "A:fleet.go:lane wanders")
 
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
@@ -1196,7 +1197,7 @@ func TestLaneCommitOutsidePathsBlocks(t *testing.T) {
 	if !strings.Contains(stdout, "blocked: A") {
 		t.Fatalf("output:\n%s", stdout)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1238,7 +1239,7 @@ func TestSecondUnitIsNotBlockedByTheFirstsCommits(t *testing.T) {
 	fakeDM(t, "")
 	t.Setenv("FAKE_REPORT", "1")
 	planPath, statePath, _ := encounter(t, repo, strings.Replace(twoUnitPlan, "%REPO%", repo, 1))
-	fakeLaneCommits(t, worktreePath(repo, "enc", "w1"),
+	fakeLaneCommits(t, plan.WorktreePath(repo, "enc", "w1"),
 		"A:a/first.go:first lane", "B:b/second.go:second lane")
 
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
@@ -1248,7 +1249,7 @@ func TestSecondUnitIsNotBlockedByTheFirstsCommits(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("next exit %d: %s", code, stderr)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1271,7 +1272,7 @@ func TestSecondUnitCommitOutsidePathsStillBlocks(t *testing.T) {
 	fakeDM(t, "")
 	t.Setenv("FAKE_REPORT", "1")
 	planPath, statePath, _ := encounter(t, repo, strings.Replace(twoUnitPlan, "%REPO%", repo, 1))
-	fakeLaneCommits(t, worktreePath(repo, "enc", "w1"),
+	fakeLaneCommits(t, plan.WorktreePath(repo, "enc", "w1"),
 		"A:a/first.go:first lane", "B:elsewhere.go:second lane wanders")
 
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
@@ -1280,7 +1281,7 @@ func TestSecondUnitCommitOutsidePathsStillBlocks(t *testing.T) {
 	if code, _, stderr := runCLI("next", "--poll", "10ms", "--timeout", "5s", "--plan", planPath); code != 0 {
 		t.Fatalf("next: %s", stderr)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1302,7 +1303,7 @@ func TestStateWithNoRecordedHeadBehavesAsBefore(t *testing.T) {
 	repo := gitRepo(t)
 	fakeDM(t, "")
 	planPath, statePath, _ := encounter(t, repo, planFor(repo))
-	wt := worktreePath(repo, "enc", "w1")
+	wt := plan.WorktreePath(repo, "enc", "w1")
 
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
@@ -1319,7 +1320,7 @@ func TestStateWithNoRecordedHeadBehavesAsBefore(t *testing.T) {
 	if err := os.WriteFile(report, []byte("did the thing\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1329,14 +1330,14 @@ func TestStateWithNoRecordedHeadBehavesAsBefore(t *testing.T) {
 	if got := recordedLaneHead(t, statePath, "A"); got != "" {
 		t.Fatalf("this fixture needs a state with no recorded head, got %q", got)
 	}
-	if err := SaveState(statePath, st); err != nil {
+	if err := plan.SaveState(statePath, st); err != nil {
 		t.Fatal(err)
 	}
 
 	if code, _, stderr := runCLI("next", "--poll", "10ms", "--timeout", "5s", "--plan", planPath); code != 0 {
 		t.Fatalf("next: %s", stderr)
 	}
-	st, err = LoadState(statePath)
+	st, err = plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1412,21 +1413,21 @@ func landDep(t *testing.T, repo string) {
 // mergeCase runs one fake lane on a real worktree and returns the settled unit,
 // the run's stdout and the lane's worktree, so each shape of change is told the
 // same way. paths overrides the unit's declared paths when it is not empty.
-func mergeCase(t *testing.T, paths, script string, dep func(t *testing.T, repo string)) (UnitState, string, string) {
+func mergeCase(t *testing.T, paths, script string, dep func(t *testing.T, repo string)) (plan.UnitState, string, string) {
 	t.Helper()
 	repo := gitRepo(t)
 	fakeDM(t, "")
 	t.Setenv("FAKE_REPORT", "1")
 	laneGitIdentity(t)
-	plan := planFor(repo)
+	p := planFor(repo)
 	if paths != "" {
-		plan = strings.Replace(plan, "paths: [src/**]", "paths: ["+paths+"]", 1)
+		p = strings.Replace(p, "paths: [src/**]", "paths: ["+paths+"]", 1)
 	}
-	planPath, statePath, _ := encounter(t, repo, plan)
+	planPath, statePath, _ := encounter(t, repo, p)
 	if dep != nil {
 		dep(t, repo)
 	}
-	wt := worktreePath(repo, "enc", "w1")
+	wt := plan.WorktreePath(repo, "enc", "w1")
 	fakeLaneAction(t, wt, script)
 
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
@@ -1436,7 +1437,7 @@ func mergeCase(t *testing.T, paths, script string, dep func(t *testing.T, repo s
 	if code != 0 {
 		t.Fatalf("next exit %d: %s", code, stderr)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1444,8 +1445,8 @@ func mergeCase(t *testing.T, paths, script string, dep func(t *testing.T, repo s
 }
 
 // blockedOutside fails the test unless the unit blocked and its note names the
-// files and the plan edit that would have covered them.
-func blockedOutside(t *testing.T, u UnitState, stdout string, files ...string) {
+// files and the p edit that would have covered them.
+func blockedOutside(t *testing.T, u plan.UnitState, stdout string, files ...string) {
 	t.Helper()
 	if u.Status != "blocked" {
 		t.Fatalf("unit %q, want blocked: %s\n%s", u.Status, u.Note, stdout)
@@ -1565,7 +1566,7 @@ func TestAGitErrorBlocksAndNamesIt(t *testing.T) {
 	if err := os.WriteFile(report, []byte("did the thing\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1574,14 +1575,14 @@ func TestAGitErrorBlocksAndNamesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.RecordLaneHead("A", unreadable)
-	if err := SaveState(statePath, st); err != nil {
+	if err := plan.SaveState(statePath, st); err != nil {
 		t.Fatal(err)
 	}
 
 	if code, _, stderr := runCLI("next", "--poll", "10ms", "--timeout", "5s", "--plan", planPath); code != 0 {
 		t.Fatalf("next: %s", stderr)
 	}
-	st, err = LoadState(statePath)
+	st, err = plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"bytes"
+	"dm/internal/plan"
 	"encoding/json"
 	"os"
 	"strings"
@@ -30,10 +31,10 @@ units:
 
 func TestSnapshotReadiness(t *testing.T) {
 	p := decodeOK(t, statusPlan)
-	st, _ := LoadState(t.TempDir() + "/missing.json")
+	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
 
-	s := buildSnapshot(p, "plan.yaml", st, nil)
-	byID := map[string]UnitRow{}
+	s := plan.BuildSnapshot(p, "plan.yaml", st, nil)
+	byID := map[string]plan.UnitRow{}
 	for _, u := range s.Units {
 		byID[u.ID] = u
 	}
@@ -52,8 +53,8 @@ func TestSnapshotReadiness(t *testing.T) {
 	}
 
 	st.SetUnit("A", "done", "landed")
-	s = buildSnapshot(p, "plan.yaml", st, nil)
-	byID = map[string]UnitRow{}
+	s = plan.BuildSnapshot(p, "plan.yaml", st, nil)
+	byID = map[string]plan.UnitRow{}
 	for _, u := range s.Units {
 		byID[u.ID] = u
 	}
@@ -67,11 +68,11 @@ func TestSnapshotReadiness(t *testing.T) {
 
 func TestSnapshotSectionOrder(t *testing.T) {
 	p := decodeOK(t, statusPlan)
-	st, _ := LoadState(t.TempDir() + "/missing.json")
+	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
 	st.SetUnit("C", "blocked", "needs you")
 	st.SetUnit("A", "working", "")
 
-	s := buildSnapshot(p, "plan.yaml", st, nil)
+	s := plan.BuildSnapshot(p, "plan.yaml", st, nil)
 	if s.Units[0].ID != "C" || s.Units[1].ID != "A" {
 		t.Fatalf("blocked and working should come first, got %s %s", s.Units[0].ID, s.Units[1].ID)
 	}
@@ -79,10 +80,10 @@ func TestSnapshotSectionOrder(t *testing.T) {
 
 func TestSnapshotPanesComeFromHerdr(t *testing.T) {
 	p := decodeOK(t, statusPlan)
-	st, _ := LoadState(t.TempDir() + "/missing.json")
-	agents := map[string]Agent{"w1": {Name: "w1", Pane: "w9:p1", Status: "working"}}
+	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
+	agents := map[string]plan.Agent{"w1": {Name: "w1", Pane: "w9:p1", Status: "working"}}
 
-	s := buildSnapshot(p, "plan.yaml", st, agents)
+	s := plan.BuildSnapshot(p, "plan.yaml", st, agents)
 	if s.Units[0].Pane != "w9:p1" || s.Units[0].Agent != "working" {
 		t.Fatalf("A row %+v", s.Units[0])
 	}
@@ -96,12 +97,12 @@ func TestSnapshotPanesComeFromHerdr(t *testing.T) {
 
 func TestRenderText(t *testing.T) {
 	p := decodeOK(t, statusPlan)
-	st, _ := LoadState(t.TempDir() + "/missing.json")
+	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
 	st.SetUnit("A", "working", "")
 	st.SetUnit("C", "blocked", "needs you")
 
 	var buf bytes.Buffer
-	renderText(&buf, buildSnapshot(p, "plan.yaml", st, nil))
+	plan.RenderText(&buf, plan.BuildSnapshot(p, "plan.yaml", st, nil))
 	out := buf.String()
 
 	for _, want := range []string{"WORKING (1)", "BLOCKED (1)", "WAITING (1)", "MINIONS (2)", "needs you"} {
@@ -110,7 +111,7 @@ func TestRenderText(t *testing.T) {
 		}
 	}
 	if strings.Contains(out, "ACCEPTED") {
-		t.Fatalf("empty sections should not print:\n%s", out)
+		t.Fatalf("empty plan.Sections should not print:\n%s", out)
 	}
 }
 
@@ -118,11 +119,11 @@ func TestStatusRowsCollapseWhitespace(t *testing.T) {
 	src := strings.Replace(statusPlan, "    goal: first",
 		"    goal: |\n      first line\n      second line", 1)
 	p := decodeOK(t, src)
-	st, _ := LoadState(t.TempDir() + "/missing.json")
+	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
 	st.SetUnit("A", "working", "note one\nnote two")
 
 	var buf bytes.Buffer
-	renderText(&buf, buildSnapshot(p, "plan.yaml", st, nil))
+	plan.RenderText(&buf, plan.BuildSnapshot(p, "plan.yaml", st, nil))
 	out := buf.String()
 
 	if !strings.Contains(out, "note one note two: first line second line") {
@@ -137,11 +138,11 @@ func TestStatusRowsCollapseWhitespace(t *testing.T) {
 
 func TestStatusShowsFailed(t *testing.T) {
 	p := decodeOK(t, statusPlan)
-	st, _ := LoadState(t.TempDir() + "/missing.json")
+	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
 	st.SetUnit("A", "failed", "review concluded FAIL")
 
 	var buf bytes.Buffer
-	renderText(&buf, buildSnapshot(p, "plan.yaml", st, nil))
+	plan.RenderText(&buf, plan.BuildSnapshot(p, "plan.yaml", st, nil))
 	out := buf.String()
 	if !strings.Contains(out, "FAILED (1)") || !strings.Contains(out, "review concluded FAIL") {
 		t.Fatalf("a failed unit needs its own section:\n%s", out)
@@ -169,23 +170,23 @@ loops:
     deps: [A]
 `
 
-func expandPlanOK(t *testing.T, src string) Plan {
+func expandPlanOK(t *testing.T, src string) plan.Plan {
 	t.Helper()
 	p := decodeOK(t, src)
-	if f := Validate(p); len(f) > 0 {
+	if f := plan.Validate(p); len(f) > 0 {
 		t.Fatalf("plan is not valid: %v", f)
 	}
-	e, f := ExpandLoops(p)
+	e, f := plan.ExpandLoops(p)
 	if len(f) > 0 {
 		t.Fatalf("expand: %v", f)
 	}
 	return e
 }
 
-func loopRowOf(t *testing.T, st State) LoopRow {
+func loopRowOf(t *testing.T, st plan.State) plan.LoopRow {
 	t.Helper()
 	p := expandPlanOK(t, loopStatusPlan)
-	s := buildSnapshot(p, "plan.yaml", st, nil)
+	s := plan.BuildSnapshot(p, "plan.yaml", st, nil)
 	if len(s.Loops) != 1 {
 		t.Fatalf("got %d loop rows, want 1", len(s.Loops))
 	}
@@ -193,7 +194,7 @@ func loopRowOf(t *testing.T, st State) LoopRow {
 }
 
 func TestSnapshotLoopRow(t *testing.T) {
-	st, _ := LoadState(t.TempDir() + "/missing.json")
+	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
 	l := loopRowOf(t, st)
 
 	if l.ID != "polish" || l.Focus != "error handling" || l.Rounds != 2 {
@@ -300,7 +301,7 @@ func TestLoopStatePrecedence(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, _ := LoadState(t.TempDir() + "/missing.json")
+			st, _ := plan.LoadState(t.TempDir() + "/missing.json")
 			for id, status := range tc.set {
 				if err := st.SetUnit(id, status, ""); err != nil {
 					t.Fatal(err)
@@ -344,14 +345,14 @@ loops:
 // must say done, not waiting or failed.
 func TestLoopStateRecoveredRound(t *testing.T) {
 	p := decodeOK(t, loopOneRoundPlan)
-	if f := Validate(p); len(f) > 0 {
+	if f := plan.Validate(p); len(f) > 0 {
 		t.Fatalf("plan is not valid: %v", f)
 	}
-	p, f := ExpandLoops(p)
+	p, f := plan.ExpandLoops(p)
 	if len(f) > 0 {
 		t.Fatalf("expand: %v", f)
 	}
-	st, _ := LoadState(t.TempDir() + "/missing.json")
+	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
 	for id, status := range map[string]string{
 		"A": "done", "copy-review-1": "failed", "copy-fix-1": "done",
 		"copy-review-2": "done",
@@ -360,7 +361,7 @@ func TestLoopStateRecoveredRound(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s := buildSnapshot(p, "plan.yaml", st, nil)
+	s := plan.BuildSnapshot(p, "plan.yaml", st, nil)
 	if len(s.Loops) != 1 {
 		t.Fatalf("got %d loop rows, want 1", len(s.Loops))
 	}
@@ -373,12 +374,12 @@ func TestLoopStateRecoveredRound(t *testing.T) {
 
 func TestRenderTextLoops(t *testing.T) {
 	p := expandPlanOK(t, loopStatusPlan)
-	st, _ := LoadState(t.TempDir() + "/missing.json")
+	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
 	st.SetUnit("A", "done", "landed")
 	st.SetUnit("polish-review-1", "working", "")
 
 	var buf bytes.Buffer
-	renderText(&buf, buildSnapshot(p, "plan.yaml", st, nil))
+	plan.RenderText(&buf, plan.BuildSnapshot(p, "plan.yaml", st, nil))
 	out := buf.String()
 
 	for _, want := range []string{"LOOPS (1)", "polish", "error handling", "round 1/2", "working"} {
@@ -387,18 +388,18 @@ func TestRenderTextLoops(t *testing.T) {
 		}
 	}
 	if strings.Index(out, "LOOPS") < strings.Index(out, "WORKING (1)") {
-		t.Fatalf("the LOOPS block must follow the unit sections:\n%s", out)
+		t.Fatalf("the LOOPS block must follow the unit plan.Sections:\n%s", out)
 	}
 }
 
 func TestStatusJSONCarriesLaneFacts(t *testing.T) {
 	p := decodeOK(t, statusPlan)
-	st, _ := LoadState(t.TempDir() + "/missing.json")
-	st.Minions["w1"] = MinionState{
+	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
+	st.Minions["w1"] = plan.MinionState{
 		Status: "spawned", Worktree: "/lanes/w1", Branch: "st/w1",
 		Head: "1a2b3c4", Subject: "Fix auth", Ahead: 3, Dirty: 2, Resumed: true,
 	}
-	s := buildSnapshot(p, "plan.yaml", st, nil)
+	s := plan.BuildSnapshot(p, "plan.yaml", st, nil)
 	for _, m := range s.Minions {
 		if m.ID != "w1" {
 			continue
@@ -420,7 +421,7 @@ func TestStatusJSONCarriesLoops(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	var snap Snapshot
+	var snap plan.Snapshot
 	if err := json.Unmarshal([]byte(stdout), &snap); err != nil {
 		t.Fatalf("status --json: %v\n%s", err, stdout)
 	}
@@ -440,17 +441,17 @@ func TestStatusJSONCarriesLoops(t *testing.T) {
 // derived name and ignores a bare agent from another run.
 func TestSnapshotUsesTheDerivedAgentName(t *testing.T) {
 	p := decodeOK(t, statusPlan)
-	st, _ := LoadState(t.TempDir() + "/missing.json")
+	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
 	st.Token = "7f"
 
-	agents := map[string]Agent{"w1-7f": {Name: "w1-7f", Pane: "w9:p2", Status: "working"}}
-	s := buildSnapshot(p, "plan.yaml", st, agents)
+	agents := map[string]plan.Agent{"w1-7f": {Name: "w1-7f", Pane: "w9:p2", Status: "working"}}
+	s := plan.BuildSnapshot(p, "plan.yaml", st, agents)
 	if s.Units[0].Pane != "w9:p2" || s.Units[0].Agent != "working" {
 		t.Fatalf("A row %+v, want the tokenized lane", s.Units[0])
 	}
 
-	agents = map[string]Agent{"w1": {Name: "w1", Pane: "w9:p9", Status: "working"}}
-	s = buildSnapshot(p, "plan.yaml", st, agents)
+	agents = map[string]plan.Agent{"w1": {Name: "w1", Pane: "w9:p9", Status: "working"}}
+	s = plan.BuildSnapshot(p, "plan.yaml", st, agents)
 	if s.Units[0].Pane != "" || s.Units[0].Agent != "" {
 		t.Fatalf("a bare agent belongs to another run, got %+v", s.Units[0])
 	}
@@ -465,7 +466,7 @@ func TestPromptUsesTheDerivedAgentName(t *testing.T) {
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,13 +499,13 @@ func TestDownFindsTheDerivedAgentName(t *testing.T) {
 	repo := gitRepo(t)
 	fakeDM(t, "w1-7f:idle\n")
 	planPath, statePath, _ := encounter(t, repo, planFor(repo))
-	st := State{
+	st := plan.State{
 		Encounter: "enc",
 		Token:     "7f",
-		Units:     map[string]UnitState{},
-		Minions:   map[string]MinionState{},
+		Units:     map[string]plan.UnitState{},
+		Minions:   map[string]plan.MinionState{},
 	}
-	if err := SaveState(statePath, st); err != nil {
+	if err := plan.SaveState(statePath, st); err != nil {
 		t.Fatal(err)
 	}
 

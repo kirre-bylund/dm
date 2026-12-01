@@ -3,6 +3,7 @@ package dungeon
 import (
 	"bytes"
 	"context"
+	"dm/internal/plan"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -27,8 +28,8 @@ const defaultFleetBranch = "fleet/integration"
 type fleetTarget struct {
 	PlanPath  string
 	StatePath string
-	Plan      Plan
-	State     State
+	Plan      plan.Plan
+	State     plan.State
 	PlanHash  string
 }
 
@@ -146,11 +147,11 @@ type fleetLeft struct {
 func loadFleet(force bool, out io.Writer) fleetLoad {
 	var load fleetLoad
 	seen := map[string]string{}
-	for _, e := range discoverPlans() {
+	for _, e := range plan.DiscoverPlans() {
 		load.total++
 		t, reason := loadFleetTarget(e.Path, force)
 		if reason != "" {
-			fmt.Fprintf(out, "skipped %s: %s\n", shortPath(e.Path), reason)
+			fmt.Fprintf(out, "skipped %s: %s\n", plan.ShortPath(e.Path), reason)
 			load.skipped++
 			load.left = append(load.left, fleetLeft{Name: e.Name, Path: e.Path, Reason: reason})
 			continue
@@ -158,7 +159,7 @@ func loadFleet(force bool, out io.Writer) fleetLoad {
 		if first, ok := seen[t.encounter()]; ok {
 			load.duplicate = fmt.Sprintf(
 				"two plan files declare encounter %q: %s and %s; an encounter is one worktree, one branch and one box key, so rename one",
-				t.encounter(), shortPath(first), shortPath(e.Path))
+				t.encounter(), plan.ShortPath(first), plan.ShortPath(e.Path))
 			return load
 		}
 		seen[t.encounter()] = e.Path
@@ -170,15 +171,15 @@ func loadFleet(force bool, out io.Writer) fleetLoad {
 // loadFleetTarget loads one encounter. It returns the reason it was left out
 // instead of a target, so every guard fails the same way.
 func loadFleetTarget(planPath string, force bool) (*fleetTarget, string) {
-	p, findings, err := loadPlan(planPath)
+	p, findings, err := plan.LoadPlan(planPath)
 	if err != nil {
 		return nil, err.Error()
 	}
 	if len(findings) > 0 {
 		return nil, findings[0].String()
 	}
-	statePath := StatePath(planPath)
-	st, err := LoadState(statePath)
+	statePath := plan.StatePath(planPath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		return nil, err.Error()
 	}
@@ -188,13 +189,13 @@ func loadFleetTarget(planPath string, force bool) (*fleetTarget, string) {
 	if st.Encounter != p.Encounter {
 		return nil, fmt.Sprintf("state holds encounter %q, the plan is %q", st.Encounter, p.Encounter)
 	}
-	h, err := PlanHash(planPath)
+	h, err := plan.PlanHash(planPath)
 	if err != nil {
 		return nil, err.Error()
 	}
 	if st.PlanHash != "" && st.PlanHash != h && !force {
 		return nil, fmt.Sprintf("plan changed since dispatch (%s, dispatched %s); re-run dungeon up, or pass --force",
-			shortHash(h), shortHash(st.PlanHash))
+			plan.ShortHash(h), plan.ShortHash(st.PlanHash))
 	}
 	return &fleetTarget{PlanPath: planPath, StatePath: statePath, Plan: p, State: st, PlanHash: h}, ""
 }
@@ -208,7 +209,7 @@ func recordPlanHash(targets []*fleetTarget) error {
 			continue
 		}
 		t.State.PlanHash = t.PlanHash
-		if err := SaveState(t.StatePath, t.State); err != nil {
+		if err := plan.SaveState(t.StatePath, t.State); err != nil {
 			return err
 		}
 	}
@@ -336,11 +337,11 @@ func passTarget(ctx context.Context, h dm, o dispatchOpts, t *fleetTarget, d *di
 	if bytes.Equal(before, after) {
 		return nil
 	}
-	return SaveState(t.StatePath, t.State)
+	return plan.SaveState(t.StatePath, t.State)
 }
 
 // nextAllCmd sweeps every encounter. The mux is opened once for the whole
-// sweep, not once per plan.
+// sweep, not once per
 func nextAllCmd(ctx context.Context, o dispatchOpts, flags fleetOpts) int {
 	if msg := flags.refusal(); msg != "" {
 		fmt.Fprintf(flags.stderr, "dungeon: %s\n", msg)
@@ -431,7 +432,7 @@ func filterFleet(load fleetLoad, only []string, stderr io.Writer) (fleetLoad, in
 		if l, ok := left[name]; ok {
 			// The operator asked for this encounter, so its finding is the
 			// answer, not an unknown name.
-			fmt.Fprintf(stderr, "dungeon: --only %s: %s does not load: %s\n", name, shortPath(l.Path), l.Reason)
+			fmt.Fprintf(stderr, "dungeon: --only %s: %s does not load: %s\n", name, plan.ShortPath(l.Path), l.Reason)
 			return load, 2
 		}
 		unknown = append(unknown, name)
@@ -485,7 +486,7 @@ func upAllCmd(ctx context.Context, in upAllInput) int {
 		// The hash is recorded at spawn, as up does: the lanes were told this
 		// plan, so this is what an edit after dispatch is measured against.
 		t.State.PlanHash = t.PlanHash
-		if err := SaveState(t.StatePath, t.State); err != nil {
+		if err := plan.SaveState(t.StatePath, t.State); err != nil {
 			fmt.Fprintf(in.flags.stderr, "dungeon: %v\n", err)
 			return 2
 		}
@@ -594,7 +595,7 @@ type fleetSource struct {
 	PlanPath  string
 	Branch    string
 	Units     []string
-	Plan      Plan
+	Plan      plan.Plan
 }
 
 // landAll lands each plan exactly as land does, then combines the plans that
@@ -616,7 +617,7 @@ func landAll(ctx context.Context, o dispatchOpts, targets []*fleetTarget, branch
 		if err != nil {
 			return res, err
 		}
-		if err := SaveState(t.StatePath, t.State); err != nil {
+		if err := plan.SaveState(t.StatePath, t.State); err != nil {
 			return res, err
 		}
 		res.Plans = append(res.Plans, fleetLandPlan{Encounter: t.encounter(), Result: r})
@@ -652,7 +653,7 @@ func landAll(ctx context.Context, o dispatchOpts, targets []*fleetTarget, branch
 	repo, base := sources[0].Plan.Repo, sources[0].Plan.Base
 	res.Branch = branch
 	res.Worktree = branchWorktreePath(repo, branch)
-	if err := ensureIntegrationWorktree(repo, base, res.Worktree, res.Branch); err != nil {
+	if err := plan.EnsureIntegrationWorktree(repo, base, res.Worktree, res.Branch); err != nil {
 		return res, err
 	}
 	for _, src := range sources {
@@ -660,10 +661,10 @@ func landAll(ctx context.Context, o dispatchOpts, targets []*fleetTarget, branch
 		for _, id := range src.Units {
 			ids = append(ids, src.Encounter+"/"+id)
 		}
-		if _, err := gitRun(res.Worktree, "merge", "--no-ff", src.Branch, "-m",
+		if _, err := plan.GitRun(res.Worktree, "merge", "--no-ff", src.Branch, "-m",
 			"fleet: land "+strings.Join(ids, " ")); err != nil {
 			res.Conflict, res.Reason = src.Encounter, lastLine(err.Error())
-			gitRun(res.Worktree, "merge", "--abort")
+			plan.GitRun(res.Worktree, "merge", "--abort")
 			return res, nil
 		}
 		res.Merged = append(res.Merged, ids...)
@@ -675,7 +676,7 @@ func landAll(ctx context.Context, o dispatchOpts, targets []*fleetTarget, branch
 	if !o.skipGate {
 		for _, src := range sources {
 			for _, id := range src.Units {
-				u, ok := findUnit(src.Plan, id)
+				u, ok := plan.FindUnit(src.Plan, id)
 				if !ok || u.Accept == "" {
 					continue
 				}
@@ -727,7 +728,7 @@ func branchWorktreePath(repo, branch string) string {
 func fleetLandGuard(targets []*fleetTarget, branch string, stderr io.Writer) int {
 	first := targets[0]
 	for _, t := range targets[1:] {
-		if absPath(first.Plan.Repo) != absPath(t.Plan.Repo) {
+		if plan.AbsPath(first.Plan.Repo) != plan.AbsPath(t.Plan.Repo) {
 			fmt.Fprintf(stderr, "dungeon: land merges branches in one checkout, but %s is in %s and %s is in %s\n",
 				first.encounter(), first.Plan.Repo, t.encounter(), t.Plan.Repo)
 			fmt.Fprintln(stderr, "dungeon: --all needs one repo root and one base; land one encounter with --plan instead")
@@ -764,7 +765,7 @@ func fleetLandGuard(targets []*fleetTarget, branch string, stderr io.Writer) int
 	repo := first.Plan.Repo
 	path := branchWorktreePath(repo, branch)
 	if info, err := os.Stat(path); err == nil && info.IsDir() && !worktreeOnBranch(path, branch) {
-		head, _ := gitRun(path, "rev-parse", "--abbrev-ref", "HEAD")
+		head, _ := plan.GitRun(path, "rev-parse", "--abbrev-ref", "HEAD")
 		fmt.Fprintf(stderr, "dungeon: %s is a worktree of branch %s, so %s cannot go there\n", path, head, branch)
 		fmt.Fprintln(stderr, "dungeon: pass --branch <name> to name the combined branch something else")
 		return 2
@@ -772,7 +773,7 @@ func fleetLandGuard(targets []*fleetTarget, branch string, stderr io.Writer) int
 	// A branch that already exists somewhere else is someone's work. Merging the
 	// fleet onto it would move it. The only existing branch a land may use is one
 	// it cut itself, which the fleet worktree is checked out on.
-	if branchExists(repo, branch) && !worktreeOnBranch(path, branch) {
+	if plan.BranchExists(repo, branch) && !worktreeOnBranch(path, branch) {
 		fmt.Fprintf(stderr, "dungeon: branch %s already exists, so a land --all would move it\n", branch)
 		fmt.Fprintln(stderr, "dungeon: pass --branch <name> to name a new combined branch, or delete that branch first")
 		return 2
@@ -785,7 +786,7 @@ func worktreeOnBranch(path, branch string) bool {
 	if info, err := os.Stat(path); err != nil || !info.IsDir() {
 		return false
 	}
-	head, err := gitRun(path, "rev-parse", "--abbrev-ref", "HEAD")
+	head, err := plan.GitRun(path, "rev-parse", "--abbrev-ref", "HEAD")
 	return err == nil && head == branch
 }
 
@@ -878,7 +879,7 @@ func landOrFleet(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		return landAllCmd(ctx, args, stdout, stderr)
 	}
 	if !planFlagSet(fs) && *lf.planPath == "" && len(rest) == 0 {
-		if found := discoverPlans(); len(found) > 1 {
+		if found := plan.DiscoverPlans(); len(found) > 1 {
 			return refuseAmbiguous(found, stderr)
 		}
 	}

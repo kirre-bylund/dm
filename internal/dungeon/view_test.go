@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,13 +20,13 @@ func newTestView(t *testing.T, plan, state string) viewModel {
 }
 
 func TestViewSectionsFrame(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	p := writePlan(t, statusPlan)
 	state := filepath.Join(t.TempDir(), "state.json")
-	if err := SaveState(state, State{Encounter: "st", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}); err != nil {
+	if err := plan.SaveState(state, plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}); err != nil {
 		t.Fatal(err)
 	}
 
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	m.mode = "sections"
 	m.rebuildOrder("")
 	out := m.View()
@@ -38,16 +39,16 @@ func TestViewSectionsFrame(t *testing.T) {
 }
 
 func TestViewDetailBoxShowsTheSelectedUnit(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	p := writePlan(t, statusPlan)
 	state := filepath.Join(t.TempDir(), "state.json")
-	st, _ := LoadState(state)
+	st, _ := plan.LoadState(state)
 	if err := st.SetUnit("A", "blocked", "needs you: pick a name"); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveState(state, st); err != nil {
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	m.cursor = 0
 	out := m.View()
 	for _, want := range []string{"A  blocked", "needs you: pick a name", "worker w1"} {
@@ -112,12 +113,12 @@ func TestViewModeToggleKeepsTheCursor(t *testing.T) {
 }
 
 func TestViewCursorFollowsTheUnitAcrossRefresh(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	p := writePlan(t, statusPlan)
 	state := filepath.Join(t.TempDir(), "state.json")
-	if err := SaveState(state, State{Encounter: "st", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}); err != nil {
+	if err := plan.SaveState(state, plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}); err != nil {
 		t.Fatal(err)
 	}
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	if m.cursor != 0 {
 		t.Fatalf("cursor starts at %d", m.cursor)
 	}
@@ -127,18 +128,18 @@ func TestViewCursorFollowsTheUnitAcrossRefresh(t *testing.T) {
 	m.cursor = len(m.order) - 1
 	want := m.selectedID()
 
-	st, err := LoadState(state)
+	st, err := plan.LoadState(state)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SetUnit("A", "working", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveState(state, st); err != nil {
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
 
-	m = m.applyRefresh(loadSnapshot(plan, state))
+	m = m.applyRefresh(loadSnapshot(p, state))
 	got, ok := m.selected()
 	if !ok || got.ID != want {
 		t.Fatalf("cursor landed on %q, want %q", got.ID, want)
@@ -308,7 +309,7 @@ func TestPrefixKeysDoNotActWithoutThePrefix(t *testing.T) {
 	}
 	m = press(t, m, " ", "s")
 	if m.mode != "sections" {
-		t.Fatalf("space s should switch to sections, mode %q", m.mode)
+		t.Fatalf("space s should switch to plan.Sections, mode %q", m.mode)
 	}
 
 	m = press(t, m, " ", "z")
@@ -364,7 +365,7 @@ func TestEscapeNeverQuitsAndClosesWhatIsOpen(t *testing.T) {
 }
 
 func TestDetailOverlayListsAndReadsFiles(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	p := writePlan(t, statusPlan)
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state.json")
 	report := filepath.Join(dir, "reports", "A.md")
@@ -374,15 +375,15 @@ func TestDetailOverlayListsAndReadsFiles(t *testing.T) {
 	if err := os.WriteFile(report, []byte("line one\nline two\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st := State{Encounter: "st", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	if err := st.Attach("A", report); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveState(state, st); err != nil {
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
 
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	m = press(t, m, "d")
 	out := m.View()
 	for _, want := range []string{"FILES", "reports/A.md", "j/k file"} {
@@ -436,18 +437,18 @@ func TestAttachRefusesAFileThatIsNotThere(t *testing.T) {
 }
 
 func TestFrameNeverExceedsTheTerminal(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	p := writePlan(t, statusPlan)
 	state := filepath.Join(t.TempDir(), "state.json")
-	st, _ := LoadState(state)
+	st, _ := plan.LoadState(state)
 	// A long goal and a long note are exactly what used to grow the card.
 	long := strings.Repeat("a very long goal that must not wrap the card ", 6)
 	if err := st.SetUnit("A", "blocked", long); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveState(state, st); err != nil {
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	if err := os.WriteFile(filepath.Join(t.TempDir(), "x"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -459,24 +460,24 @@ func TestFrameNeverExceedsTheTerminal(t *testing.T) {
 			t.Fatalf("%dx%d: frame has %d lines, terminal has %d", m.width, m.height, len(lines), m.height)
 		}
 		for _, line := range lines {
-			if runeLen(line) > m.width {
-				t.Fatalf("%dx%d: line is %d wide: %q", m.width, m.height, runeLen(line), line)
+			if plan.RuneLen(line) > m.width {
+				t.Fatalf("%dx%d: line is %d wide: %q", m.width, m.height, plan.RuneLen(line), line)
 			}
 		}
 	}
 }
 
 func TestCardIsOneLinePerField(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	pp := writePlan(t, statusPlan)
 	state := filepath.Join(t.TempDir(), "state.json")
-	st, _ := LoadState(state)
+	st, _ := plan.LoadState(state)
 	long := strings.Repeat("a long goal that would wrap ", 8)
-	p, _ := Decode([]byte(strings.Replace(statusPlan, "goal: first", "goal: "+long, 1)))
-	if err := SaveState(state, st); err != nil {
+	p, _ := plan.Decode([]byte(strings.Replace(statusPlan, "goal: first", "goal: "+long, 1)))
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
-	m := newTestView(t, plan, state)
-	m.plan, m.snap = p, buildSnapshot(p, plan, st, nil)
+	m := newTestView(t, pp, state)
+	m.plan, m.snap = p, plan.BuildSnapshot(p, pp, st, nil)
 	m.rebuildOrder("")
 
 	box := m.detailBox(100, 7)
@@ -489,17 +490,17 @@ func TestCardIsOneLinePerField(t *testing.T) {
 }
 
 func TestCardCollapsesMultilineGoalAndNote(t *testing.T) {
-	plan := writePlan(t, strings.Replace(statusPlan, "    goal: first\n",
+	p := writePlan(t, strings.Replace(statusPlan, "    goal: first\n",
 		"    goal: |\n      first line\n        second line\n", 1))
 	state := filepath.Join(t.TempDir(), "state.json")
-	st, _ := LoadState(state)
+	st, _ := plan.LoadState(state)
 	if err := st.SetUnit("A", "blocked", "needs you\n\n  pick a name"); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveState(state, st); err != nil {
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	m.cursor = 0
 	m.rebuildOrder("")
 
@@ -551,7 +552,7 @@ func TestRowsFillTheFrameAndPinTheStatus(t *testing.T) {
 				if strings.TrimSpace(line) == "" {
 					continue
 				}
-				if got := runeLen(strings.TrimRight(line, " ")); got != tc.width-1 {
+				if got := plan.RuneLen(strings.TrimRight(line, " ")); got != tc.width-1 {
 					t.Fatalf("row %d ends at %d, want %d: %q",
 						i, got, tc.width-1, line)
 				}
@@ -609,21 +610,21 @@ func TestFailedHasAStyle(t *testing.T) {
 		t.Fatal("the view needs a colour for a failed unit")
 	}
 	var found bool
-	for _, sec := range sections {
-		if sec.status == "failed" {
+	for _, sec := range plan.Sections {
+		if sec.Status == "failed" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatal("the view draws sections from status.go, which must list failed")
+		t.Fatal("the view draws plan.Sections from status.go, which must list failed")
 	}
 }
 
 // loopViewWith builds the view against a snapshot made in memory, so a test
 // controls the state and the live panes without touching dm.
-func loopViewWith(t *testing.T, set map[string]string, agents map[string]Agent) viewModel {
+func loopViewWith(t *testing.T, set map[string]string, agents map[string]plan.Agent) viewModel {
 	t.Helper()
-	st := State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	for id, status := range set {
 		if err := st.SetUnit(id, status, ""); err != nil {
 			t.Fatal(err)
@@ -632,26 +633,26 @@ func loopViewWith(t *testing.T, set map[string]string, agents map[string]Agent) 
 	return loopViewFromState(t, st, agents)
 }
 
-func loopViewFromState(t *testing.T, st State, agents map[string]Agent) viewModel {
+func loopViewFromState(t *testing.T, st plan.State, agents map[string]plan.Agent) viewModel {
 	t.Helper()
 	p := decodeOK(t, loopForestPlan)
-	if f := Validate(p); len(f) > 0 {
+	if f := plan.Validate(p); len(f) > 0 {
 		t.Fatalf("plan is not valid: %v", f)
 	}
-	e, f := ExpandLoops(p)
+	e, f := plan.ExpandLoops(p)
 	if len(f) > 0 {
 		t.Fatalf("expand: %v", f)
 	}
 	m := newViewModel("plan.yaml", "state.json", time.Second)
 	m.plan, m.state = e, st
-	m.snap = buildSnapshot(e, "plan.yaml", st, agents)
+	m.snap = plan.BuildSnapshot(e, "plan.yaml", st, agents)
 	m.width, m.height = 120, 40
 	m.rebuildOrder("")
 	return m
 }
 
-func emptyLoopState() State {
-	return State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+func emptyLoopState() plan.State {
+	return plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 }
 
 func selectID(t *testing.T, m *viewModel, id string) {
@@ -680,7 +681,7 @@ func loopLine(t *testing.T, m viewModel, id string) string {
 func TestLoopSummaryRow(t *testing.T) {
 	m := loopViewWith(t,
 		map[string]string{"A": "done", "polish-review-1": "working"},
-		map[string]Agent{"r1": {Name: "r1", Pane: "w9:p3", Status: "working"}},
+		map[string]plan.Agent{"r1": {Name: "r1", Pane: "w9:p3", Status: "working"}},
 	)
 	lines := strings.Join(mustTreeLines(t, m), "\n")
 
@@ -724,13 +725,13 @@ func TestLoopAggregateStateInTheStatusColumn(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		set   map[string]string
-		agent map[string]Agent
+		agent map[string]plan.Agent
 		want  string
 	}{
 		{
 			name: "working wins",
 			set:  map[string]string{"A": "done", "polish-review-1": "working"},
-			agent: map[string]Agent{
+			agent: map[string]plan.Agent{
 				"r1": {Name: "r1", Pane: "w9:p3", Status: "working"},
 			},
 			want: "working w9:p3",
@@ -823,7 +824,7 @@ func TestLoopFoldRules(t *testing.T) {
 
 func saveLoopState(t *testing.T, path string, set map[string]string) {
 	t.Helper()
-	st, err := LoadState(path)
+	st, err := plan.LoadState(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -835,7 +836,7 @@ func saveLoopState(t *testing.T, path string, set map[string]string) {
 			t.Fatal(err)
 		}
 	}
-	if err := SaveState(path, st); err != nil {
+	if err := plan.SaveState(path, st); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -843,12 +844,12 @@ func saveLoopState(t *testing.T, path string, set map[string]string) {
 // An explicit fold and an explicit unfold both survive a refresh. A loop that
 // starts with no operator choice unfolds by itself.
 func TestLoopFoldsSurviveRefresh(t *testing.T) {
-	plan := writePlan(t, loopForestPlan)
+	p := writePlan(t, loopForestPlan)
 	state := filepath.Join(t.TempDir(), "state.json")
-	if err := SaveState(state, State{Encounter: "lf", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}); err != nil {
+	if err := plan.SaveState(state, plan.State{Encounter: "lf", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}); err != nil {
 		t.Fatal(err)
 	}
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	m.width, m.height = 120, 40
 	if got := strings.Join(m.order, ","); got != "A,polish" {
 		t.Fatalf("fresh loop order %q", got)
@@ -856,7 +857,7 @@ func TestLoopFoldsSurviveRefresh(t *testing.T) {
 
 	// Starting while the view is open unfolds the loop by itself.
 	saveLoopState(t, state, map[string]string{"A": "done", "polish-review-1": "working"})
-	m = m.applyRefresh(loadSnapshot(plan, state))
+	m = m.applyRefresh(loadSnapshot(p, state))
 	if len(m.order) != 7 {
 		t.Fatalf("a started loop should unfold on refresh, order %v", m.order)
 	}
@@ -868,7 +869,7 @@ func TestLoopFoldsSurviveRefresh(t *testing.T) {
 		t.Fatalf("explicit fold left %q", got)
 	}
 	saveLoopState(t, state, map[string]string{"polish-review-1": "done", "polish-review-2": "working"})
-	m = m.applyRefresh(loadSnapshot(plan, state))
+	m = m.applyRefresh(loadSnapshot(p, state))
 	if got := strings.Join(m.order, ","); got != "A,polish" {
 		t.Fatalf("a refresh lost the operator fold: %q", got)
 	}
@@ -876,7 +877,7 @@ func TestLoopFoldsSurviveRefresh(t *testing.T) {
 	// An explicit unfold on an unstarted loop also survives the refresh.
 	other := writePlan(t, loopForestPlan)
 	otherState := filepath.Join(t.TempDir(), "state.json")
-	if err := SaveState(otherState, State{Encounter: "lf", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}); err != nil {
+	if err := plan.SaveState(otherState, plan.State{Encounter: "lf", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}); err != nil {
 		t.Fatal(err)
 	}
 	n := newTestView(t, other, otherState)
@@ -1023,7 +1024,7 @@ func TestLoopTimelineFocusTargetsTheSelectedRound(t *testing.T) {
 	m := loopViewWith(t, map[string]string{
 		"A": "done", "polish-review-1": "done", "polish-fix-1": "unproven",
 		"polish-review-2": "working",
-	}, map[string]Agent{"r1": {Name: "r1", Pane: "w9:p3", Status: "working"}})
+	}, map[string]plan.Agent{"r1": {Name: "r1", Pane: "w9:p3", Status: "working"}})
 	m = openLoopTimeline(t, m) // the timeline opens on the current round, 2
 	u, ok := m.focusTarget()
 	if !ok || u.ID != "polish-review-2" || u.Minion != "r1" || u.Pane != "w9:p3" {
@@ -1034,7 +1035,7 @@ func TestLoopTimelineFocusTargetsTheSelectedRound(t *testing.T) {
 	m = loopViewWith(t, map[string]string{
 		"A": "done", "polish-review-1": "done", "polish-fix-1": "unproven",
 		"polish-review-2": "done", "polish-fix-2": "working",
-	}, map[string]Agent{"w1": {Name: "w1", Pane: "w9:p4", Status: "working"}})
+	}, map[string]plan.Agent{"w1": {Name: "w1", Pane: "w9:p4", Status: "working"}})
 	m = openLoopTimeline(t, m)
 	u, ok = m.focusTarget()
 	if !ok || u.ID != "polish-fix-2" || u.Minion != "w1" {
@@ -1044,13 +1045,13 @@ func TestLoopTimelineFocusTargetsTheSelectedRound(t *testing.T) {
 
 func TestLoopTimelineIsEmptyBeforeExpansion(t *testing.T) {
 	p := decodeOK(t, loopForestPlan)
-	if f := Validate(p); len(f) > 0 {
+	if f := plan.Validate(p); len(f) > 0 {
 		t.Fatalf("plan is not valid: %v", f)
 	}
 	st := emptyLoopState()
 	m := newViewModel("plan.yaml", "state.json", time.Second)
 	m.plan, m.state = p, st
-	m.snap = buildSnapshot(p, "plan.yaml", st, nil)
+	m.snap = plan.BuildSnapshot(p, "plan.yaml", st, nil)
 	m.width, m.height = 120, 40
 	m.rebuildOrder("")
 
@@ -1113,13 +1114,13 @@ func TestDetailBoxShowsTheLoop(t *testing.T) {
 // cap only.
 func TestDetailBoxForAnUnexpandedLoop(t *testing.T) {
 	p := decodeOK(t, loopForestPlan)
-	if f := Validate(p); len(f) > 0 {
+	if f := plan.Validate(p); len(f) > 0 {
 		t.Fatalf("plan is not valid: %v", f)
 	}
 	st := emptyLoopState()
 	m := newViewModel("plan.yaml", "state.json", time.Second)
 	m.plan, m.state = p, st
-	m.snap = buildSnapshot(p, "plan.yaml", st, nil)
+	m.snap = plan.BuildSnapshot(p, "plan.yaml", st, nil)
 	m.width, m.height = 120, 40
 	m.rebuildOrder("")
 	selectID(t, &m, "polish")
@@ -1153,17 +1154,17 @@ loops:
 // with a loop id keeps its full id, including in a waits label.
 func TestDisplayUnitIDOnlyStripsGeneratedIDs(t *testing.T) {
 	p := decodeOK(t, authCheckPlan)
-	if f := Validate(p); len(f) > 0 {
+	if f := plan.Validate(p); len(f) > 0 {
 		t.Fatalf("plan is not valid: %v", f)
 	}
-	e, f := ExpandLoops(p)
+	e, f := plan.ExpandLoops(p)
 	if len(f) > 0 {
 		t.Fatalf("expand: %v", f)
 	}
 	st := emptyLoopState()
 	m := newViewModel("plan.yaml", "state.json", time.Second)
 	m.plan, m.state = e, st
-	m.snap = buildSnapshot(e, "plan.yaml", st, nil)
+	m.snap = plan.BuildSnapshot(e, "plan.yaml", st, nil)
 	m.width, m.height = 120, 40
 	m.rebuildOrder("")
 
@@ -1188,23 +1189,23 @@ func TestDisplayUnitIDOnlyStripsGeneratedIDs(t *testing.T) {
 
 // Focus jumps to the lane under the run's derived name, not the plan's id.
 func TestFocusUsesTheDerivedAgentName(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	p := writePlan(t, statusPlan)
 	state := filepath.Join(t.TempDir(), "state.json")
-	st := State{
+	st := plan.State{
 		Encounter: "st",
 		Token:     "7f",
-		Units:     map[string]UnitState{},
-		Minions:   map[string]MinionState{},
+		Units:     map[string]plan.UnitState{},
+		Minions:   map[string]plan.MinionState{},
 	}
 	if err := st.SetUnit("A", "working", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveState(state, st); err != nil {
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
 	log := fakeDM(t, "w1-7f:working\n")
 
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	m.rebuildOrder("A")
 	cmd := m.focusCmd()
 	if cmd == nil {
@@ -1220,11 +1221,11 @@ func TestFocusUsesTheDerivedAgentName(t *testing.T) {
 }
 
 func TestViewFocusOnADeadLaneOpensTheReport(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	p := writePlan(t, statusPlan)
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state.json")
-	st := State{Encounter: "st", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
-	if err := SaveState(state, st); err != nil {
+	st := plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
 	report := filepath.Join(dir, "reports", "A.md")
@@ -1235,7 +1236,7 @@ func TestViewFocusOnADeadLaneOpensTheReport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	m.snap.Units[0].Agent = "" // no live agent on A
 	m.cursor = 0
 	m = press(t, m, " ", "f")
@@ -1253,14 +1254,14 @@ func TestViewFocusOnADeadLaneOpensTheReport(t *testing.T) {
 }
 
 func TestViewFocusOnADeadLaneWithoutAReportSaysSo(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	p := writePlan(t, statusPlan)
 	state := filepath.Join(t.TempDir(), "state.json")
-	st := State{Encounter: "st", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
-	if err := SaveState(state, st); err != nil {
+	st := plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
 
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	m.snap.Units[0].Agent = "" // no live agent on A
 	m.cursor = 0
 	m = press(t, m, " ", "f")

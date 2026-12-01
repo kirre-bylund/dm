@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ func clearSetup(t *testing.T, statuses map[string]string) (planPath, dir string)
 }
 
 // runEntries writes the briefs, the reports and the sessions a finished run
-// leaves beside its plan.
+// leaves beside its
 func runEntries(t *testing.T, dir string) {
 	t.Helper()
 	for _, name := range []string{"briefs", "reports", "sessions"} {
@@ -108,12 +109,12 @@ func TestClearRemoveDeletesTheRun(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(planPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	plan := strings.Replace(twoWorkerPlan, "%REPO%", repo, 1)
-	if err := os.WriteFile(planPath, []byte(plan), 0o644); err != nil {
+	p := strings.Replace(twoWorkerPlan, "%REPO%", repo, 1)
+	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	statePath := StatePath(planPath)
-	st, _ := LoadState(statePath)
+	statePath := plan.StatePath(planPath)
+	st, _ := plan.LoadState(statePath)
 	st.Encounter = "enc"
 	if err := st.SetUnit("A", "done", ""); err != nil {
 		t.Fatal(err)
@@ -121,7 +122,7 @@ func TestClearRemoveDeletesTheRun(t *testing.T) {
 	if err := st.SetUnit("B", "canceled", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveState(statePath, st); err != nil {
+	if err := plan.SaveState(statePath, st); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"briefs", "reports", "sessions"} {
@@ -142,7 +143,7 @@ func TestClearRemoveDeletesTheRun(t *testing.T) {
 	}
 }
 
-// The default plan shares .dungeon with every named encounter, so --remove must
+// The default p shares .dungeon with every named encounter, so --remove must
 // delete the run and leave the neighbours alone.
 func TestClearRemoveLeavesTheSharedDungeon(t *testing.T) {
 	planPath, dir := clearSetup(t, map[string]string{"A": "done", "B": "done"})
@@ -197,7 +198,7 @@ func TestClearRefusesAFinishedPlanWithALiveLane(t *testing.T) {
 	repo := gitRepo(t)
 	fakeDM(t, "w1-ab:idle\nw2-ab:idle\n")
 	planPath, statePath, dir := encounter(t, repo, strings.Replace(twoWorkerPlan, "%REPO%", repo, 1))
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +210,7 @@ func TestClearRefusesAFinishedPlanWithALiveLane(t *testing.T) {
 	if err := st.SetUnit("B", "canceled", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveState(statePath, st); err != nil {
+	if err := plan.SaveState(statePath, st); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
@@ -337,7 +338,7 @@ func TestClearRefusesARunWithALiveLane(t *testing.T) {
 	repo := gitRepo(t)
 	fakeDM(t, "w1-ab:idle\nw2-ab:idle\n")
 	planPath, statePath, dir := encounter(t, repo, strings.Replace(twoWorkerPlan, "%REPO%", repo, 1))
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +353,7 @@ func TestClearRefusesARunWithALiveLane(t *testing.T) {
 	if err := st.SetUnit("B", "done", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveState(statePath, st); err != nil {
+	if err := plan.SaveState(statePath, st); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(planPath); err != nil {
@@ -379,7 +380,7 @@ func TestClearRemovesTheLanesWhenAsked(t *testing.T) {
 			t.Fatalf("set %s: %s", unit, stderr)
 		}
 	}
-	w1 := worktreePath(repo, "enc", "w1")
+	w1 := plan.WorktreePath(repo, "enc", "w1")
 	// A lane is live until down closes it, and clear refuses a live lane.
 	if code, _, stderr := runCLI("down", "--plan", planPath); code != 0 {
 		t.Fatalf("down: %s", stderr)
@@ -404,10 +405,10 @@ func TestClearRemovesTheLanesWhenAsked(t *testing.T) {
 		t.Fatalf("output:\n%s", stdout)
 	}
 	for _, unit := range []string{"w1", "w2"} {
-		if _, err := os.Stat(worktreePath(repo, "enc", unit)); !os.IsNotExist(err) {
+		if _, err := os.Stat(plan.WorktreePath(repo, "enc", unit)); !os.IsNotExist(err) {
 			t.Fatalf("lane %s should be gone: %v", unit, err)
 		}
-		if _, err := gitRun(repo, "rev-parse", "--verify", "refs/heads/enc/"+unit); err == nil {
+		if _, err := plan.GitRun(repo, "rev-parse", "--verify", "refs/heads/enc/"+unit); err == nil {
 			t.Fatalf("branch enc/%s should be gone", unit)
 		}
 	}

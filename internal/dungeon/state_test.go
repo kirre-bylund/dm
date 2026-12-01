@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,18 +11,18 @@ import (
 
 func TestStateRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".dungeon", "state.json")
-	st := State{Encounter: "x", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Encounter: "x", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	if err := st.SetUnit("A", "working", "brief written"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SetMinion("w1", "busy", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveState(path, st); err != nil {
+	if err := plan.SaveState(path, st); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := LoadState(path)
+	got, err := plan.LoadState(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestStateRoundTrip(t *testing.T) {
 }
 
 func TestStateHistoryAppends(t *testing.T) {
-	st := State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	for _, s := range []string{"planned", "working", "blocked", "working", "done"} {
 		if err := st.SetUnit("A", s, ""); err != nil {
 			t.Fatal(err)
@@ -59,7 +60,7 @@ func TestStateHistoryAppends(t *testing.T) {
 }
 
 func TestStateRejectsUnknownStatus(t *testing.T) {
-	st := State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	err := st.SetUnit("A", "complete", "")
 	if err == nil || !strings.Contains(err.Error(), "done") {
 		t.Fatalf("want a refusal that lists the valid statuses, got %v", err)
@@ -70,7 +71,7 @@ func TestStateRejectsUnknownStatus(t *testing.T) {
 }
 
 func TestDefaultsArePlannedAndAbsent(t *testing.T) {
-	st := State{}
+	st := plan.State{}
 	if got := st.UnitStatus("nope"); got != "planned" {
 		t.Fatalf("unit default %q", got)
 	}
@@ -80,7 +81,7 @@ func TestDefaultsArePlannedAndAbsent(t *testing.T) {
 }
 
 func TestStatePathSitsBesideThePlan(t *testing.T) {
-	if got := StatePath(".dungeon/plan.yaml"); got != ".dungeon/state.json" {
+	if got := plan.StatePath(".dungeon/plan.yaml"); got != ".dungeon/state.json" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -88,18 +89,18 @@ func TestStatePathSitsBesideThePlan(t *testing.T) {
 func TestTokenFormat(t *testing.T) {
 	valid := regexp.MustCompile(`^[0-9a-z]{2}$`)
 	for i := 0; i < 500; i++ {
-		if tok := newToken(); !valid.MatchString(tok) {
+		if tok := plan.NewToken(); !valid.MatchString(tok) {
 			t.Fatalf("token %q is not two characters from [0-9a-z]", tok)
 		}
 	}
 }
 
 func TestAgentNameUsesTheToken(t *testing.T) {
-	if got := (State{Token: "7f"}).AgentName("w1"); got != "w1-7f" {
+	if got := (plan.State{Token: "7f"}).AgentName("w1"); got != "w1-7f" {
 		t.Fatalf("agent name %q, want w1-7f", got)
 	}
 	// A state with no token keeps the bare id, so an in-flight run is unchanged.
-	if got := (State{}).AgentName("w1"); got != "w1" {
+	if got := (plan.State{}).AgentName("w1"); got != "w1" {
 		t.Fatalf("a tokenless state must use the bare id, got %q", got)
 	}
 }
@@ -107,7 +108,7 @@ func TestAgentNameUsesTheToken(t *testing.T) {
 // Two runs of the same plan declare the same minion ids. The token is what
 // keeps them off one agent.
 func TestTwoRunsOfOnePlanGetDifferentNames(t *testing.T) {
-	a, b := State{Token: "aa"}, State{Token: "bb"}
+	a, b := plan.State{Token: "aa"}, plan.State{Token: "bb"}
 	if a.AgentName("w1") == b.AgentName("w1") {
 		t.Fatalf("both runs derived %q", a.AgentName("w1"))
 	}
@@ -115,7 +116,7 @@ func TestTwoRunsOfOnePlanGetDifferentNames(t *testing.T) {
 
 func TestAgentNameTruncatesToTheHerdrLimit(t *testing.T) {
 	long := "w" + strings.Repeat("x", 31) // 32, the longest minion id a plan allows
-	name := (State{Token: "7f"}).AgentName(long)
+	name := (plan.State{Token: "7f"}).AgentName(long)
 	if len(name) != 32 {
 		t.Fatalf("agent name %q is %d bytes, want 32", name, len(name))
 	}
@@ -125,7 +126,7 @@ func TestAgentNameTruncatesToTheHerdrLimit(t *testing.T) {
 }
 
 func TestPickTokenRerollsALiveCandidate(t *testing.T) {
-	agents := map[string]Agent{"w1-aa": {Name: "w1-aa", Status: "idle"}}
+	agents := map[string]plan.Agent{"w1-aa": {Name: "w1-aa", Status: "idle"}}
 	seq := []string{"aa", "bb"}
 	draws := 0
 	gen := func() string {
@@ -133,7 +134,7 @@ func TestPickTokenRerollsALiveCandidate(t *testing.T) {
 		draws++
 		return tok
 	}
-	tok, err := pickToken(agents, []Minion{{ID: "w1"}}, gen)
+	tok, err := plan.PickToken(agents, []plan.Minion{{ID: "w1"}}, gen)
 	if err != nil {
 		t.Fatalf("pick: %v", err)
 	}
@@ -143,10 +144,10 @@ func TestPickTokenRerollsALiveCandidate(t *testing.T) {
 }
 
 func TestPickTokenGivesUpAfter64Tries(t *testing.T) {
-	agents := map[string]Agent{"w1-aa": {Name: "w1-aa", Status: "idle"}}
+	agents := map[string]plan.Agent{"w1-aa": {Name: "w1-aa", Status: "idle"}}
 	draws := 0
 	gen := func() string { draws++; return "aa" }
-	_, err := pickToken(agents, []Minion{{ID: "w1"}}, gen)
+	_, err := plan.PickToken(agents, []plan.Minion{{ID: "w1"}}, gen)
 	if err == nil {
 		t.Fatal("a token that always collides must fail rather than return a name")
 	}
@@ -160,11 +161,11 @@ func TestPickTokenGivesUpAfter64Tries(t *testing.T) {
 
 func TestTokenSurvivesAReload(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	st := State{Encounter: "x", Token: "7f", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
-	if err := SaveState(path, st); err != nil {
+	st := plan.State{Encounter: "x", Token: "7f", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
+	if err := plan.SaveState(path, st); err != nil {
 		t.Fatal(err)
 	}
-	got, err := LoadState(path)
+	got, err := plan.LoadState(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,10 +176,10 @@ func TestTokenSurvivesAReload(t *testing.T) {
 
 // A tokenless state owns a bare lane only when it recorded that lane's pane.
 func TestLegacyRunLiveNeedsItsOwnPaneRecord(t *testing.T) {
-	minions := []Minion{{ID: "w1"}}
-	agents := map[string]Agent{"w1": {Name: "w1", Pane: "w9:p2"}}
+	minions := []plan.Minion{{ID: "w1"}}
+	agents := map[string]plan.Agent{"w1": {Name: "w1", Pane: "w9:p2"}}
 
-	st := &State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	if legacyRunLive(st, agents, minions) {
 		t.Fatal("a state with no pane record must not adopt a live bare lane")
 	}
@@ -205,7 +206,7 @@ func TestEnsureTokenRefusesAForeignBareLane(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("up exit %d: %s", code, stderr)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,9 +224,9 @@ func TestEnsureTokenKeepsALegacyRunWithItsPane(t *testing.T) {
 	repo := gitRepo(t)
 	fakeDM(t, "w1:idle\n")
 	planPath, statePath, _ := encounter(t, repo, planFor(repo))
-	st := State{Encounter: "enc", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Encounter: "enc", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	st.PinPane("w1", "w9:p2") // the fake reports every agent at w9:p2
-	if err := SaveState(statePath, st); err != nil {
+	if err := plan.SaveState(statePath, st); err != nil {
 		t.Fatal(err)
 	}
 
@@ -233,7 +234,7 @@ func TestEnsureTokenKeepsALegacyRunWithItsPane(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("up exit %d: %s", code, stderr)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,15 +248,15 @@ func TestEnsureTokenKeepsALegacyRunWithItsPane(t *testing.T) {
 
 func TestPromptPendingRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	st := State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	if err := st.SetUnit("A", "working", "brief"); err != nil {
 		t.Fatal(err)
 	}
 	st.SetPromptPending("A", true)
-	if err := SaveState(path, st); err != nil {
+	if err := plan.SaveState(path, st); err != nil {
 		t.Fatal(err)
 	}
-	got, err := LoadState(path)
+	got, err := plan.LoadState(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +273,7 @@ func TestOldWorkingStateReadsAsConfirmed(t *testing.T) {
 	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := LoadState(path)
+	st, err := plan.LoadState(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +285,7 @@ func TestOldWorkingStateReadsAsConfirmed(t *testing.T) {
 // The marker only means something on a working unit. Settling the unit clears
 // it, so a later run does not re-prompt a lane that has moved on.
 func TestSetUnitClearsPromptPendingOnSettle(t *testing.T) {
-	st := State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	if err := st.SetUnit("A", "working", "brief"); err != nil {
 		t.Fatal(err)
 	}

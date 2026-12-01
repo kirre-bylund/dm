@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"bytes"
+	"dm/internal/plan"
 	"errors"
 	"fmt"
 	"os"
@@ -258,16 +259,16 @@ func TestNextAllRecordsTheHashOnlyUnderForce(t *testing.T) {
 	if code, _, stderr := runCLI("next", "--all", "--dry-run", "--force"); code != 0 {
 		t.Fatalf("--force exit %d: %s", code, stderr)
 	}
-	want, err := PlanHash(fleetPlanPath(root, "one"))
+	want, err := plan.PlanHash(fleetPlanPath(root, "one"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := LoadState(fleetStatePath(root, "one"))
+	st, err := plan.LoadState(fleetStatePath(root, "one"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if st.PlanHash != want {
-		t.Fatalf("--force must record the new hash, got %s want %s", shortHash(st.PlanHash), shortHash(want))
+		t.Fatalf("--force must record the new hash, got %s want %s", plan.ShortHash(st.PlanHash), plan.ShortHash(want))
 	}
 }
 
@@ -343,7 +344,7 @@ func TestNextAllDispatchesAndSettlesBothPlans(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"one", "two"} {
-		st, err := LoadState(fleetStatePath(root, name))
+		st, err := plan.LoadState(fleetStatePath(root, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -411,7 +412,7 @@ func TestNextAllTimeoutBoundsAnAccept(t *testing.T) {
 	}
 	// A cut accept is not a rejection: the unit is still working.
 	for _, name := range []string{"one", "two"} {
-		st, err := LoadState(fleetStatePath(root, name))
+		st, err := plan.LoadState(fleetStatePath(root, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -511,7 +512,7 @@ func TestFleetRefusesTwoPlansWithOneEncounterName(t *testing.T) {
 			}
 		}
 	}
-	if _, err := os.Stat(worktreePath(repo, "dup", "w1")); err == nil {
+	if _, err := os.Stat(plan.WorktreePath(repo, "dup", "w1")); err == nil {
 		t.Fatal("a duplicate encounter must not cut a worktree")
 	}
 }
@@ -586,7 +587,7 @@ func TestLandAllRefusesALaneBranch(t *testing.T) {
 	if strings.Contains(stdout, "fleet branch") {
 		t.Fatalf("nothing may be merged onto a lane branch:\n%s", stdout)
 	}
-	if head, err := gitRun(worktreePath(repo, "one", "w1"), "rev-parse", "--abbrev-ref", "HEAD"); err != nil || head != "one/w1" {
+	if head, err := plan.GitRun(plan.WorktreePath(repo, "one", "w1"), "rev-parse", "--abbrev-ref", "HEAD"); err != nil || head != "one/w1" {
 		t.Fatalf("the lane worktree moved: %q %v", head, err)
 	}
 }
@@ -625,7 +626,7 @@ func TestLandAllCutsACombinedBranch(t *testing.T) {
 		t.Fatalf("up --all: %s", stderr)
 	}
 	for _, name := range []string{"one", "two"} {
-		commitIn(t, worktreePath(repo, name, "w1"), name+".txt", name+"\n", name)
+		commitIn(t, plan.WorktreePath(repo, name, "w1"), name+".txt", name+"\n", name)
 		if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", fleetPlanPath(root, name)); code != 0 {
 			t.Fatalf("set %s: %s", name, stderr)
 		}
@@ -654,7 +655,7 @@ func TestLandAllCutsACombinedBranch(t *testing.T) {
 			t.Fatalf("%s should be on the combined branch: %v", f, err)
 		}
 	}
-	if _, err := gitRun(repo, "rev-parse", "--verify", "refs/heads/fleet/integration"); err != nil {
+	if _, err := plan.GitRun(repo, "rev-parse", "--verify", "refs/heads/fleet/integration"); err != nil {
 		t.Fatalf("the combined branch is not a branch: %v", err)
 	}
 }
@@ -673,7 +674,7 @@ func TestLandAllStopsOnACombinedConflict(t *testing.T) {
 		t.Fatalf("up --all: %s", stderr)
 	}
 	for _, name := range []string{"one", "two"} {
-		commitIn(t, worktreePath(repo, name, "w1"), "shared.txt", name+"\n", name)
+		commitIn(t, plan.WorktreePath(repo, name, "w1"), "shared.txt", name+"\n", name)
 		if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", fleetPlanPath(root, name)); code != 0 {
 			t.Fatalf("set %s: %s", name, stderr)
 		}
@@ -700,8 +701,8 @@ func TestLandAllLandsEveryPlanWhenOneFails(t *testing.T) {
 	if code, _, stderr := runCLI("up", "--all", "--no-dispatch"); code != 0 {
 		t.Fatalf("up --all: %s", stderr)
 	}
-	commitIn(t, worktreePath(repo, "a", "w1"), "a.txt", "a\n", "a")
-	commitIn(t, worktreePath(repo, "b", "w1"), "b.txt", "b\n", "b")
+	commitIn(t, plan.WorktreePath(repo, "a", "w1"), "a.txt", "a\n", "a")
+	commitIn(t, plan.WorktreePath(repo, "b", "w1"), "b.txt", "b\n", "b")
 	for _, name := range []string{"a", "b"} {
 		if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", fleetPlanPath(root, name)); code != 0 {
 			t.Fatalf("set %s: %s", name, stderr)
@@ -726,7 +727,7 @@ func TestLandAllLandsEveryPlanWhenOneFails(t *testing.T) {
 	if strings.Contains(stdout, "fleet branch") {
 		t.Fatalf("a fleet branch must not be cut when a plan did not land:\n%s", stdout)
 	}
-	if _, err := gitRun(repo, "rev-parse", "--verify", "refs/heads/b/integration"); err != nil {
+	if _, err := plan.GitRun(repo, "rev-parse", "--verify", "refs/heads/b/integration"); err != nil {
 		t.Fatalf("the other plan must still land: %v", err)
 	}
 }
@@ -738,8 +739,8 @@ func TestLandAllReportsAFailedCombinedGate(t *testing.T) {
 	if code, _, stderr := runCLI("up", "--all", "--no-dispatch"); code != 0 {
 		t.Fatalf("up --all: %s", stderr)
 	}
-	commitIn(t, worktreePath(repo, "a", "w1"), "a.txt", "a\n", "a")
-	commitIn(t, worktreePath(repo, "b", "w1"), "b.txt", "b\n", "b")
+	commitIn(t, plan.WorktreePath(repo, "a", "w1"), "a.txt", "a\n", "a")
+	commitIn(t, plan.WorktreePath(repo, "b", "w1"), "b.txt", "b\n", "b")
 	for _, name := range []string{"a", "b"} {
 		if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", fleetPlanPath(root, name)); code != 0 {
 			t.Fatalf("set %s: %s", name, stderr)
@@ -771,7 +772,7 @@ func TestLandAllWithOneMergedPlanHasNoCombinedBranch(t *testing.T) {
 	if code, _, stderr := runCLI("up", "--all", "--no-dispatch"); code != 0 {
 		t.Fatalf("up --all: %s", stderr)
 	}
-	commitIn(t, worktreePath(repo, "one", "w1"), "one.txt", "one\n", "one")
+	commitIn(t, plan.WorktreePath(repo, "one", "w1"), "one.txt", "one\n", "one")
 	if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", fleetPlanPath(root, "one")); code != 0 {
 		t.Fatalf("set: %s", stderr)
 	}
@@ -797,11 +798,11 @@ func TestTheBoxKeyCarriesTheEncounter(t *testing.T) {
 	dir := t.TempDir()
 	planPath := filepath.Join(dir, ".dungeon", "plan.yaml")
 	p := decodeOK(t, goodPlan)
-	m, ok := findMinion(p, "w1")
+	m, ok := plan.FindMinion(p, "w1")
 	if !ok {
 		t.Fatal("the fixture plan has no w1")
 	}
-	u, ok := findUnit(p, "api-timeout")
+	u, ok := plan.FindUnit(p, "api-timeout")
 	if !ok {
 		t.Fatal("the fixture plan has no api-timeout")
 	}
@@ -809,7 +810,7 @@ func TestTheBoxKeyCarriesTheEncounter(t *testing.T) {
 	path, err := writeBrief(newDM(), briefInput{
 		opts:   dispatchOpts{planPath: planPath, parentPane: "w9:p9"},
 		plan:   p,
-		minion: m, unit: u, state: &State{},
+		minion: m, unit: u, state: &plan.State{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -831,10 +832,10 @@ func TestTheBoxKeyCarriesTheEncounter(t *testing.T) {
 // and move it, so the guard refuses before anything is merged.
 func TestLandAllRefusesAPreExistingBranch(t *testing.T) {
 	root, repo := fleetRoot(t, "one", "two")
-	if _, err := gitRun(repo, "branch", "staging", "main"); err != nil {
+	if _, err := plan.GitRun(repo, "branch", "staging", "main"); err != nil {
 		t.Fatal(err)
 	}
-	tip, err := gitRun(repo, "rev-parse", "staging")
+	tip, err := plan.GitRun(repo, "rev-parse", "staging")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -846,7 +847,7 @@ func TestLandAllRefusesAPreExistingBranch(t *testing.T) {
 	if !strings.Contains(stderr, "branch staging already exists") || !strings.Contains(stderr, "pass --branch") {
 		t.Fatalf("stderr must name the branch and the way out:\n%s", stderr)
 	}
-	after, err := gitRun(repo, "rev-parse", "staging")
+	after, err := plan.GitRun(repo, "rev-parse", "staging")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -863,7 +864,7 @@ func TestLandAllRefusesTheBaseBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tip, err := gitRun(repo, "rev-parse", "main")
+	tip, err := plan.GitRun(repo, "rev-parse", "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -875,7 +876,7 @@ func TestLandAllRefusesTheBaseBranch(t *testing.T) {
 	if !strings.Contains(stderr, "base branch") || !strings.Contains(stderr, "never moves a base branch") {
 		t.Fatalf("stderr must say the base branch is out of bounds:\n%s", stderr)
 	}
-	after, err := gitRun(repo, "rev-parse", "main")
+	after, err := plan.GitRun(repo, "rev-parse", "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -887,14 +888,14 @@ func TestLandAllRefusesTheBaseBranch(t *testing.T) {
 // gitRepoAt reads the repo a fleet fixture points at.
 func gitRepoAt(t *testing.T) (string, error) {
 	t.Helper()
-	plan, findings, err := loadPlan(fleetPlanPath(mustWd(t), "one"))
+	p, findings, err := plan.LoadPlan(fleetPlanPath(mustWd(t), "one"))
 	if err != nil {
 		return "", err
 	}
 	if len(findings) > 0 {
 		t.Fatalf("plan findings: %v", findings)
 	}
-	return plan.Repo, nil
+	return p.Repo, nil
 }
 
 func mustWd(t *testing.T) string {
@@ -914,7 +915,7 @@ func TestLandAllReLandsOnItsOwnFleetBranch(t *testing.T) {
 		t.Fatalf("up --all: %s", stderr)
 	}
 	for _, name := range []string{"one", "two"} {
-		commitIn(t, worktreePath(repo, name, "w1"), name+".txt", name+"\n", name)
+		commitIn(t, plan.WorktreePath(repo, name, "w1"), name+".txt", name+"\n", name)
 		if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", fleetPlanPath(root, name)); code != 0 {
 			t.Fatalf("set %s: %s", name, stderr)
 		}
@@ -938,7 +939,7 @@ func TestNextAllDryRunSettlesNothing(t *testing.T) {
 	repo := gitRepo(t)
 	root := t.TempDir()
 	fakeDM(t, "")
-	plan := `encounter: one
+	p := `encounter: one
 repo: ` + repo + `
 base: main
 minions:
@@ -954,7 +955,7 @@ units:
 	if err := os.MkdirAll(filepath.Dir(planPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(planPath, []byte(plan), 0o644); err != nil {
+	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
@@ -975,7 +976,7 @@ units:
 	if err := os.WriteFile(report, []byte("did the thing\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	statePath := StatePath(planPath)
+	statePath := plan.StatePath(planPath)
 	before, err := os.ReadFile(statePath)
 	if err != nil {
 		t.Fatal(err)
@@ -998,7 +999,7 @@ units:
 	if string(after) != string(before) {
 		t.Fatalf("a dry run wrote the state:\n%s", after)
 	}
-	if _, err := os.Stat(filepath.Join(worktreePath(repo, "one", "w1"), "settled.txt")); err == nil {
+	if _, err := os.Stat(filepath.Join(plan.WorktreePath(repo, "one", "w1"), "settled.txt")); err == nil {
 		t.Fatal("a dry run ran the accept command")
 	}
 }
@@ -1176,7 +1177,7 @@ func TestAnInterruptStopsTheGateWithTheSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan := `encounter: one
+	p := `encounter: one
 repo: ` + repo + `
 base: main
 minions:
@@ -1191,7 +1192,7 @@ units:
 	if err := os.MkdirAll(filepath.Dir(planPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(planPath, []byte(plan), 0o644); err != nil {
+	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
@@ -1231,7 +1232,7 @@ units:
 	}
 	// And it must not write into the worktree after the sweep is dead.
 	time.Sleep(1500 * time.Millisecond)
-	if _, err := os.Stat(filepath.Join(worktreePath(repo, "one", "w1"), "a.txt")); err == nil {
+	if _, err := os.Stat(filepath.Join(plan.WorktreePath(repo, "one", "w1"), "a.txt")); err == nil {
 		t.Fatalf("the gate wrote into the worktree after the sweep died:\n%s", out.String())
 	}
 	if !strings.Contains(out.String(), "interrupted") {
@@ -1258,7 +1259,7 @@ func TestAnInterruptedLandDoesNotFabricateGateFailures(t *testing.T) {
 		t.Fatalf("up --all: %s", stderr)
 	}
 	for _, name := range []string{"one", "two"} {
-		commitIn(t, worktreePath(repo, name, "w1"), name+".txt", name+"\n", name)
+		commitIn(t, plan.WorktreePath(repo, name, "w1"), name+".txt", name+"\n", name)
 		if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", fleetPlanPath(root, name)); code != 0 {
 			t.Fatalf("set %s: %s", name, stderr)
 		}
@@ -1297,7 +1298,7 @@ func TestAnInterruptedLandDoesNotFabricateGateFailures(t *testing.T) {
 		t.Fatalf("the fleet branch must be withheld:\n%s", text)
 	}
 	for _, name := range []string{"one", "two"} {
-		st, err := LoadState(fleetStatePath(root, name))
+		st, err := plan.LoadState(fleetStatePath(root, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1342,7 +1343,7 @@ func TestAnInterruptedCombinedGateIsNotAFailure(t *testing.T) {
 		t.Fatalf("up --all: %s", stderr)
 	}
 	for _, name := range []string{"one", "two"} {
-		commitIn(t, worktreePath(repo, name, "w1"), name+".txt", name+"\n", name)
+		commitIn(t, plan.WorktreePath(repo, name, "w1"), name+".txt", name+"\n", name)
 		if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", fleetPlanPath(root, name)); code != 0 {
 			t.Fatalf("set %s: %s", name, stderr)
 		}
@@ -1384,7 +1385,7 @@ func TestAnInterruptedCombinedGateIsNotAFailure(t *testing.T) {
 	if !strings.Contains(text, "fleet branch fleet/integration") {
 		t.Fatalf("the fleet branch stays where it is:\n%s", text)
 	}
-	if _, err := gitRun(repo, "rev-parse", "--verify", "refs/heads/fleet/integration"); err != nil {
+	if _, err := plan.GitRun(repo, "rev-parse", "--verify", "refs/heads/fleet/integration"); err != nil {
 		t.Fatalf("the fleet branch must be left in place: %v", err)
 	}
 }
@@ -1594,7 +1595,7 @@ func TestOnlyRefusesANamedInvalidPlanWithItsFinding(t *testing.T) {
 			}
 		})
 	}
-	if _, err := os.Stat(worktreePath(repo, "broken", "w1")); err == nil {
+	if _, err := os.Stat(plan.WorktreePath(repo, "broken", "w1")); err == nil {
 		t.Fatal("a refused sweep must not cut a worktree")
 	}
 }
@@ -1668,7 +1669,7 @@ func TestABrokenPlanOutOfScopeDoesNotFailTheRun(t *testing.T) {
 	}
 }
 
-// The name is the plan's encounter: field, else the directory holding the plan.
+// The name is the plan's encounter: field, else the directory holding the
 func TestOnlyMatchesThePlanEncounterNotItsDirectory(t *testing.T) {
 	repo := gitRepo(t)
 	root := t.TempDir()
@@ -1706,7 +1707,7 @@ func TestLandAllOnlyLandsTheNamedEncounters(t *testing.T) {
 	}
 	// All three finish, so only --only can keep c out of the sweep.
 	for _, name := range []string{"a", "b", "c"} {
-		commitIn(t, worktreePath(repo, name, "w1"), name+".txt", name+"\n", name)
+		commitIn(t, plan.WorktreePath(repo, name, "w1"), name+".txt", name+"\n", name)
 		if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", fleetPlanPath(root, name)); code != 0 {
 			t.Fatalf("set %s: %s", name, stderr)
 		}
@@ -1750,7 +1751,7 @@ func TestLandAllOnlyLandsTheNamedEncounters(t *testing.T) {
 // landedOn reports whether state.json records any unit landed on ref.
 func landedOn(t *testing.T, path, ref string) bool {
 	t.Helper()
-	st, err := LoadState(path)
+	st, err := plan.LoadState(path)
 	if err != nil {
 		t.Fatalf("load %s: %v", path, err)
 	}
@@ -1764,7 +1765,7 @@ func landedOn(t *testing.T, path, ref string) bool {
 
 func stateHasLanded(t *testing.T, path string) bool {
 	t.Helper()
-	st, err := LoadState(path)
+	st, err := plan.LoadState(path)
 	if err != nil {
 		t.Fatalf("load %s: %v", path, err)
 	}
@@ -1792,7 +1793,7 @@ func TestUpAllOnlySpawnsTheNamedEncounters(t *testing.T) {
 		if strings.Contains(stdout, name+": ") {
 			t.Fatalf("--only a must not spawn %s:\n%s", name, stdout)
 		}
-		if _, err := os.Stat(worktreePath(repo, name, "w1")); err == nil {
+		if _, err := os.Stat(plan.WorktreePath(repo, name, "w1")); err == nil {
 			t.Fatalf("--only a must not cut %s's worktree", name)
 		}
 	}
@@ -1813,7 +1814,7 @@ func TestNextAllOnlyDigestsTheNamedEncounters(t *testing.T) {
 		t.Fatalf("up --all: %s", stderr)
 	}
 	for _, name := range []string{"a", "b", "c"} {
-		commitIn(t, worktreePath(repo, name, "w1"), name+".txt", name+"\n", name)
+		commitIn(t, plan.WorktreePath(repo, name, "w1"), name+".txt", name+"\n", name)
 		if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", fleetPlanPath(root, name)); code != 0 {
 			t.Fatalf("set %s: %s", name, stderr)
 		}

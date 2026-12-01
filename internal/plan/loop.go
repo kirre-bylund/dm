@@ -1,4 +1,4 @@
-package dungeon
+package plan
 
 import (
 	"fmt"
@@ -124,7 +124,7 @@ func PromoteLoopFix(p Plan, st *State, unitID string) {
 		return
 	}
 	fixID := fmt.Sprintf("%s-fix-%d", loopID, round-1)
-	u, ok := findUnit(p, fixID)
+	u, ok := FindUnit(p, fixID)
 	if !ok || !u.Provisional {
 		return
 	}
@@ -180,9 +180,9 @@ func parseLoopUnit(p Plan, unitID string) (string, int, string, bool) {
 	return "", 0, "", false
 }
 
-// loadPlan decodes, validates and expands a plan. Every command goes through it
+// LoadPlan decodes, validates and expands a plan. Every command goes through it
 // so a loop is one unit list everywhere: check, status, view, up, next, land.
-func loadPlan(path string) (Plan, []Finding, error) {
+func LoadPlan(path string) (Plan, []Finding, error) {
 	p, findings, err := DecodeFile(path)
 	if err != nil || len(findings) > 0 {
 		return p, findings, err

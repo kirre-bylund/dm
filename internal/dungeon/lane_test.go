@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,10 +12,10 @@ func TestPinnedPaneIsUsedWhenItExists(t *testing.T) {
 	repo := gitRepo(t)
 	log := fakeDM(t, "")
 	t.Setenv("FAKE_REPORT", "0")
-	plan := strings.Replace(planFor(repo),
+	p := strings.Replace(planFor(repo),
 		"  - {id: w1, role: worker, worktree: w1}",
 		"  - {id: w1, role: worker, worktree: w1, pane: \"w1P:p9\"}", 1)
-	planPath, statePath, _ := encounter(t, repo, plan)
+	planPath, statePath, _ := encounter(t, repo, p)
 
 	code, stdout, stderr := runCLI("up", "--no-dispatch", "--plan", planPath)
 	if code != 0 {
@@ -31,16 +32,16 @@ func TestPinnedPaneIsUsedWhenItExists(t *testing.T) {
 		!strings.Contains(string(calls), `"target":"w1P:p9"`) {
 		t.Fatalf("the agent should start in the pinned pane:\n%s", calls)
 	}
-	st, _ := LoadState(statePath)
+	st, _ := plan.LoadState(statePath)
 	if got := st.Minions["w1"].Pane; got != "w1P:p9" {
 		t.Fatalf("pane hint %q, want w1P:p9", got)
 	}
 }
 
 func TestPinnedPaneIsRecordedAsAHint(t *testing.T) {
-	plan := decodeOK(t, strings.Replace(goodPlan, "{id: w1, role: worker, worktree: fix-auth-w1}",
+	p := decodeOK(t, strings.Replace(goodPlan, "{id: w1, role: worker, worktree: fix-auth-w1}",
 		"{id: w1, role: worker, worktree: fix-auth-w1, pane: w1P:p9}", 1))
-	if got := plan.Minions[1].Pane; got != "w1P:p9" {
+	if got := p.Minions[1].Pane; got != "w1P:p9" {
 		t.Fatalf("pane %q", got)
 	}
 }
@@ -50,7 +51,7 @@ func TestTwoMinionsCannotShareAPane(t *testing.T) {
 		"{id: w1, role: worker, worktree: fix-auth-w1, pane: same:pane}", 1)
 	src = strings.Replace(src, "{id: w2, role: worker, worktree: fix-auth-w2}",
 		"{id: w2, role: worker, worktree: fix-auth-w2, pane: same:pane}", 1)
-	wantCodes(t, Validate(decodeOK(t, src)), EDuplicatePane)
+	wantCodes(t, plan.Validate(decodeOK(t, src)), plan.EDuplicatePane)
 }
 
 func TestFocusUsesTheAgentThenThePaneHint(t *testing.T) {
@@ -80,16 +81,16 @@ func TestFocusUsesTheAgentThenThePaneHint(t *testing.T) {
 }
 
 func TestStatusShowsThePaneHintWhenTheLaneIsGone(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	p := writePlan(t, statusPlan)
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state.json")
 	fakeDM(t, "")
-	st := State{Encounter: "st", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	st.PinPane("w1", "w1P:p9")
-	if err := SaveState(state, st); err != nil {
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	out := m.View()
 	if !strings.Contains(out, "w1P:p9") {
 		t.Fatalf("the pane hint should survive a dead lane:\n%s", out)
@@ -99,10 +100,10 @@ func TestStatusShowsThePaneHintWhenTheLaneIsGone(t *testing.T) {
 func TestAStaleGoneFallsBackToASplit(t *testing.T) {
 	repo := gitRepo(t)
 	log := fakeDM(t, "")
-	plan := strings.Replace(planFor(repo),
+	p := strings.Replace(planFor(repo),
 		"  - {id: w1, role: worker, worktree: w1}",
 		"  - {id: w1, role: worker, worktree: w1, pane: \"gone:p1\"}", 1)
-	planPath, statePath, _ := encounter(t, repo, plan)
+	planPath, statePath, _ := encounter(t, repo, p)
 
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
@@ -111,7 +112,7 @@ func TestAStaleGoneFallsBackToASplit(t *testing.T) {
 	if !strings.Contains(string(calls), `"action":"new-workspace"`) {
 		t.Fatalf("a gone pin should fall back to the encounter workspace:\n%s", calls)
 	}
-	st, _ := LoadState(statePath)
+	st, _ := plan.LoadState(statePath)
 	if got := st.Minions["w1"].Pane; got == "gone:p1" || got == "" {
 		t.Fatalf("the hint should be the new pane, got %q", got)
 	}
@@ -228,7 +229,7 @@ func TestSplitDirectionComesFromThePlanOrTheFlag(t *testing.T) {
 		t.Fatalf("the plan asked for down:\n%s", calls)
 	}
 
-	// The flag wins over the plan.
+	// The flag wins over the
 	log2 := fakeDM(t, "")
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--split", "left", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
@@ -241,7 +242,7 @@ func TestSplitDirectionComesFromThePlanOrTheFlag(t *testing.T) {
 
 func TestSplitDirectionIsValidated(t *testing.T) {
 	src := strings.Replace(goodPlan, "base: main", "base: main\nsplit: sideways", 1)
-	wantCodes(t, Validate(decodeOK(t, src)), EUnknownSplit)
+	wantCodes(t, plan.Validate(decodeOK(t, src)), plan.EUnknownSplit)
 }
 
 func TestPanesGetEqualShares(t *testing.T) {
@@ -338,7 +339,7 @@ func TestReviewerPaneUsesThePairedWorktree(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := gitRepo(t)
 			log := fakeDM(t, "")
-			plan := `encounter: enc
+			p := `encounter: enc
 repo: ` + repo + `
 base: main
 minions:
@@ -350,7 +351,7 @@ units:
     goal: Do A.
     accept: "true"
 `
-			planPath, _, _ := encounter(t, repo, plan)
+			planPath, _, _ := encounter(t, repo, p)
 			if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 				t.Fatalf("up: %s", stderr)
 			}
@@ -358,7 +359,7 @@ units:
 			if err != nil {
 				t.Fatal(err)
 			}
-			wt := worktreePath(repo, "enc", "w1")
+			wt := plan.WorktreePath(repo, "enc", "w1")
 			if _, err := os.Stat(wt); err != nil {
 				t.Fatalf("the reviewer's worktree must exist: %v", err)
 			}
@@ -373,7 +374,7 @@ units:
 // still running; another run's bare lane is not this run's lane at all.
 func TestVerifyDownUsesTheDerivedName(t *testing.T) {
 	fakeDM(t, "w1-7f:idle\n")
-	st := &State{Token: "7f", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := &plan.State{Token: "7f", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	done, refused := verifyDown(t.Context(), newDM(), st, []string{"w1"}, nil)
 	if len(done) != 0 || len(refused) != 1 {
 		t.Fatalf("done %v refused %v, want the live tokenized lane refused", done, refused)
@@ -383,7 +384,7 @@ func TestVerifyDownUsesTheDerivedName(t *testing.T) {
 	}
 
 	fakeDM(t, "w1:idle\n")
-	st = &State{Token: "7f", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st = &plan.State{Token: "7f", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	done, refused = verifyDown(t.Context(), newDM(), st, []string{"w1"}, nil)
 	if len(done) != 1 || len(refused) != 0 {
 		t.Fatalf("done %v refused %v, want another run's bare lane ignored", done, refused)

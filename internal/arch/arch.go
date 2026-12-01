@@ -89,6 +89,7 @@ var Layers = []Layer{
 			"dm/internal/layoutdoc",
 			"dm/internal/notify",
 			"dm/internal/osc",
+			"dm/internal/plan",
 			"dm/internal/secrets",
 			"dm/internal/session",
 			"dm/internal/theme",

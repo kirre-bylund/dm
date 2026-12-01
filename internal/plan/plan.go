@@ -1,4 +1,12 @@
-package dungeon
+// Package plan is the plan model: the plan file and its schema, the checks
+// that refuse a broken one, the deps between units, the run state beside it,
+// the encounter paths and their git worktrees, and the loop that turns one
+// declaration into rounds of review and fix.
+//
+// It holds no multiplexer, no terminal and no command line: a plan file on disk
+// reads the same here as it did in the binary, and the packages above it drive
+// the session.
+package plan
 
 import (
 	"bytes"
@@ -20,10 +28,10 @@ func PlanHash(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return hashPlan(data), nil
+	return HashPlan(data), nil
 }
 
-func hashPlan(data []byte) string {
+func HashPlan(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
@@ -184,7 +192,7 @@ var roles = map[string]bool{
 	RoleIntegrator: true,
 }
 
-func writes(role string) bool {
+func Writes(role string) bool {
 	return role == RoleWorker || role == RoleIntegrator
 }
 

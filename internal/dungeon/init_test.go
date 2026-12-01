@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,14 +20,14 @@ func TestInitWritesAPlanThatValidates(t *testing.T) {
 		t.Fatalf("init should say what to run next: %q", stdout)
 	}
 
-	p, findings, err := DecodeFile(planPath)
+	p, findings, err := plan.DecodeFile(planPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(findings) > 0 {
 		t.Fatalf("the starter plan must decode: %v", findings)
 	}
-	if got := Validate(p); len(got) > 0 {
+	if got := plan.Validate(p); len(got) > 0 {
 		t.Fatalf("the starter plan must validate: %v", got)
 	}
 	if p.Encounter == "" || p.Repo == "" || p.Base == "" {
@@ -43,7 +44,7 @@ func TestInitDetectsRepoAndBranch(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	p, _, err := DecodeFile(filepath.Join(repo, ".dungeon", "plan.yaml"))
+	p, _, err := plan.DecodeFile(filepath.Join(repo, ".dungeon", "plan.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestInitEncounterOverride(t *testing.T) {
 	if code, _, stderr := runCLI("init", "--dir", dir, "--encounter", "My Thing"); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	p, _, err := DecodeFile(filepath.Join(dir, ".dungeon", "plan.yaml"))
+	p, _, err := plan.DecodeFile(filepath.Join(dir, ".dungeon", "plan.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

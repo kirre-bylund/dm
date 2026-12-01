@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,11 +142,11 @@ func TestEditLongGoalFoldsAndRoundTrips(t *testing.T) {
 			t.Fatalf("a folded goal keeps lines short, got %d: %q", len(line), line)
 		}
 	}
-	p, findings := Decode([]byte(after))
+	p, findings := plan.Decode([]byte(after))
 	if len(findings) > 0 {
 		t.Fatalf("decode: %v", findings)
 	}
-	unit, ok := findUnit(p, "mount-login-surface")
+	unit, ok := plan.FindUnit(p, "mount-login-surface")
 	if !ok {
 		t.Fatal("unit is gone")
 	}
@@ -283,13 +284,13 @@ func TestEditKeepsCommentsAndBlankLines(t *testing.T) {
 
 func TestEditWarnsWhenThePlanWasDispatched(t *testing.T) {
 	path := writePlan(t, planWithRoom)
-	state := State{
+	state := plan.State{
 		Encounter: "mount-the-door",
 		PlanHash:  strings.Repeat("ab", 32),
-		Units:     map[string]UnitState{},
-		Minions:   map[string]MinionState{},
+		Units:     map[string]plan.UnitState{},
+		Minions:   map[string]plan.MinionState{},
 	}
-	if err := SaveState(StatePath(path), state); err != nil {
+	if err := plan.SaveState(plan.StatePath(path), state); err != nil {
 		t.Fatal(err)
 	}
 	code, stdout, stderr := runCLI("edit", "--plan", path, "unit", "mount-login-surface", "--paths-add", "db/**")

@@ -1,24 +1,25 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestLinkRecordsAForgeAgnosticURL(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	pp := writePlan(t, statusPlan)
 	state := filepath.Join(t.TempDir(), "state.json")
 
 	code, stdout, stderr := runCLI("link", "A", "https://gitlab.example.com/g/p/-/merge_requests/7",
-		"--plan", plan, "--state", state)
+		"--plan", pp, "--state", state)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	if !strings.Contains(stdout, "merge_requests/7") {
 		t.Fatalf("output %q", stdout)
 	}
-	st, _ := LoadState(state)
+	st, _ := plan.LoadState(state)
 	if got := st.Units["A"].Link; !strings.Contains(got, "gitlab.example.com") {
 		t.Fatalf("link %q", got)
 	}
@@ -39,16 +40,16 @@ func TestLinkRefusesAnythingButHTTP(t *testing.T) {
 }
 
 func TestLinkClear(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	p := writePlan(t, statusPlan)
 	state := filepath.Join(t.TempDir(), "state.json")
-	if code, _, _ := runCLI("link", "A", "https://x/y", "--plan", plan, "--state", state); code != 0 {
+	if code, _, _ := runCLI("link", "A", "https://x/y", "--plan", p, "--state", state); code != 0 {
 		t.Fatal("link failed")
 	}
-	code, stdout, _ := runCLI("link", "A", "--clear", "--plan", plan, "--state", state)
+	code, stdout, _ := runCLI("link", "A", "--clear", "--plan", p, "--state", state)
 	if code != 0 || !strings.Contains(stdout, "cleared") {
 		t.Fatalf("exit %d: %q", code, stdout)
 	}
-	st, _ := LoadState(state)
+	st, _ := plan.LoadState(state)
 	if st.Units["A"].Link != "" {
 		t.Fatalf("link %q, want empty", st.Units["A"].Link)
 	}

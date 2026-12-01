@@ -1,4 +1,4 @@
-package dungeon
+package plan
 
 import (
 	"errors"
@@ -12,23 +12,26 @@ import (
 	"time"
 )
 
-// encounterDir is absolute, always. A lane runs in a worktree where a relative
+// DefaultPlanPath is where an encounter keeps its plan when no path is named.
+const DefaultPlanPath = ".dungeon/plan.yaml"
+
+// EncounterDir is absolute, always. A lane runs in a worktree where a relative
 // .dungeon/ would be created inside the checkout, so nothing handed to a lane
 // may be relative.
-func encounterDir(planPath string) string {
+func EncounterDir(planPath string) string {
 	if abs, err := filepath.Abs(filepath.Dir(planPath)); err == nil {
 		return abs
 	}
 	return filepath.Dir(planPath)
 }
 
-// defaultPlan finds the encounter from wherever the command runs: the plan is
+// DefaultPlan finds the encounter from wherever the command runs: the plan is
 // .dungeon/plan.yaml, searched up from the working directory the way git finds
 // its root. A multiplexer pane or a subdirectory of the repo then needs no flag.
-func defaultPlan() string {
+func DefaultPlan() string {
 	dir, err := os.Getwd()
 	if err != nil {
-		return defaultPlanPath
+		return DefaultPlanPath
 	}
 	for {
 		candidate := filepath.Join(dir, ".dungeon", "plan.yaml")
@@ -37,7 +40,7 @@ func defaultPlan() string {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return defaultPlanPath
+			return DefaultPlanPath
 		}
 		dir = parent
 	}
@@ -51,9 +54,9 @@ type Encounter struct {
 	Err  error
 }
 
-// encounterRoot finds the nearest .dungeon directory, the way defaultPlan finds
+// EncounterRoot finds the nearest .dungeon directory, the way DefaultPlan finds
 // the nearest plan.
-func encounterRoot() (string, bool) {
+func EncounterRoot() (string, bool) {
 	dir, err := os.Getwd()
 	if err != nil {
 		return "", false
@@ -71,19 +74,19 @@ func encounterRoot() (string, bool) {
 	}
 }
 
-// discoverPlans lists every encounter under the nearest .dungeon directory: the
+// DiscoverPlans lists every encounter under the nearest .dungeon directory: the
 // default plan.yaml and one plan.yaml per subdirectory, newest touch first so the
 // picker opens on the plan the operator last worked. Extra encounters live in
 // their own fold, so each keeps its own state, briefs and reports.
-func discoverPlans() []Encounter {
-	root, ok := encounterRoot()
+func DiscoverPlans() []Encounter {
+	root, ok := EncounterRoot()
 	if !ok {
 		return nil
 	}
 	return discoverPlansFrom(root)
 }
 
-// discoverPlansFrom is discoverPlans rooted at one .dungeon directory. The
+// discoverPlansFrom is DiscoverPlans rooted at one .dungeon directory. The
 // rail uses it for a pane whose cwd is not the rail's cwd.
 func discoverPlansFrom(root string) []Encounter {
 	var out []Encounter
@@ -137,9 +140,9 @@ func lastTouched(planPath string) time.Time {
 	return newest
 }
 
-// shortPath names a plan relative to the working directory when it can, so a
+// ShortPath names a plan relative to the working directory when it can, so a
 // refusal and the picker read like the operator's shell.
-func shortPath(path string) string {
+func ShortPath(path string) string {
 	wd, err := os.Getwd()
 	if err != nil {
 		return path
@@ -151,19 +154,19 @@ func shortPath(path string) string {
 	return rel
 }
 
-// printEncounters lists plans one per line: path first, encounter name second.
+// PrintEncounters lists plans one per line: path first, encounter name second.
 // Both the refusal and the picker read the same list.
-func printEncounters(w io.Writer, found []Encounter) {
+func PrintEncounters(w io.Writer, found []Encounter) {
 	width := 0
 	for _, e := range found {
-		width = max(width, runeLen(shortPath(e.Path)))
+		width = max(width, RuneLen(ShortPath(e.Path)))
 	}
 	for _, e := range found {
 		name := e.Name
 		if e.Err != nil {
 			name = "unreadable"
 		}
-		fmt.Fprintf(w, "  %s  %s\n", pad(shortPath(e.Path), width), name)
+		fmt.Fprintf(w, "  %s  %s\n", Pad(ShortPath(e.Path), width), name)
 	}
 }
 
@@ -189,7 +192,7 @@ func underEncounter(planPath, file string) bool {
 	if !filepath.IsAbs(file) {
 		return false
 	}
-	rel, err := filepath.Rel(encounterDir(planPath), file)
+	rel, err := filepath.Rel(EncounterDir(planPath), file)
 	if err != nil {
 		return false
 	}
@@ -239,10 +242,10 @@ func blindState(dir string) (string, error) {
 		}
 	}
 	if len(marks) > 0 {
-		return "git is blind to part of this worktree: " + truncate(strings.Join(marks, ", "), 200) +
+		return "git is blind to part of this worktree: " + Truncate(strings.Join(marks, ", "), 200) +
 			" (clear it: git update-index --no-assume-unchanged <file>, --no-skip-worktree <file>)", nil
 	}
-	if mode, err := gitRun(dir, "config", "--bool", "core.fileMode"); err == nil && mode == "false" {
+	if mode, err := GitRun(dir, "config", "--bool", "core.fileMode"); err == nil && mode == "false" {
 		return "git core.fileMode is false, so a mode change is invisible (git config core.fileMode true)", nil
 	}
 	if note, err := forgedState(dir); err != nil {
@@ -250,7 +253,7 @@ func blindState(dir string) (string, error) {
 	} else if note != "" {
 		return note, nil
 	}
-	_, _ = gitRun(dir, "update-index", "-q", "--really-refresh")
+	_, _ = GitRun(dir, "update-index", "-q", "--really-refresh")
 	return "", nil
 }
 
@@ -263,20 +266,20 @@ func blindState(dir string) (string, error) {
 // A filter that is configured but drives no attribute is inert: no file in this
 // tree goes through it, so it says nothing false and is not named.
 func forgedState(dir string) (string, error) {
-	refs, err := gitRun(dir, "for-each-ref", "--format=%(refname)", "refs/replace")
+	refs, err := GitRun(dir, "for-each-ref", "--format=%(refname)", "refs/replace")
 	if err != nil {
 		return "", err
 	}
 	if refs != "" {
 		return "this repo has a replace ref, so git reports a tree it does not hold: " +
-			truncate(strings.Join(strings.Fields(refs), ", "), 100) + " (clear it: git replace -d <ref>)", nil
+			Truncate(strings.Join(strings.Fields(refs), ", "), 100) + " (clear it: git replace -d <ref>)", nil
 	}
 	applied, err := appliedFilters(dir)
 	if err != nil {
 		return "", err
 	}
 	if len(applied) > 0 {
-		return "a git filter rewrites this tree: " + truncate(strings.Join(applied, ", "), 150) +
+		return "a git filter rewrites this tree: " + Truncate(strings.Join(applied, ", "), 150) +
 			" (remove the attribute or the filter's clean and smudge commands)", nil
 	}
 	return "", nil
@@ -367,13 +370,13 @@ func ownedBy(patterns []string, file string) bool {
 	return false
 }
 
-// changedFiles lists what git sees as changed in dir. It reads porcelain with
+// ChangedFiles lists what git sees as changed in dir. It reads porcelain with
 // -z and parses the NUL entries itself: a leading space is the index status of
 // a modified file, so trimming the output loses a byte and corrupts the path.
 // -uall lists an untracked tree file by file. Without it git reports one
 // "dir/" entry, which no per-file path pattern can match, so a lane that
 // created a directory was blocked for writing inside its own paths.
-func changedFiles(dir string) ([]string, error) {
+func ChangedFiles(dir string) ([]string, error) {
 	cmd := exec.Command("git", "-C", dir, "status", "--porcelain", "-z", "-uall")
 	out, err := cmd.Output()
 	if err != nil {
@@ -402,15 +405,15 @@ func parsePorcelainZ(out []byte) []string {
 	return files
 }
 
-// laneHead is the lane branch's commit when the unit is dispatched: the base
+// LaneHead is the lane branch's commit when the unit is dispatched: the base
 // the worktree guard counts the unit's changes from. A minion with no lane of
 // its own has no head, and neither does a worktree that is not a git checkout,
 // so nothing is recorded and the guard stays off for that unit.
-func laneHead(p Plan, m Minion) string {
-	if !writes(m.Role) {
+func LaneHead(p Plan, m Minion) string {
+	if !Writes(m.Role) {
 		return ""
 	}
-	head, err := gitRun(minionDir(p, m), "rev-parse", "HEAD")
+	head, err := GitRun(MinionDir(p, m), "rev-parse", "HEAD")
 	if err != nil {
 		return ""
 	}
@@ -450,7 +453,7 @@ func changedSince(dir, head string) (changed, uncommitted []string, err error) {
 			return nil, nil, err
 		}
 	}
-	if uncommitted, err = changedFiles(dir); err != nil {
+	if uncommitted, err = ChangedFiles(dir); err != nil {
 		return nil, nil, err
 	}
 	all := map[string]bool{}
@@ -472,7 +475,7 @@ func changedSince(dir, head string) (changed, uncommitted []string, err error) {
 // gitCheckout reports whether dir sits inside a git worktree. A pane with no
 // checkout has no tree to contain, so containment cannot apply to it.
 func gitCheckout(dir string) bool {
-	out, err := gitRun(dir, "rev-parse", "--is-inside-work-tree")
+	out, err := GitRun(dir, "rev-parse", "--is-inside-work-tree")
 	return err == nil && out == "true"
 }
 
@@ -480,7 +483,7 @@ func gitCheckout(dir string) bool {
 // paths. It carries the remedy, because a lane that merges a landed branch now
 // hits this the normal way and the fix is a wider path, not a smaller merge.
 func outsideNote(id string, outside []string) string {
-	return "changed files outside your paths: " + truncate(strings.Join(outside, ", "), 100) +
+	return "changed files outside your paths: " + Truncate(strings.Join(outside, ", "), 100) +
 		" (if you merged a landed branch, widen this unit's paths to cover it: " +
 		"dungeon edit unit " + id + " --paths-add '<glob>')"
 }
@@ -490,16 +493,16 @@ func outsideNote(id string, outside []string) string {
 // the worktree and never commits.
 func commitLaneWork(dir, message string, files []string) error {
 	args := append([]string{"add", "-A", "--"}, files...)
-	if _, err := gitRun(dir, args...); err != nil {
+	if _, err := GitRun(dir, args...); err != nil {
 		return err
 	}
-	if _, err := gitRun(dir, "commit", "-m", message, "--"); err != nil {
+	if _, err := GitRun(dir, "commit", "-m", message, "--"); err != nil {
 		return err
 	}
 	return nil
 }
 
-// blockedByWorktree is the containment check on a lane that writes. A unit
+// BlockedByWorktree is the containment check on a lane that writes. A unit
 // owns its declared paths and nothing else, so every file whose content differs
 // from the head recorded at dispatch must sit inside them. A change inside the
 // paths is committed on the lane branch by dungeon, so the lane does not have to
@@ -535,13 +538,15 @@ func commitLaneWork(dir, message string, files []string) error {
 // the file, the flag, the ref or the filter.
 //
 // These checks refuse the cheap lies. They are not a sandbox: see blindState.
-func blockedByWorktree(o dispatchOpts, p Plan, st *State, u Unit, m Minion) (bool, string) {
-	dir, head := minionDir(p, m), st.Units[u.ID].LaneHead
+// BlockedByWorktree reports whether the lane's worktree holds work outside the
+// unit's declared paths, and the note that says why.
+func BlockedByWorktree(planPath string, p Plan, st *State, u Unit, m Minion) (bool, string) {
+	dir, head := MinionDir(p, m), st.Units[u.ID].LaneHead
 	if head == "" && !gitCheckout(dir) {
 		return false, ""
 	}
 	if note, err := blindState(dir); err != nil {
-		st.SetUnit(u.ID, "blocked", "could not read the unit's worktree: "+truncate(err.Error(), 200))
+		st.SetUnit(u.ID, "blocked", "could not read the unit's worktree: "+Truncate(err.Error(), 200))
 		return true, ""
 	} else if note != "" {
 		st.SetUnit(u.ID, "blocked", note)
@@ -549,7 +554,7 @@ func blockedByWorktree(o dispatchOpts, p Plan, st *State, u Unit, m Minion) (boo
 	}
 	changed, uncommitted, err := changedSince(dir, head)
 	if err != nil {
-		st.SetUnit(u.ID, "blocked", "could not check the unit's changes: "+truncate(err.Error(), 200))
+		st.SetUnit(u.ID, "blocked", "could not check the unit's changes: "+Truncate(err.Error(), 200))
 		return true, ""
 	}
 	pending := map[string]bool{}
@@ -560,7 +565,7 @@ func blockedByWorktree(o dispatchOpts, p Plan, st *State, u Unit, m Minion) (boo
 	// still has to commit, and it stays uncommitted when both lists hold it.
 	var outside, committed, mine []string
 	for _, f := range changed {
-		if underEncounter(o.planPath, f) {
+		if underEncounter(planPath, f) {
 			continue
 		}
 		switch {
@@ -577,21 +582,149 @@ func blockedByWorktree(o dispatchOpts, p Plan, st *State, u Unit, m Minion) (boo
 		return true, ""
 	}
 	note := ""
-	if len(committed) > 0 && writes(m.Role) {
-		note = "work already committed in your paths: " + truncate(strings.Join(committed, " "), 100)
+	if len(committed) > 0 && Writes(m.Role) {
+		note = "work already committed in your paths: " + Truncate(strings.Join(committed, " "), 100)
 	}
 	switch {
 	case len(mine) == 0:
 		return false, note
-	case !writes(m.Role):
-		st.SetUnit(u.ID, "blocked", "uncommitted work in "+truncate(strings.Join(mine, " "), 100))
+	case !Writes(m.Role):
+		st.SetUnit(u.ID, "blocked", "uncommitted work in "+Truncate(strings.Join(mine, " "), 100))
 		return true, ""
 	}
 	message := "dungeon: commit lane work for unit " + u.ID
 	if err := commitLaneWork(dir, message, mine); err != nil {
 		st.SetUnit(u.ID, "blocked", "could not commit work in "+
-			truncate(strings.Join(mine, " "), 100)+": "+err.Error())
+			Truncate(strings.Join(mine, " "), 100)+": "+err.Error())
 		return true, ""
 	}
 	return false, note
+}
+
+// GitRun runs one git command in dir and returns its trimmed stdout. It is the
+// one place the plan package shells out to git.
+func GitRun(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return strings.TrimSpace(string(out)), fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func ShortHash(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}
+
+// MinionDir is where a minion reads and runs its accept command. A writer
+// works in its own worktree. A staff minion paired with a writer reads the
+// writer's worktree, so a reviewer sees the branch it reviews. Staff with no
+// pair reads the base checkout.
+func MinionDir(p Plan, m Minion) string {
+	if Writes(m.Role) {
+		return LanePath(p, m.ID)
+	}
+	if m.Of != "" {
+		return LanePath(p, m.Of)
+	}
+	return p.Repo
+}
+
+// LanePath is where a lane actually is. A worktree that moved after it was cut
+// is still the lane, so ask worktrunk or git before falling back to the path
+// dungeon would create.
+func LanePath(p Plan, minion string) string {
+	branch := p.Encounter + "/" + minion
+	if path, ok := resolveWorktreePath(p.Repo, branch); ok {
+		return path
+	}
+	return WorktreePath(p.Repo, p.Encounter, minion)
+}
+
+// DepLabels is every dep as one token, for a brief line or a status row.
+func DepLabels(deps []Dep) []string {
+	out := make([]string, len(deps))
+	for i, d := range deps {
+		out[i] = d.String()
+	}
+	return out
+}
+
+// DepSatisfied answers whether a dep releases its dependants. A provisional
+// unit is unproven on purpose: the review after it is the judge.
+//
+// A cross-plan dep needs the other plan to be done with the unit. A unit that
+// produced a branch must also be landed: done alone means proven, not merged. A
+// staff unit has no branch to merge, so done is the whole proof, which is what
+// lets one repo wait on another's review.
+func DepSatisfied(planPath string, p Plan, st *State, dep Dep) bool {
+	if !dep.Local() {
+		otherPath := ResolveDepPlan(planPath, dep)
+		other, err := LoadState(StatePath(otherPath))
+		if err != nil {
+			return false // an unreadable state satisfies nothing and is no error here
+		}
+		u, ok := other.Units[dep.Unit]
+		if !ok || u.Status != "done" {
+			return false
+		}
+		staff, known := depStaff(otherPath, dep.Unit)
+		return (known && staff) || u.Landed != nil
+	}
+	switch st.UnitStatus(dep.Unit) {
+	case "done", "failed":
+		return true
+	case "unproven":
+		for _, u := range p.Units {
+			if u.ID == dep.Unit {
+				return u.Provisional
+			}
+		}
+	}
+	return false
+}
+
+// depStaff reports whether the named unit of another plan has no branch to
+// merge. known is false when the plan or the unit cannot be read, and the dep
+// then needs Landed: a claim nothing backs is not a claim.
+func depStaff(planPath, unit string) (staff, known bool) {
+	p, findings, err := DecodeFile(planPath)
+	if err != nil || len(findings) > 0 {
+		return false, false
+	}
+	p, _ = ExpandLoops(p)
+	u, ok := FindUnit(p, unit)
+	if !ok {
+		return false, false
+	}
+	m, ok := FindMinion(p, u.Minion)
+	if !ok {
+		return false, false
+	}
+	return !Writes(m.Role), true
+}
+
+// DepReport is one dep's report, named by unit so the lane knows which report
+// answers which dependency. A cross-plan dep also says the ref and commit it
+// landed on: that report is the contract the lane reads.
+type DepReport struct {
+	ID   string
+	Path string
+	Note string
+}
+
+func WorktreePath(repo, encounter, minion string) string {
+	root := filepath.Base(repo) + ".worktrees"
+	return filepath.Join(filepath.Dir(repo), root, encounter+"-"+minion)
+}
+
+// EnsureIntegrationWorktree cuts or attaches the integration branch's worktree.
+func EnsureIntegrationWorktree(repo, base, path, branch string) error {
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	}
+	return cutWorktree(repo, base, branch, path, !BranchExists(repo, branch))
 }

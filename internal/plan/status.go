@@ -1,4 +1,4 @@
-package dungeon
+package plan
 
 import (
 	"fmt"
@@ -9,17 +9,25 @@ import (
 	"unicode/utf8"
 )
 
-// Section order: the top of the screen is the work that needs a human.
-var sections = []struct{ status, label string }{
-	{"blocked", "BLOCKED"},
-	{"failed", "FAILED"},
-	{"working", "WORKING"},
-	{"ready", "READY"},
-	{"waiting", "WAITING"},
-	{"unproven", "UNPROVEN"},
-	{"rejected", "REJECTED"},
-	{"done", "DONE"},
-	{"canceled", "CANCELED"},
+// Section is one status band of the table: the status it collects and the
+// heading it draws.
+type Section struct {
+	Status string
+	Label  string
+}
+
+// Sections is the section order: the top of the screen is the work that needs
+// a human.
+var Sections = []Section{
+	{Status: "blocked", Label: "BLOCKED"},
+	{Status: "failed", Label: "FAILED"},
+	{Status: "working", Label: "WORKING"},
+	{Status: "ready", Label: "READY"},
+	{Status: "waiting", Label: "WAITING"},
+	{Status: "unproven", Label: "UNPROVEN"},
+	{Status: "rejected", Label: "REJECTED"},
+	{Status: "done", Label: "DONE"},
+	{Status: "canceled", Label: "CANCELED"},
 }
 
 type UnitRow struct {
@@ -84,10 +92,10 @@ type Snapshot struct {
 	Loops     []LoopRow      `json:"loops"`
 }
 
-// buildSnapshot derives readiness from the plan and the state. "ready" and
+// BuildSnapshot derives readiness from the plan and the state. "ready" and
 // "waiting" are display statuses: a unit that is planned is one or the other,
 // and the difference is whether its deps have landed.
-func buildSnapshot(plan Plan, planPath string, st State, agents map[string]Agent) Snapshot {
+func BuildSnapshot(plan Plan, planPath string, st State, agents map[string]Agent) Snapshot {
 	roleOf := map[string]string{}
 	for _, m := range plan.Minions {
 		roleOf[m.ID] = m.Role
@@ -96,7 +104,7 @@ func buildSnapshot(plan Plan, planPath string, st State, agents map[string]Agent
 	s := Snapshot{
 		Encounter: plan.Encounter,
 		PlanPath:  planPath,
-		StateAge:  age(st.UpdatedAt),
+		StateAge:  Age(st.UpdatedAt),
 		Counts:    map[string]int{},
 	}
 
@@ -120,10 +128,10 @@ func buildSnapshot(plan Plan, planPath string, st State, agents map[string]Agent
 		} else if hint := st.Minions[u.Minion].Pane; hint != "" {
 			row.Pane = hint
 		}
-		row.Inputs = depLabels(u.Deps)
+		row.Inputs = DepLabels(u.Deps)
 		for _, d := range u.Deps {
 			row.DepsTotal++
-			if depSatisfied(planPath, plan, &st, d) {
+			if DepSatisfied(planPath, plan, &st, d) {
 				row.DepsDone++
 			} else {
 				row.WaitsOn = append(row.WaitsOn, d.String())
@@ -142,8 +150,8 @@ func buildSnapshot(plan Plan, planPath string, st State, agents map[string]Agent
 
 	// Units with work in flight come first inside a section.
 	order := map[string]int{}
-	for i, sec := range sections {
-		order[sec.status] = i
+	for i, sec := range Sections {
+		order[sec.Status] = i
 	}
 	sort.SliceStable(s.Units, func(i, j int) bool {
 		return order[s.Units[i].Status] < order[s.Units[j].Status]
@@ -225,7 +233,7 @@ func loopRound(p Plan, st *State, units []string, cap int) int {
 		if status == "done" || status == "canceled" || status == "failed" || status == "unproven" {
 			continue
 		}
-		if u, ok := findUnit(p, id); ok {
+		if u, ok := FindUnit(p, id); ok {
 			round = u.Round
 			break
 		}
@@ -235,7 +243,7 @@ func loopRound(p Plan, st *State, units []string, cap int) int {
 			if st.UnitStatus(id) == "canceled" {
 				continue
 			}
-			if u, ok := findUnit(p, id); ok && u.Round > round {
+			if u, ok := FindUnit(p, id); ok && u.Round > round {
 				round = u.Round
 			}
 		}
@@ -266,7 +274,7 @@ func loopState(planPath string, p Plan, st *State, units []string) string {
 		switch status {
 		case "done", "canceled", "failed":
 		case "planned":
-			if u, ok := findUnit(p, id); ok && unitReady(planPath, p, st, u) {
+			if u, ok := FindUnit(p, id); ok && unitReady(planPath, p, st, u) {
 				ready = true
 			} else {
 				waiting = true
@@ -298,7 +306,7 @@ func loopState(planPath string, p Plan, st *State, units []string) string {
 // canceled final review had no verdict, so it decides nothing here.
 func finalReviewStatus(p Plan, st *State, units []string) string {
 	for i := len(units) - 1; i >= 0; i-- {
-		u, ok := findUnit(p, units[i])
+		u, ok := FindUnit(p, units[i])
 		if !ok || u.Kind != "review" {
 			continue
 		}
@@ -323,7 +331,7 @@ func lastLiveFailed(st *State, units []string) bool {
 
 func unitReady(planPath string, p Plan, st *State, u Unit) bool {
 	for _, d := range u.Deps {
-		if !depSatisfied(planPath, p, st, d) {
+		if !DepSatisfied(planPath, p, st, d) {
 			return false
 		}
 	}
@@ -332,7 +340,7 @@ func unitReady(planPath string, p Plan, st *State, u Unit) bool {
 
 // markPlanDrift compares the plan on disk with the hash recorded at dispatch.
 // A state written before the guard carries no hash, so it cannot drift.
-func markPlanDrift(s *Snapshot, planPath string, st State) {
+func MarkPlanDrift(s *Snapshot, planPath string, st State) {
 	if st.PlanHash == "" {
 		return
 	}
@@ -344,15 +352,15 @@ func markPlanDrift(s *Snapshot, planPath string, st State) {
 	s.PlanDrift = h != st.PlanHash
 }
 
-func renderText(w io.Writer, s Snapshot) {
+func RenderText(w io.Writer, s Snapshot) {
 	fmt.Fprintf(w, "%s  plan %s  state %s\n", s.Encounter, s.PlanPath, s.StateAge)
 	if s.PlanDrift {
-		fmt.Fprintf(w, "plan changed since dispatch (%s): re-run dungeon up, or pass --force\n", shortHash(s.PlanHash))
+		fmt.Fprintf(w, "plan changed since dispatch (%s): re-run dungeon up, or pass --force\n", ShortHash(s.PlanHash))
 	}
 	fmt.Fprintf(w, "%d minions  %d units", len(s.Minions), len(s.Units))
-	for _, sec := range sections {
-		if n := s.Counts[sec.status]; n > 0 {
-			fmt.Fprintf(w, "  %d %s", n, strings.ToLower(sec.label))
+	for _, sec := range Sections {
+		if n := s.Counts[sec.Status]; n > 0 {
+			fmt.Fprintf(w, "  %d %s", n, strings.ToLower(sec.Label))
 		}
 	}
 	fmt.Fprintln(w)
@@ -365,23 +373,23 @@ func renderText(w io.Writer, s Snapshot) {
 		paneW = max(paneW, len(u.Pane))
 	}
 
-	for _, sec := range sections {
+	for _, sec := range Sections {
 		var rows []UnitRow
 		for _, u := range s.Units {
-			if u.Status == sec.status {
+			if u.Status == sec.Status {
 				rows = append(rows, u)
 			}
 		}
 		if len(rows) == 0 {
 			continue
 		}
-		fmt.Fprintf(w, "\n%s (%d)\n", sec.label, len(rows))
+		fmt.Fprintf(w, "\n%s (%d)\n", sec.Label, len(rows))
 		for _, u := range rows {
-			where := pad(u.Minion, minW)
+			where := Pad(u.Minion, minW)
 			if u.Agent != "" {
-				where = pad(u.Minion, minW) + "  " + pad(u.Agent, 8)
+				where = Pad(u.Minion, minW) + "  " + Pad(u.Agent, 8)
 			} else {
-				where = pad(u.Minion, minW) + "  " + pad("-", 8)
+				where = Pad(u.Minion, minW) + "  " + Pad("-", 8)
 			}
 			detail := fmt.Sprintf("deps %d/%d", u.DepsDone, u.DepsTotal)
 			if len(u.WaitsOn) > 0 {
@@ -391,8 +399,8 @@ func renderText(w io.Writer, s Snapshot) {
 				detail = collapseLine(u.Note)
 			}
 			fmt.Fprintf(w, "  %s  %s  %s  %s  %s\n",
-				pad(u.ID, idW), where, pad(u.Pane, paneW), pad(u.Status, stW),
-				truncate(detail+": "+collapseLine(u.Goal), 80))
+				Pad(u.ID, idW), where, Pad(u.Pane, paneW), Pad(u.Status, stW),
+				Truncate(detail+": "+collapseLine(u.Goal), 80))
 		}
 	}
 
@@ -407,7 +415,7 @@ func renderText(w io.Writer, s Snapshot) {
 		fmt.Fprintf(w, "\nMINIONS (%d)\n", len(s.Minions))
 		for _, m := range s.Minions {
 			line := fmt.Sprintf("  %s  %s  %s  %s",
-				pad(m.ID, mID), pad(m.Role, mRole), pad(m.Status, mStat), pad(m.Pane, mPane))
+				Pad(m.ID, mID), Pad(m.Role, mRole), Pad(m.Status, mStat), Pad(m.Pane, mPane))
 			if m.Unit != "" {
 				line += "  " + m.Unit
 			}
@@ -427,7 +435,7 @@ func renderText(w io.Writer, s Snapshot) {
 		fmt.Fprintf(w, "\nLOOPS (%d)\n", len(s.Loops))
 		for i, l := range s.Loops {
 			fmt.Fprintf(w, "  %s  %s  %s  %s\n",
-				pad(l.ID, idW), pad(collapseLine(l.Focus), focW), pad(rounds[i], roundW), l.State)
+				Pad(l.ID, idW), Pad(collapseLine(l.Focus), focW), Pad(rounds[i], roundW), l.State)
 		}
 	}
 
@@ -443,7 +451,7 @@ func collapseLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func age(at string) string {
+func Age(at string) string {
 	if at == "" {
 		return "none yet"
 	}
@@ -462,19 +470,19 @@ func age(at string) string {
 	}
 }
 
-// runeLen counts characters, not bytes: the tree connectors and the ellipsis
+// RuneLen counts characters, not bytes: the tree connectors and the ellipsis
 // are multi-byte, and a width measured in bytes truncates them mid-glyph.
-func runeLen(s string) int { return utf8.RuneCountInString(s) }
+func RuneLen(s string) int { return utf8.RuneCountInString(s) }
 
-func pad(s string, n int) string {
-	if w := runeLen(s); w >= n {
+func Pad(s string, n int) string {
+	if w := RuneLen(s); w >= n {
 		return s
 	} else {
 		return s + strings.Repeat(" ", n-w)
 	}
 }
 
-func truncate(s string, n int) string {
+func Truncate(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
 		return s

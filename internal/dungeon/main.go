@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -13,8 +14,6 @@ import (
 	"syscall"
 	"time"
 )
-
-const defaultPlanPath = ".dungeon/plan.yaml"
 
 // Run is the binary's entry point: it runs the verb in args and returns the
 // code the process exits with.
@@ -199,7 +198,7 @@ func usage(w io.Writer) {
   dungeon rail
       rail is retired; dm owns the agent rail.
 
-The plan defaults to `+defaultPlanPath+`. Extra encounters live at
+The plan defaults to `+plan.DefaultPlanPath+`. Extra encounters live at
 .dungeon/<name>/plan.yaml, each with its own state. With more than one,
 view opens a picker and the other commands require --plan, or --all on up, next
 and land to sweep every encounter. --only takes a name once or comma separated
@@ -265,25 +264,25 @@ func planFlags(fs *flag.FlagSet) (*string, *string) {
 func check(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("check", stderr)
 	asJSON := fs.Bool("json", false, "print findings as a JSON array")
-	plan, _ := planFlags(fs)
+	planPath, _ := planFlags(fs)
 	pos, err := parseMixed(fs, args)
 	if err != nil {
 		return 2
 	}
 	if len(pos) > 0 {
-		*plan = pos[0]
+		*planPath = pos[0]
 	}
 
-	if code := resolvePlan(fs, plan, stderr); code != 0 {
+	if code := resolvePlan(fs, planPath, stderr); code != 0 {
 		return code
 	}
-	p, findings, err := loadPlan(*plan)
+	p, findings, err := plan.LoadPlan(*planPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
 	if findings == nil {
-		findings = []Finding{}
+		findings = []plan.Finding{}
 	}
 
 	if *asJSON {
@@ -329,16 +328,16 @@ func statusCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return code
 	}
 	if *statePath == "" {
-		*statePath = StatePath(*planPath)
+		*statePath = plan.StatePath(*planPath)
 	}
-	st, err := LoadState(*statePath)
+	st, err := plan.LoadState(*statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
 
-	snap := buildSnapshot(p, *planPath, st, probeAgents(ctx, *backend))
-	markPlanDrift(&snap, *planPath, st)
+	snap := plan.BuildSnapshot(p, *planPath, st, probeAgents(ctx, *backend))
+	plan.MarkPlanDrift(&snap, *planPath, st)
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -348,7 +347,7 @@ func statusCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		}
 		return 0
 	}
-	renderText(stdout, snap)
+	plan.RenderText(stdout, snap)
 	return 0
 }
 
@@ -375,9 +374,9 @@ func setCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if *statePath == "" {
-		*statePath = StatePath(*planPath)
+		*statePath = plan.StatePath(*planPath)
 	}
-	st, err := LoadState(*statePath)
+	st, err := plan.LoadState(*statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
@@ -393,7 +392,7 @@ func setCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	switch kind {
 	case "unit":
-		u, ok := findUnit(p, id)
+		u, ok := plan.FindUnit(p, id)
 		if !ok {
 			fmt.Fprintf(stderr, "dungeon: unit %q is not in %s\n", id, *planPath)
 			return 2
@@ -403,7 +402,7 @@ func setCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "dungeon: %v\n", err)
 			return 2
 		}
-		if err := SaveState(*statePath, st); err != nil {
+		if err := plan.SaveState(*statePath, st); err != nil {
 			fmt.Fprintf(stderr, "dungeon: %v\n", err)
 			return 2
 		}
@@ -414,7 +413,7 @@ func setCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	case "minion":
-		if _, ok := findMinion(p, id); !ok {
+		if _, ok := plan.FindMinion(p, id); !ok {
 			fmt.Fprintf(stderr, "dungeon: minion %q is not in %s\n", id, *planPath)
 			return 2
 		}
@@ -423,7 +422,7 @@ func setCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "dungeon: %v\n", err)
 			return 2
 		}
-		if err := SaveState(*statePath, st); err != nil {
+		if err := plan.SaveState(*statePath, st); err != nil {
 			fmt.Fprintf(stderr, "dungeon: %v\n", err)
 			return 2
 		}
@@ -460,9 +459,9 @@ func resolvePlanIn(fs *flag.FlagSet, planPath *string, stderr io.Writer, fleet b
 	if planFlagSet(fs) || *planPath != "" {
 		return 0
 	}
-	found := discoverPlans()
+	found := plan.DiscoverPlans()
 	if len(found) == 0 {
-		*planPath = defaultPlan()
+		*planPath = plan.DefaultPlan()
 		return 0
 	}
 	if len(found) == 1 {
@@ -472,44 +471,44 @@ func resolvePlanIn(fs *flag.FlagSet, planPath *string, stderr io.Writer, fleet b
 	if fleet {
 		return refuseAmbiguous(found, stderr)
 	}
-	fmt.Fprintf(stderr, "dungeon: %d encounters under %s\n", len(found), shortPath(filepath.Dir(found[0].Path)))
-	printEncounters(stderr, found)
+	fmt.Fprintf(stderr, "dungeon: %d encounters under %s\n", len(found), plan.ShortPath(filepath.Dir(found[0].Path)))
+	plan.PrintEncounters(stderr, found)
 	fmt.Fprintln(stderr, "pass --plan to choose one")
 	return 2
 }
 
 // refuseAmbiguous is the refusal a command with --all prints: the encounters,
 // then both ways out of the choice.
-func refuseAmbiguous(found []Encounter, stderr io.Writer) int {
-	fmt.Fprintf(stderr, "dungeon: %d encounters under %s\n", len(found), shortPath(filepath.Dir(found[0].Path)))
-	printEncounters(stderr, found)
+func refuseAmbiguous(found []plan.Encounter, stderr io.Writer) int {
+	fmt.Fprintf(stderr, "dungeon: %d encounters under %s\n", len(found), plan.ShortPath(filepath.Dir(found[0].Path)))
+	plan.PrintEncounters(stderr, found)
 	fmt.Fprintln(stderr, "pass --plan to choose one, or --all to sweep every encounter")
 	return 2
 }
 
 // loadPlanFor resolves the encounter first, so a nested plan and a refusal are
 // decided before anything reads the wrong file.
-func loadPlanFor(fs *flag.FlagSet, planPath *string, stderr io.Writer) (Plan, int) {
+func loadPlanFor(fs *flag.FlagSet, planPath *string, stderr io.Writer) (plan.Plan, int) {
 	if code := resolvePlan(fs, planPath, stderr); code != 0 {
-		return Plan{}, code
+		return plan.Plan{}, code
 	}
 	return loadValidPlan(*planPath, stderr)
 }
 
 // loadValidPlan refuses to work on a plan that does not validate: a status
 // table over a broken plan is a lie with columns.
-func loadValidPlan(path string, stderr io.Writer) (Plan, int) {
-	p, findings, err := loadPlan(path)
+func loadValidPlan(path string, stderr io.Writer) (plan.Plan, int) {
+	p, findings, err := plan.LoadPlan(path)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
-		return Plan{}, 2
+		return plan.Plan{}, 2
 	}
 	if len(findings) > 0 {
 		for _, f := range findings {
 			fmt.Fprintln(stderr, f)
 		}
 		fmt.Fprintf(stderr, "dungeon: %d findings in %s\n", len(findings), path)
-		return Plan{}, 1
+		return plan.Plan{}, 1
 	}
 	return p, 0
 }
@@ -563,9 +562,9 @@ func upCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if statePath == "" {
-		statePath = StatePath(*planPath)
+		statePath = plan.StatePath(*planPath)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
@@ -579,7 +578,7 @@ func upCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	h, err := PlanHash(*planPath)
+	h, err := plan.PlanHash(*planPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
@@ -596,7 +595,7 @@ func upCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
-	if err := SaveState(statePath, st); err != nil {
+	if err := plan.SaveState(statePath, st); err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
@@ -648,9 +647,9 @@ func nextCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if statePath == "" {
-		statePath = StatePath(*planPath)
+		statePath = plan.StatePath(*planPath)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
@@ -704,14 +703,14 @@ func linkCmd(args []string, stdout, stderr io.Writer) int {
 	if code != 0 {
 		return code
 	}
-	if _, ok := findUnit(p, unit); !ok {
+	if _, ok := plan.FindUnit(p, unit); !ok {
 		fmt.Fprintf(stderr, "dungeon: unit %q is not in %s\n", unit, *planPath)
 		return 2
 	}
 	if *statePath == "" {
-		*statePath = StatePath(*planPath)
+		*statePath = plan.StatePath(*planPath)
 	}
-	st, err := LoadState(*statePath)
+	st, err := plan.LoadState(*statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
@@ -727,7 +726,7 @@ func linkCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
-	if err := SaveState(*statePath, st); err != nil {
+	if err := plan.SaveState(*statePath, st); err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
@@ -756,12 +755,12 @@ func attachCmd(args []string, stdout, stderr io.Writer) int {
 	if code != 0 {
 		return code
 	}
-	if _, ok := findUnit(p, unit); !ok {
+	if _, ok := plan.FindUnit(p, unit); !ok {
 		fmt.Fprintf(stderr, "dungeon: unit %q is not in %s\n", unit, *planPath)
 		return 2
 	}
 	if *statePath == "" {
-		*statePath = StatePath(*planPath)
+		*statePath = plan.StatePath(*planPath)
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -772,7 +771,7 @@ func attachCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "dungeon: %s is not a readable file\n", path)
 		return 2
 	}
-	st, err := LoadState(*statePath)
+	st, err := plan.LoadState(*statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
@@ -789,28 +788,10 @@ func attachCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
-	if err := SaveState(*statePath, st); err != nil {
+	if err := plan.SaveState(*statePath, st); err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
 	fmt.Fprintf(stdout, "%s attached %s\n", unit, abs)
 	return 0
-}
-
-func findUnit(p Plan, id string) (Unit, bool) {
-	for _, u := range p.Units {
-		if u.ID == id {
-			return u, true
-		}
-	}
-	return Unit{}, false
-}
-
-func findMinion(p Plan, id string) (Minion, bool) {
-	for _, m := range p.Minions {
-		if m.ID == id {
-			return m, true
-		}
-	}
-	return Minion{}, false
 }

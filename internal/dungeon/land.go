@@ -2,11 +2,10 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -65,32 +64,16 @@ func orNone(list []string) string {
 	return strings.Join(list, " ")
 }
 
-func gitRun(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return strings.TrimSpace(string(out)), fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(string(out)))
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-func ensureIntegrationWorktree(repo, base, path, branch string) error {
-	if _, err := os.Stat(path); err == nil {
-		return nil
-	}
-	return cutWorktree(repo, base, branch, path, !branchExists(repo, branch))
-}
-
 // landable returns the done units that produced code: a staff unit has a
 // verdict, not a branch, so there is nothing to merge for it.
-func landable(p Plan, st *State) []Unit {
-	var out []Unit
+func landable(p plan.Plan, st *plan.State) []plan.Unit {
+	var out []plan.Unit
 	for _, u := range p.Units {
 		if st.UnitStatus(u.ID) != "done" {
 			continue
 		}
-		m, ok := findMinion(p, u.Minion)
-		if !ok || !writes(m.Role) {
+		m, ok := plan.FindMinion(p, u.Minion)
+		if !ok || !plan.Writes(m.Role) {
 			continue
 		}
 		out = append(out, u)
@@ -102,12 +85,12 @@ func landable(p Plan, st *State) []Unit {
 // it merges once however many units it finished.
 type landGroup struct {
 	Minion string
-	Units  []Unit
+	Units  []plan.Unit
 }
 
 // groupByMinion keeps the declaration order of each minion's first done unit,
 // so the merge order matches the plan rather than the map.
-func groupByMinion(units []Unit) []landGroup {
+func groupByMinion(units []plan.Unit) []landGroup {
 	var groups []landGroup
 	at := map[string]int{}
 	for _, u := range units {
@@ -122,15 +105,15 @@ func groupByMinion(units []Unit) []landGroup {
 	return groups
 }
 
-func land(ctx context.Context, o dispatchOpts, p Plan, st *State) (landResult, error) {
+func land(ctx context.Context, o dispatchOpts, p plan.Plan, st *plan.State) (landResult, error) {
 	var res landResult
 	units := landable(p, st)
 	if len(units) == 0 {
 		return res, nil
 	}
 	res.Branch = p.Encounter + "/integration"
-	res.Worktree = lanePath(p, "integration")
-	if err := ensureIntegrationWorktree(p.Repo, p.Base, res.Worktree, res.Branch); err != nil {
+	res.Worktree = plan.LanePath(p, "integration")
+	if err := plan.EnsureIntegrationWorktree(p.Repo, p.Base, res.Worktree, res.Branch); err != nil {
 		return res, err
 	}
 
@@ -141,13 +124,13 @@ func land(ctx context.Context, o dispatchOpts, p Plan, st *State) (landResult, e
 		for _, u := range g.Units {
 			ids = append(ids, u.ID)
 		}
-		if _, err := gitRun(res.Worktree, "merge", "--no-ff", branch, "-m",
+		if _, err := plan.GitRun(res.Worktree, "merge", "--no-ff", branch, "-m",
 			fmt.Sprintf("land %s: %s", strings.Join(ids, " "), firstLine(g.Units[0].Goal))); err != nil {
 			res.Conflict, res.Reason = g.Units[0].ID, lastLine(err.Error())
-			gitRun(res.Worktree, "merge", "--abort")
+			plan.GitRun(res.Worktree, "merge", "--abort")
 			return res, nil
 		}
-		head, _ := gitRun(res.Worktree, "rev-parse", "--short", "HEAD")
+		head, _ := plan.GitRun(res.Worktree, "rev-parse", "--short", "HEAD")
 		for _, u := range g.Units {
 			res.Merged = append(res.Merged, u.ID)
 			commit[u.ID] = head
@@ -204,7 +187,7 @@ func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
-	return truncate(strings.TrimSpace(s), 80)
+	return plan.Truncate(strings.TrimSpace(s), 80)
 }
 
 // landFlags is every flag land takes. One builder feeds the router, landCmd and
@@ -276,9 +259,9 @@ func landCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	statePath := lf.statePath
 	if statePath == "" {
-		statePath = StatePath(*lf.planPath)
+		statePath = plan.StatePath(*lf.planPath)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
@@ -296,7 +279,7 @@ func landCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	// land records what landed, so the state must be written even when a
 	// conflict or a failed gate stopped it early.
-	if err := SaveState(statePath, st); err != nil {
+	if err := plan.SaveState(statePath, st); err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}

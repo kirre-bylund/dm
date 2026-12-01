@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -97,37 +98,37 @@ func (d dm) call(ctx context.Context, m wire.Msg, out any) error {
 // name in state.json, so a restarted dungeon still finds a live fleet. It uses
 // list-panes, not the visible snapshot: a lane in a background workspace is
 // still live.
-func (d dm) Agents(ctx context.Context) (map[string]Agent, error) {
+func (d dm) Agents(ctx context.Context) (map[string]plan.Agent, error) {
 	var payload struct {
 		Panes []dmAgent `json:"panes"`
 	}
 	if err := d.call(ctx, wire.Msg{Action: "list-panes"}, &payload); err != nil {
 		return nil, err
 	}
-	agents := map[string]Agent{}
+	agents := map[string]plan.Agent{}
 	for _, p := range payload.Panes {
 		if p.Name == "" {
 			continue
 		}
-		agents[p.Name] = Agent{Name: p.Name, Pane: p.ID, Status: parseDMState(p.Status)}
+		agents[p.Name] = plan.Agent{Name: p.Name, Pane: p.ID, Status: parseDMState(p.Status)}
 	}
 	return agents, nil
 }
 
 // parseDMState maps dm's OSC 7501 states onto the boundary. error and the
 // transient "?" an old daemon reported are not a state dungeon may guess at.
-func parseDMState(s string) AgentState {
-	switch AgentState(s) {
-	case AgentWorking:
-		return AgentWorking
-	case AgentIdle:
-		return AgentIdle
-	case AgentBlocked:
-		return AgentBlocked
-	case AgentDone:
-		return AgentDone
+func parseDMState(s string) plan.AgentState {
+	switch plan.AgentState(s) {
+	case plan.AgentWorking:
+		return plan.AgentWorking
+	case plan.AgentIdle:
+		return plan.AgentIdle
+	case plan.AgentBlocked:
+		return plan.AgentBlocked
+	case plan.AgentDone:
+		return plan.AgentDone
 	}
-	return AgentUnknown
+	return plan.AgentUnknown
 }
 
 func (d dm) SelfPane(ctx context.Context) string {

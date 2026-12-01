@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -31,7 +32,7 @@ const (
 	fleetSectionSettled
 )
 
-// Sections in screen order. WORKING leads because the live lane is what an
+// sections in screen order. WORKING leads because the live lane is what an
 // operator is watching, and a failed verdict is history: the fix that answered
 // it never rewrites the failed unit, so failures would otherwise own the screen.
 // FAILED and SETTLED fold to one row per encounter.
@@ -49,7 +50,7 @@ var fleetSectionDefs = []struct {
 }
 
 type fleetItem struct {
-	row       FleetRow
+	row       plan.FleetRow
 	encounter string
 	label     string
 	status    string
@@ -62,7 +63,7 @@ type fleetItem struct {
 	lastTouch time.Time
 }
 
-func fleetRowKey(row FleetRow) string {
+func fleetRowKey(row plan.FleetRow) string {
 	return "row\x00" + row.Encounter + "\x00" + row.ID
 }
 
@@ -77,7 +78,7 @@ func fleetItemKey(it fleetItem) string {
 }
 
 type fleetMsg struct {
-	model         FleetModel
+	model         plan.FleetModel
 	keep          string
 	preview       string
 	previewFor    string
@@ -94,10 +95,10 @@ type fleetNoticeMsg struct {
 type fleetViewModel struct {
 	interval time.Duration
 	backend  string
-	cache    *FleetCache
-	run      CommandRunner
+	cache    *plan.FleetCache
+	run      plan.CommandRunner
 
-	model  FleetModel
+	model  plan.FleetModel
 	err    error
 	notice string
 	// modelAt is when the shown snapshot was built. It is the only clock the
@@ -133,7 +134,7 @@ func newFleetViewModel(interval time.Duration, backend string) fleetViewModel {
 	return fleetViewModel{
 		interval: interval,
 		backend:  backend,
-		cache:    &FleetCache{},
+		cache:    &plan.FleetCache{},
 		expanded: map[string]bool{},
 		width:    120,
 		height:   30,
@@ -151,7 +152,7 @@ func (m fleetViewModel) refresh() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		model := BuildFleetModel(ctx, FleetOptions{Run: run, Cache: cache})
+		model := plan.BuildFleetModel(ctx, plan.FleetOptions{Run: run, Cache: cache})
 		at := time.Now()
 		if keep == "" {
 			keep = fleetFirstKey(model, expanded)
@@ -375,7 +376,7 @@ func (m *fleetViewModel) planKey(msg tea.KeyMsg) tea.Cmd {
 }
 
 // planAtRest is true when the plan pane holds nothing of its own, so esc hands
-// the keyboard back to the fleet instead of closing something inside the plan.
+// the keyboard back to the fleet instead of closing something inside the
 func (m *fleetViewModel) planAtRest() bool {
 	p := m.plan
 	return p == nil || (p.overlay == "" && !p.help && !p.prefix && !p.choiceMode())
@@ -384,7 +385,7 @@ func (m *fleetViewModel) planAtRest() bool {
 // openPlan shows one encounter under the fleet. A unit row lands the plan
 // cursor on that unit, so the innards open where the operator was looking.
 func (m *fleetViewModel) openPlan(it fleetItem) tea.Cmd {
-	var enc *FleetEncounter
+	var enc *plan.FleetEncounter
 	for i := range m.model.Encounters {
 		if m.model.Encounters[i].Name == it.encounter {
 			enc = &m.model.Encounters[i]
@@ -406,7 +407,7 @@ func (m *fleetViewModel) openPlan(it fleetItem) tea.Cmd {
 		m.focus = "plan"
 		return nil
 	}
-	p := newViewModel(enc.Path, StatePath(enc.Path), m.interval)
+	p := newViewModel(enc.Path, plan.StatePath(enc.Path), m.interval)
 	p.backend = m.backend
 	m.plan, m.planName, m.planLoading = &p, it.encounter, true
 	m.focus = "plan"
@@ -445,7 +446,7 @@ func (m fleetViewModel) splitHeights() (fleetH, planH int) {
 }
 
 // sizePlan gives the plan pane the geometry it renders to. viewModel draws to
-// its own width and height, so the split owns that pair, not the plan.
+// its own width and height, so the split owns that pair, not the
 func (m *fleetViewModel) sizePlan() {
 	if m.plan == nil {
 		return
@@ -495,7 +496,7 @@ func (m fleetViewModel) planPane(height int) string {
 		return ""
 	}
 	if m.planLoading {
-		return dimStyle.Render(truncate("loading "+m.planName+" …", max(1, m.width)))
+		return dimStyle.Render(plan.Truncate("loading "+m.planName+" …", max(1, m.width)))
 	}
 	m.plan.width, m.plan.height = m.width, height
 	lines := strings.Split(m.plan.View(), "\n")
@@ -624,7 +625,7 @@ type fleetGroup struct {
 	err   string
 }
 
-func fleetGroups(model FleetModel) []fleetGroup {
+func fleetGroups(model plan.FleetModel) []fleetGroup {
 	groups := map[string]fleetGroup{}
 	for _, enc := range model.Encounters {
 		g := groups[enc.Name]
@@ -689,7 +690,7 @@ func fleetSectionOf(status string) int {
 
 // fleetItems orders the screen: sections top to bottom, and inside a section the
 // freshest unit first, so the newest work of every encounter leads together.
-func fleetItems(model FleetModel, expanded map[string]bool) []fleetItem {
+func fleetItems(model plan.FleetModel, expanded map[string]bool) []fleetItem {
 	var items []fleetItem
 	for section, def := range fleetSectionDefs {
 		var in []fleetItem
@@ -716,7 +717,7 @@ func fleetItems(model FleetModel, expanded map[string]bool) []fleetItem {
 	return items
 }
 
-func fleetRowItem(row FleetRow) fleetItem {
+func fleetRowItem(row plan.FleetRow) fleetItem {
 	return fleetItem{
 		row:       row,
 		encounter: row.Encounter,
@@ -728,7 +729,7 @@ func fleetRowItem(row FleetRow) fleetItem {
 
 // fleetRowTouch is when the unit itself moved. A state that recorded no
 // timestamp falls back to the encounter's touch, which is the newest it can know.
-func fleetRowTouch(row FleetRow) time.Time {
+func fleetRowTouch(row plan.FleetRow) time.Time {
 	if row.UnitTouch.IsZero() {
 		return row.LastTouch
 	}
@@ -757,8 +758,8 @@ func fleetFoldCursorKey(items []fleetItem, it fleetItem) string {
 // fleetFoldedItems folds one encounter's units of a section into one row. A
 // failed round keeps its verdict in the state forever: the fix that answers it
 // is a later unit, so a listed failure would read as work still outstanding.
-func fleetFoldedItems(model FleetModel, section int, expanded map[string]bool) []fleetItem {
-	byEncounter := map[string][]FleetRow{}
+func fleetFoldedItems(model plan.FleetModel, section int, expanded map[string]bool) []fleetItem {
+	byEncounter := map[string][]plan.FleetRow{}
 	var order []string
 	for _, row := range model.Rows {
 		if fleetSectionOf(row.Status) != section {
@@ -794,7 +795,7 @@ func fleetFoldedItems(model FleetModel, section int, expanded map[string]bool) [
 
 // fleetBrokenItems names every encounter the fleet could not read. There is no
 // unit to hang the error on, so the row carries the encounter's name.
-func fleetBrokenItems(model FleetModel) []fleetItem {
+func fleetBrokenItems(model plan.FleetModel) []fleetItem {
 	var items []fleetItem
 	for _, g := range fleetGroups(model) {
 		if g.err == "" {
@@ -815,7 +816,7 @@ func fleetBrokenItems(model FleetModel) []fleetItem {
 // fleetEncounterLive reports whether the encounter still has a unit in play: a
 // lane running, a blocked unit, or a unit ready to start. Settled and failed
 // units are neither, so a fold over them can say nothing is live.
-func fleetEncounterLive(model FleetModel, encounter string) bool {
+func fleetEncounterLive(model plan.FleetModel, encounter string) bool {
 	for _, row := range model.Rows {
 		if row.Encounter != encounter {
 			continue
@@ -828,7 +829,7 @@ func fleetEncounterLive(model FleetModel, encounter string) bool {
 	return false
 }
 
-func fleetNewestTouch(rows []FleetRow) time.Time {
+func fleetNewestTouch(rows []plan.FleetRow) time.Time {
 	var newest time.Time
 	for _, row := range rows {
 		if at := fleetRowTouch(row); at.After(newest) {
@@ -842,7 +843,7 @@ func (m fleetViewModel) items() []fleetItem {
 	return fleetItems(m.model, m.expanded)
 }
 
-func fleetFirstKey(model FleetModel, expanded map[string]bool) string {
+func fleetFirstKey(model plan.FleetModel, expanded map[string]bool) string {
 	for _, it := range fleetItems(model, expanded) {
 		if !it.summary {
 			return fleetItemKey(it)
@@ -856,7 +857,7 @@ func fleetFirstKey(model FleetModel, expanded map[string]bool) string {
 
 // fleetPreview reads the selected lane's pane, or its report when the lane is
 // gone. It is called once per refresh tick, never from a key handler.
-func fleetPreview(ctx context.Context, backend string, model FleetModel, key string) (text, forKey, header, errText string) {
+func fleetPreview(ctx context.Context, backend string, model plan.FleetModel, key string) (text, forKey, header, errText string) {
 	row, ok := fleetRowByKey(model, key)
 	if !ok {
 		return "", "", "", ""
@@ -887,16 +888,16 @@ func fleetPreview(ctx context.Context, backend string, model FleetModel, key str
 	return "", forKey, "lane " + row.Pane, err.Error()
 }
 
-func fleetRowByKey(model FleetModel, key string) (FleetRow, bool) {
+func fleetRowByKey(model plan.FleetModel, key string) (plan.FleetRow, bool) {
 	for _, row := range model.Rows {
 		if fleetRowKey(row) == key {
 			return row, true
 		}
 	}
-	return FleetRow{}, false
+	return plan.FleetRow{}, false
 }
 
-func fleetReportText(model FleetModel, row FleetRow) string {
+func fleetReportText(model plan.FleetModel, row plan.FleetRow) string {
 	path := fleetReportPath(model, row)
 	if path == "" {
 		return ""
@@ -908,7 +909,7 @@ func fleetReportText(model FleetModel, row FleetRow) string {
 	return string(data)
 }
 
-func fleetReportPath(model FleetModel, row FleetRow) string {
+func fleetReportPath(model plan.FleetModel, row plan.FleetRow) string {
 	for _, enc := range model.Encounters {
 		if enc.Name == row.Encounter || filepath.Base(filepath.Dir(enc.Path)) == row.Encounter {
 			return filepath.Join(filepath.Dir(enc.Path), "reports", row.ID+".md")
@@ -917,7 +918,7 @@ func fleetReportPath(model FleetModel, row FleetRow) string {
 	return ""
 }
 
-func fleetLane(row FleetRow) string {
+func fleetLane(row plan.FleetRow) string {
 	lane := row.Minion
 	if row.Role != "" {
 		if lane != "" {
@@ -947,14 +948,14 @@ func orUnknown(s string) string {
 	return s
 }
 
-func fleetPane(row FleetRow) string { return orUnknown(row.Pane) }
+func fleetPane(row plan.FleetRow) string { return orUnknown(row.Pane) }
 
-func fleetBranch(row FleetRow) string { return orUnknown(row.Branch) }
+func fleetBranch(row plan.FleetRow) string { return orUnknown(row.Branch) }
 
 // fleetChanged is the uncommitted diff worktrunk reports, never the branch's
 // own commits. A row with a worktree and no worktrunk fact has an unknown
 // diff, not a zero one.
-func fleetChanged(row FleetRow) string {
+func fleetChanged(row plan.FleetRow) string {
 	if row.WT == nil {
 		if row.Worktree == "" {
 			return fleetNone
@@ -1003,14 +1004,14 @@ func fleetItemChanged(it fleetItem) string {
 
 // fleetAheadDirty is written once, at spawn, and never refreshed. A row with no
 // worktree recorded neither, so it knows neither.
-func fleetAheadDirty(row FleetRow) string {
+func fleetAheadDirty(row plan.FleetRow) string {
 	if row.Worktree == "" {
 		return "unknown, never recorded"
 	}
 	return fmt.Sprintf("%d / %d, recorded at spawn, never refreshed, no timestamp", row.Ahead, row.Dirty)
 }
 
-func fleetChecks(checks *FleetChecks) string {
+func fleetChecks(checks *plan.FleetChecks) string {
 	if checks == nil {
 		return "no result"
 	}
@@ -1024,7 +1025,7 @@ func fleetChecks(checks *FleetChecks) string {
 	return status
 }
 
-func fleetPR(pr *FleetPR) string {
+func fleetPR(pr *plan.FleetPR) string {
 	if pr == nil {
 		return fleetNone
 	}
@@ -1043,9 +1044,9 @@ func fleetPR(pr *FleetPR) string {
 // fleetSourceLine names every source and whether it answered. A source that
 // failed feeds no column, so the header must say which one and why. The age is
 // the snapshot's: it is the only clock the view holds.
-func fleetSourceLine(model FleetModel, at time.Time) string {
+func fleetSourceLine(model plan.FleetModel, at time.Time) string {
 	parts := []string{
-		fleetSourceState("wt", model.Sources.Worktrunk, fmt.Sprintf("cached up to %s", fleetWTCacheTTL)),
+		fleetSourceState("wt", model.Sources.Worktrunk, fmt.Sprintf("cached up to %s", plan.FleetWTCacheTTL)),
 		fleetSourceState("hunk", model.Sources.Hunk, ""),
 	}
 	if !at.IsZero() {
@@ -1055,7 +1056,7 @@ func fleetSourceLine(model FleetModel, at time.Time) string {
 	return "sources  " + strings.Join(parts, " · ")
 }
 
-func fleetSourceState(name string, src FleetSource, note string) string {
+func fleetSourceState(name string, src plan.FleetSource, note string) string {
 	if src.Available {
 		if note != "" {
 			return name + " ok (" + note + ")"
@@ -1072,25 +1073,25 @@ func fleetSourceState(name string, src FleetSource, note string) string {
 // fleetMissingState names encounters with no state.json. LoadState answers an
 // empty state with no error and UnitStatus then answers "planned", so without
 // this the view would claim a state that was never written.
-func fleetMissingState(model FleetModel) []string {
+func fleetMissingState(model plan.FleetModel) []string {
 	var missing []string
 	for _, enc := range model.Encounters {
 		if enc.Path == "" || enc.Err != "" {
 			continue
 		}
-		if _, err := os.Stat(StatePath(enc.Path)); os.IsNotExist(err) {
+		if _, err := os.Stat(plan.StatePath(enc.Path)); os.IsNotExist(err) {
 			missing = append(missing, enc.Name)
 		}
 	}
 	return missing
 }
 
-func fleetStateMissing(model FleetModel, encounter string) bool {
+func fleetStateMissing(model plan.FleetModel, encounter string) bool {
 	for _, enc := range model.Encounters {
 		if enc.Name != encounter || enc.Path == "" || enc.Err != "" {
 			continue
 		}
-		_, err := os.Stat(StatePath(enc.Path))
+		_, err := os.Stat(plan.StatePath(enc.Path))
 		return os.IsNotExist(err)
 	}
 	return false
@@ -1100,10 +1101,10 @@ func fleetAge(t time.Time) string {
 	if t.IsZero() {
 		return "-"
 	}
-	return age(t.UTC().Format(time.RFC3339))
+	return plan.Age(t.UTC().Format(time.RFC3339))
 }
 
-func fleetDid(row FleetRow) string {
+func fleetDid(row plan.FleetRow) string {
 	if row.LastReport != nil {
 		return "report " + fleetAge(*row.LastReport)
 	}
@@ -1115,7 +1116,7 @@ func fleetDid(row FleetRow) string {
 
 func fleetItemDid(it fleetItem) string {
 	if it.broken {
-		return truncate(collapseSpace(it.err), 60)
+		return plan.Truncate(collapseSpace(it.err), 60)
 	}
 	if it.summary {
 		if it.live {
@@ -1148,13 +1149,13 @@ type fleetMetrics struct {
 func (m fleetViewModel) metrics(items []fleetItem) fleetMetrics {
 	mt := fleetMetrics{status: 6, id: 4, lane: 4, pane: 4, branch: 4, changed: 6, age: 4}
 	for _, it := range items {
-		mt.status = max(mt.status, runeLen(it.status))
-		mt.id = max(mt.id, runeLen(it.label))
-		mt.lane = max(mt.lane, runeLen(fleetItemLane(it)))
-		mt.pane = max(mt.pane, runeLen(fleetItemPane(it)))
-		mt.branch = max(mt.branch, runeLen(fleetItemBranch(it)))
-		mt.changed = max(mt.changed, runeLen(fleetItemChanged(it)))
-		mt.age = max(mt.age, runeLen(fleetAge(it.lastTouch)))
+		mt.status = max(mt.status, plan.RuneLen(it.status))
+		mt.id = max(mt.id, plan.RuneLen(it.label))
+		mt.lane = max(mt.lane, plan.RuneLen(fleetItemLane(it)))
+		mt.pane = max(mt.pane, plan.RuneLen(fleetItemPane(it)))
+		mt.branch = max(mt.branch, plan.RuneLen(fleetItemBranch(it)))
+		mt.changed = max(mt.changed, plan.RuneLen(fleetItemChanged(it)))
+		mt.age = max(mt.age, plan.RuneLen(fleetAge(it.lastTouch)))
 	}
 	mt.id = min(mt.id, 28)
 	mt.lane = min(mt.lane, 20)
@@ -1164,18 +1165,18 @@ func (m fleetViewModel) metrics(items []fleetItem) fleetMetrics {
 }
 
 func (m fleetViewModel) rowLine(it fleetItem, mt fleetMetrics, width int, selected bool) string {
-	status := pad(truncate(it.status, mt.status), mt.status)
-	id := pad(truncate(it.label, mt.id), mt.id)
-	lane := pad(truncate(fleetItemLane(it), mt.lane), mt.lane)
-	pane := pad(truncate(fleetItemPane(it), mt.pane), mt.pane)
-	branch := pad(truncate(fleetItemBranch(it), mt.branch), mt.branch)
-	changed := pad(truncate(fleetItemChanged(it), mt.changed), mt.changed)
-	when := pad(truncate(fleetAge(it.lastTouch), mt.age), mt.age)
+	status := plan.Pad(plan.Truncate(it.status, mt.status), mt.status)
+	id := plan.Pad(plan.Truncate(it.label, mt.id), mt.id)
+	lane := plan.Pad(plan.Truncate(fleetItemLane(it), mt.lane), mt.lane)
+	pane := plan.Pad(plan.Truncate(fleetItemPane(it), mt.pane), mt.pane)
+	branch := plan.Pad(plan.Truncate(fleetItemBranch(it), mt.branch), mt.branch)
+	changed := plan.Pad(plan.Truncate(fleetItemChanged(it), mt.changed), mt.changed)
+	when := plan.Pad(plan.Truncate(fleetAge(it.lastTouch), mt.age), mt.age)
 	did := fleetItemDid(it)
 	plain := fmt.Sprintf("%s  %s  %s  %s  %s  %s  %s  %s", status, id, lane, pane, branch, changed, when, did)
-	plain = truncate(plain, max(1, width))
+	plain = plan.Truncate(plain, max(1, width))
 	if selected {
-		return selectedStyle.Render(pad(plain, width))
+		return selectedStyle.Render(plan.Pad(plain, width))
 	}
 	style := statusStyles[it.status]
 	if it.broken {
@@ -1251,10 +1252,10 @@ func (m fleetViewModel) headerView() string {
 		}
 	}
 	out := spread(left, right, m.width) + "\n" + chips + "\n" +
-		dimStyle.Render(truncate(fleetSourceLine(m.model, m.modelAt), max(1, m.width))) + "\n"
+		dimStyle.Render(plan.Truncate(fleetSourceLine(m.model, m.modelAt), max(1, m.width))) + "\n"
 	if missing := fleetMissingState(m.model); len(missing) > 0 {
 		note := "state  no state.json for " + strings.Join(missing, ", ") + ": those units read as planned"
-		out += statusStyles["blocked"].Render(truncate(note, max(1, m.width))) + "\n"
+		out += statusStyles["blocked"].Render(plan.Truncate(note, max(1, m.width))) + "\n"
 	}
 	return out + ruleStyle.Render(strings.Repeat("─", max(0, m.width)))
 }
@@ -1291,14 +1292,14 @@ func (m fleetViewModel) previewView(height int) string {
 	if m.previewErr != "" {
 		// The error stands even when a report fills the pane: a dead lane
 		// reading as a live one is the failure this view must not make.
-		lines = append(lines, statusStyles["blocked"].Render(truncate("! "+m.previewErr, max(1, m.width))))
+		lines = append(lines, statusStyles["blocked"].Render(plan.Truncate("! "+m.previewErr, max(1, m.width))))
 	}
 	room := max(1, height-len(lines))
 	var text []string
 	if m.preview != "" {
 		text = strings.Split(strings.ReplaceAll(m.preview, "\t", "    "), "\n")
 		for i := range text {
-			text[i] = truncate(text[i], max(1, m.width))
+			text[i] = plan.Truncate(text[i], max(1, m.width))
 		}
 		if len(text) > room {
 			text = text[len(text)-room:]
@@ -1369,24 +1370,24 @@ func (m fleetViewModel) detailOverlay() string {
 			fields = append(fields, [2]string{"state", "no state.json, this unit reads as planned"})
 		}
 		for _, field := range fields {
-			b.WriteString(dimStyle.Render(fmt.Sprintf("%-14s", field[0])) + truncate(field[1], max(1, inner-14)) + "\n")
+			b.WriteString(dimStyle.Render(fmt.Sprintf("%-14s", field[0])) + plan.Truncate(field[1], max(1, inner-14)) + "\n")
 		}
-		b.WriteString(dimStyle.Render(truncate(fleetSourceLine(m.model, m.modelAt), max(1, inner))) + "\n")
+		b.WriteString(dimStyle.Render(plan.Truncate(fleetSourceLine(m.model, m.modelAt), max(1, inner))) + "\n")
 	}
 	if m.preview != "" {
 		b.WriteString("\n" + sectionStyle.Render("PREVIEW") + "\n")
 		if m.previewErr != "" {
-			b.WriteString(statusStyles["blocked"].Render(truncate("! "+m.previewErr, inner)) + "\n")
+			b.WriteString(statusStyles["blocked"].Render(plan.Truncate("! "+m.previewErr, inner)) + "\n")
 		}
 		preview := strings.Split(strings.ReplaceAll(m.preview, "\t", "    "), "\n")
 		if len(preview) > 12 {
 			preview = preview[len(preview)-12:]
 		}
 		for _, line := range preview {
-			b.WriteString(truncate(line, inner) + "\n")
+			b.WriteString(plan.Truncate(line, inner) + "\n")
 		}
 	} else if m.previewErr != "" {
-		b.WriteString("\n" + dimStyle.Render(truncate(m.previewErr, inner)) + "\n")
+		b.WriteString("\n" + dimStyle.Render(plan.Truncate(m.previewErr, inner)) + "\n")
 	}
 	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
@@ -1453,7 +1454,7 @@ func fleetCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 
 	m := newFleetViewModel(*interval, *backend)
 	m.width, m.height = *width, *height
-	model := BuildFleetModel(ctx, FleetOptions{Cache: m.cache})
+	model := plan.BuildFleetModel(ctx, plan.FleetOptions{Cache: m.cache})
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")

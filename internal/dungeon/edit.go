@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"bytes"
+	"dm/internal/plan"
 	"flag"
 	"fmt"
 	"io"
@@ -15,13 +16,13 @@ import (
 
 // `dungeon edit` changes one field of one unit, or of one minion, in place.
 //
-// The plan is edited as text. A yaml round trip drops the blank lines and
-// rewraps every folded goal, so the diff would be the whole file; the yaml tree
+// The plan is edited as text. A plan.yaml round trip drops the blank lines and
+// rewraps every folded goal, so the diff would be the whole file; the plan.yaml tree
 // is used only to find the lines a field occupies. Nothing is written unless the
 // edited plan still parses and adds no finding: an edit that breaks the plan is
 // a half-edit the next command would have to finish.
 
-// target names one object in a plan.
+// target names one object in a
 type target struct {
 	section string // units or minions
 	id      string
@@ -219,9 +220,9 @@ func editCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "note: %s\n", f)
 		}
 	}
-	if st, err := LoadState(StatePath(*planPath)); err == nil && st.PlanHash != "" && st.PlanHash != hashPlan(src) {
+	if st, err := plan.LoadState(plan.StatePath(*planPath)); err == nil && st.PlanHash != "" && st.PlanHash != plan.HashPlan(src) {
 		fmt.Fprintf(stdout, "note: the run was dispatched from %s, so next and land need --force\n",
-			shortHash(st.PlanHash))
+			plan.ShortHash(st.PlanHash))
 	}
 	return 0
 }
@@ -239,28 +240,28 @@ func anyList(lists []listEdit) bool {
 // bytes, so an edit is checked before it reaches the disk. The plan path is
 // what a cross-plan dep resolves against, so a dep on a missing plan or a
 // missing unit is refused the way check refuses it.
-func validPlanBytes(planPath string, text []byte) (Plan, []Finding) {
-	p, findings := Decode(text)
+func validPlanBytes(planPath string, text []byte) (plan.Plan, []plan.Finding) {
+	p, findings := plan.Decode(text)
 	if len(findings) > 0 {
 		return p, findings
 	}
-	if findings = Validate(p); len(findings) > 0 {
+	if findings = plan.Validate(p); len(findings) > 0 {
 		return p, findings
 	}
-	if findings = ValidateDeps(planPath, p); len(findings) > 0 {
+	if findings = plan.ValidateDeps(planPath, p); len(findings) > 0 {
 		return p, findings
 	}
-	_, findings = ExpandLoops(p)
+	_, findings = plan.ExpandLoops(p)
 	return p, findings
 }
 
 // newFindings is the multiset difference: what the edit introduced.
-func newFindings(before, after []Finding) []Finding {
+func newFindings(before, after []plan.Finding) []plan.Finding {
 	seen := map[string]int{}
 	for _, f := range before {
 		seen[f.String()]++
 	}
-	var out []Finding
+	var out []plan.Finding
 	for _, f := range after {
 		key := f.String()
 		if seen[key] > 0 {
@@ -518,7 +519,7 @@ func isNull(n *yaml.Node) bool {
 // machinery compares entries by value.
 type listSpec struct {
 	parse func(string) (string, error)                        // a flag value, in canonical form
-	read  func(*yaml.Node) ([]string, error)                  // the yaml list, in canonical form
+	read  func(*yaml.Node) ([]string, error)                  // the plan.yaml list, in canonical form
 	node  func([]string) (*yaml.Node, error)                  // canonical forms as a flow sequence
 	lines func(string, []string, int, bool) ([]string, error) // canonical forms as list lines
 }
@@ -539,15 +540,15 @@ var depListSpec = listSpec{
 
 // parseDep reads one dep value: <unit> is local, <plan>#<unit> crosses plans.
 // The split is on the first '#', because a path may hold one.
-func parseDep(v string) (Dep, error) {
-	plan, unit, ok := strings.Cut(v, "#")
+func parseDep(v string) (plan.Dep, error) {
+	planName, unit, ok := strings.Cut(v, "#")
 	if !ok {
-		return Dep{Unit: v}, nil
+		return plan.Dep{Unit: v}, nil
 	}
-	if strings.TrimSpace(plan) == "" || strings.TrimSpace(unit) == "" {
-		return Dep{}, fmt.Errorf("dep %q: a cross-plan dep is <plan>#<unit>, with both sides", v)
+	if strings.TrimSpace(planName) == "" || strings.TrimSpace(unit) == "" {
+		return plan.Dep{}, fmt.Errorf("dep %q: a cross-plan dep is <plan>#<unit>, with both sides", v)
 	}
-	return Dep{Plan: plan, Unit: unit}, nil
+	return plan.Dep{Plan: planName, Unit: unit}, nil
 }
 
 func canonicalDep(v string) (string, error) {
@@ -566,7 +567,7 @@ func depSeq(n *yaml.Node) ([]string, error) {
 	}
 	out := make([]string, 0, len(n.Content))
 	for _, item := range n.Content {
-		var d Dep
+		var d plan.Dep
 		if err := item.Decode(&d); err != nil {
 			return nil, err
 		}
@@ -589,7 +590,7 @@ func depSeqNode(values []string) (*yaml.Node, error) {
 
 // depEntryNode writes a dep the way a plan writes it: a bare scalar locally, a
 // flow mapping across plans.
-func depEntryNode(d Dep) *yaml.Node {
+func depEntryNode(d plan.Dep) *yaml.Node {
 	if d.Local() {
 		return scalarNode(d.Unit)
 	}
@@ -600,7 +601,7 @@ func depEntryNode(d Dep) *yaml.Node {
 }
 
 // depText is one dep as a single list entry.
-func depText(d Dep) (string, error) {
+func depText(d plan.Dep) (string, error) {
 	out, err := marshalNode(&yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
 		scalarNode("v"), depEntryNode(d),
 	}})
@@ -800,7 +801,7 @@ func marshalNode(n *yaml.Node) (string, error) {
 	return strings.TrimSuffix(buf.String(), "\n"), nil
 }
 
-// scalarText returns the yaml rendering of a value: the text after the colon,
+// scalarText returns the plan.yaml rendering of a value: the text after the colon,
 // and the continuation lines of a block scalar, already indented by 2.
 func scalarText(v string) (string, []string, error) {
 	out, err := marshalNode(&yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{

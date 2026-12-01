@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"encoding/json"
 	"os"
 	"strings"
@@ -33,11 +34,11 @@ func TestUpRecordsThePlanHash(t *testing.T) {
 	fakeDM(t, "")
 	planPath, statePath := upForDrift(t, repo)
 
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := PlanHash(planPath)
+	want, err := plan.PlanHash(planPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestNextRefusesAPlanEditedAfterDispatch(t *testing.T) {
 	if _, err := os.Stat(briefPath(planPath, "A")); !os.IsNotExist(err) {
 		t.Fatalf("a refused plan must not write a brief: %v", err)
 	}
-	st, _ := LoadState(statePath)
+	st, _ := plan.LoadState(statePath)
 	if got := st.UnitStatus("A"); got != "planned" {
 		t.Fatalf("unit %q, want planned", got)
 	}
@@ -78,8 +79,8 @@ func TestNextRefusesAPlanEditedAfterDispatch(t *testing.T) {
 	if !strings.Contains(stdout, "done: A") {
 		t.Fatalf("output:\n%s", stdout)
 	}
-	st, _ = LoadState(statePath)
-	want, _ := PlanHash(planPath)
+	st, _ = plan.LoadState(statePath)
+	want, _ := plan.PlanHash(planPath)
 	if st.PlanHash != want {
 		t.Fatalf("force must record the new hash: state %q, plan %q", st.PlanHash, want)
 	}
@@ -87,7 +88,7 @@ func TestNextRefusesAPlanEditedAfterDispatch(t *testing.T) {
 
 func TestLandRefusesAPlanEditedAfterDispatch(t *testing.T) {
 	planPath, _, repo := landSetup(t)
-	commitIn(t, worktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
 	if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", planPath); code != 0 {
 		t.Fatalf("set: %s", stderr)
 	}
@@ -100,7 +101,7 @@ func TestLandRefusesAPlanEditedAfterDispatch(t *testing.T) {
 	if !strings.Contains(stderr, "plan changed since dispatch") {
 		t.Fatalf("refusal should name the drift:\n%s", stderr)
 	}
-	if _, err := os.Stat(worktreePath(repo, "enc", "integration")); !os.IsNotExist(err) {
+	if _, err := os.Stat(plan.WorktreePath(repo, "enc", "integration")); !os.IsNotExist(err) {
 		t.Fatalf("a refused land must not cut the integration worktree: %v", err)
 	}
 
@@ -139,7 +140,7 @@ func TestStatusShowsPlanDrift(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("json status exit %d: %s", code, stderr)
 	}
-	var snap Snapshot
+	var snap plan.Snapshot
 	if err := json.Unmarshal([]byte(stdout), &snap); err != nil {
 		t.Fatalf("not JSON: %v", err)
 	}

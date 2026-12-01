@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"fmt"
 	"io"
 )
@@ -65,7 +66,7 @@ func muxGuard(name string, stderr io.Writer) int {
 // probeFleet is the fleet read with the reason it failed, so a command that acts
 // on the answer can say why it judged on something else. A nil map with no
 // reason is an empty fleet; a non-empty reason is an unreadable one.
-func probeFleet(ctx context.Context, forced string) (map[string]Agent, string) {
+func probeFleet(ctx context.Context, forced string) (map[string]plan.Agent, string) {
 	h, err := openMux(ctx, forced)
 	if err != nil {
 		return nil, err.Error()
@@ -79,36 +80,10 @@ func probeFleet(ctx context.Context, forced string) (map[string]Agent, string) {
 
 // probeAgents reads the fleet for a command that only displays it. No
 // multiplexer is not an error there: the pane column reads "-".
-func probeAgents(ctx context.Context, forced string) map[string]Agent {
+func probeAgents(ctx context.Context, forced string) map[string]plan.Agent {
 	agents, _ := probeFleet(ctx, forced)
 	return agents
 }
-
-// Agent is one live agent: the name its lane was given, the pane hosting it,
-// and what the backend can say about it.
-type Agent struct {
-	Name   string
-	Pane   string
-	Status AgentState
-}
-
-// AgentState is what a backend knows about an agent. A backend with no agent
-// protocol cannot know more than that a pane is alive, so it reports
-// AgentUnknown rather than guessing a state it does not have.
-//
-// Unknown still runs the encounter. A protocol-less backend drives up, and
-// then settles each unit by its accept command instead of the lane state; a
-// lane it cannot classify is stopped only with down --force, and the operator
-// can always record a status by hand with set.
-type AgentState string
-
-const (
-	AgentUnknown AgentState = "unknown" // the backend cannot tell
-	AgentWorking AgentState = "working"
-	AgentIdle    AgentState = "idle"
-	AgentBlocked AgentState = "blocked"
-	AgentDone    AgentState = "done"
-)
 
 // workspace is one workspace: an opaque id and the label dungeon gave it.
 type workspace struct {

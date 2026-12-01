@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"os"
 	"strings"
 	"testing"
@@ -46,7 +47,7 @@ func TestDMAgentsReadsNamedPanesOnly(t *testing.T) {
 		t.Fatalf("agents = %v, want only the named pane", agents)
 	}
 	a, ok := agents["w1"]
-	if !ok || a.Pane != "p9abc" || a.Status != AgentWorking {
+	if !ok || a.Pane != "p9abc" || a.Status != plan.AgentWorking {
 		t.Fatalf("agent = %+v", a)
 	}
 }
@@ -185,9 +186,9 @@ func TestDMSendKeysSendsEachKey(t *testing.T) {
 }
 
 func TestParseDMState(t *testing.T) {
-	for in, want := range map[string]AgentState{
-		"working": AgentWorking, "idle": AgentIdle, "blocked": AgentBlocked,
-		"done": AgentDone, "error": AgentUnknown, "": AgentUnknown, "?": AgentUnknown,
+	for in, want := range map[string]plan.AgentState{
+		"working": plan.AgentWorking, "idle": plan.AgentIdle, "blocked": plan.AgentBlocked,
+		"done": plan.AgentDone, "error": plan.AgentUnknown, "": plan.AgentUnknown, "?": plan.AgentUnknown,
 	} {
 		if got := parseDMState(in); got != want {
 			t.Fatalf("%q -> %q, want %q", in, got, want)
@@ -233,13 +234,13 @@ func TestDMSetProjectSendsTheAction(t *testing.T) {
 }
 
 func TestProjectNameDefaultsToTheRepoFolder(t *testing.T) {
-	if got := projectName(Plan{Repo: "/home/b/Code/LootLocker/gitops-cluster"}); got != "gitops-cluster" {
+	if got := projectName(plan.Plan{Repo: "/home/b/Code/LootLocker/gitops-cluster"}); got != "gitops-cluster" {
 		t.Fatalf("project = %q, want the repo folder name", got)
 	}
-	if got := projectName(Plan{Repo: "/home/b/Code/LootLocker/gitops-cluster", Project: "gitops"}); got != "gitops" {
+	if got := projectName(plan.Plan{Repo: "/home/b/Code/LootLocker/gitops-cluster", Project: "gitops"}); got != "gitops" {
 		t.Fatalf("project = %q, want the plan's project", got)
 	}
-	if got := projectName(Plan{Repo: "/"}); got != "" {
+	if got := projectName(plan.Plan{Repo: "/"}); got != "" {
 		t.Fatalf("project = %q, want empty for a root repo", got)
 	}
 }

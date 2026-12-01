@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,17 +57,17 @@ func writeDepFile(t *testing.T, path, src string) string {
 
 // depCase writes the other plan and the local plan, then validates the local
 // one. The dep is the single line the local plan's unit waits on.
-func depCase(t *testing.T, dep string) []Finding {
+func depCase(t *testing.T, dep string) []plan.Finding {
 	t.Helper()
 	dir := t.TempDir()
 	writeDepFile(t, filepath.Join(dir, "other", "plan.yaml"), depOtherPlan)
 	src := depLocalPlan(dep)
 	planPath := writeDepFile(t, filepath.Join(dir, "plan.yaml"), src)
-	p, f := Decode([]byte(src))
+	p, f := plan.Decode([]byte(src))
 	if len(f) > 0 {
 		t.Fatalf("decode: %v", f)
 	}
-	return ValidateDeps(planPath, p)
+	return plan.ValidateDeps(planPath, p)
 }
 
 func TestDepDecodesBothForms(t *testing.T) {
@@ -94,8 +95,8 @@ func TestDepDecodesBothForms(t *testing.T) {
 }
 
 func TestDepMappingRefusesAnUnknownKey(t *testing.T) {
-	_, f := Decode([]byte(depLocalPlan("{plan: ../p.yaml, unit: rates, paln: typo}")))
-	wantCodes(t, f, EParse)
+	_, f := plan.Decode([]byte(depLocalPlan("{plan: ../p.yaml, unit: rates, paln: typo}")))
+	wantCodes(t, f, plan.EParse)
 	if !strings.Contains(f[0].Message, "paln") {
 		t.Fatalf("the error must name the key: %q", f[0].Message)
 	}
@@ -103,13 +104,13 @@ func TestDepMappingRefusesAnUnknownKey(t *testing.T) {
 
 func TestDepNeedsAUnit(t *testing.T) {
 	for _, dep := range []string{`""`, `{plan: ../p.yaml}`, `{plan: ../p.yaml, unit: ""}`} {
-		_, f := Decode([]byte(depLocalPlan(dep)))
-		wantCodes(t, f, EParse)
+		_, f := plan.Decode([]byte(depLocalPlan(dep)))
+		wantCodes(t, f, plan.EParse)
 	}
 }
 
 func TestDepMarshalKeepsBothForms(t *testing.T) {
-	deps := []Dep{{Unit: "recon"}, {Plan: "../../api/plan.yaml", Unit: "rates"}}
+	deps := []plan.Dep{{Unit: "recon"}, {Plan: "../../api/plan.yaml", Unit: "rates"}}
 	out, err := yaml.Marshal(deps)
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +119,7 @@ func TestDepMarshalKeepsBothForms(t *testing.T) {
 	if string(out) != want {
 		t.Fatalf("marshalled\n%s\nwant\n%s", out, want)
 	}
-	var back []Dep
+	var back []plan.Dep
 	if err := yaml.Unmarshal(out, &back); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +135,7 @@ func TestLocalDepsMarshalAsBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now, err := yaml.Marshal([]Dep{{Unit: "recon"}, {Unit: "rates"}})
+	now, err := yaml.Marshal([]plan.Dep{{Unit: "recon"}, {Unit: "rates"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,12 +146,12 @@ func TestLocalDepsMarshalAsBefore(t *testing.T) {
 
 func TestValidateDepsMissingPlan(t *testing.T) {
 	f := depCase(t, "{plan: nope/plan.yaml, unit: rates}")
-	wantCodes(t, f, EDepPlan)
+	wantCodes(t, f, plan.EDepPlan)
 }
 
 func TestValidateDepsMissingUnit(t *testing.T) {
 	f := depCase(t, "{plan: other/plan.yaml, unit: nope}")
-	wantCodes(t, f, EDepUnit)
+	wantCodes(t, f, plan.EDepUnit)
 	if !strings.Contains(f[0].Message, "nope") || !strings.Contains(f[0].Message, "other") {
 		t.Fatalf("the finding must name the plan and the unit: %q", f[0].Message)
 	}
@@ -158,7 +159,7 @@ func TestValidateDepsMissingUnit(t *testing.T) {
 
 func TestValidateDepsSelfReference(t *testing.T) {
 	f := depCase(t, "{plan: plan.yaml, unit: A}")
-	wantCodes(t, f, EDepSelf)
+	wantCodes(t, f, plan.EDepSelf)
 }
 
 // Expanding the other plan is what lets a dep name a generated unit.
@@ -177,15 +178,15 @@ func TestValidateDepsCatchesACycleAcrossPlans(t *testing.T) {
 	writeDepFile(t, otherPath, other)
 	src := depLocalPlan(fmt.Sprintf("{plan: %s, unit: rates}", otherPath))
 	writeDepFile(t, planPath, src)
-	p, findings := Decode([]byte(src))
+	p, findings := plan.Decode([]byte(src))
 	if len(findings) > 0 {
 		t.Fatalf("decode: %v", findings)
 	}
 
-	f := ValidateDeps(planPath, p)
+	f := plan.ValidateDeps(planPath, p)
 	cycles := 0
 	for _, c := range codes(f) {
-		if c == ECycle {
+		if c == plan.ECycle {
 			cycles++
 		}
 	}
@@ -194,48 +195,48 @@ func TestValidateDepsCatchesACycleAcrossPlans(t *testing.T) {
 	}
 }
 
-func crossDepState(t *testing.T) (planPath string, dep Dep, other State) {
+func crossDepState(t *testing.T) (planPath string, dep plan.Dep, other plan.State) {
 	t.Helper()
 	dir := t.TempDir()
 	planPath = filepath.Join(dir, "plan.yaml")
-	dep = Dep{Plan: "other/plan.yaml", Unit: "rates"}
-	other = State{
+	dep = plan.Dep{Plan: "other/plan.yaml", Unit: "rates"}
+	other = plan.State{
 		Encounter: "other",
-		Units:     map[string]UnitState{"rates": {Status: "done", At: now()}},
-		Minions:   map[string]MinionState{},
+		Units:     map[string]plan.UnitState{"rates": {Status: "done", At: plan.Now()}},
+		Minions:   map[string]plan.MinionState{},
 	}
 	return planPath, dep, other
 }
 
 func TestCrossPlanDepNeedsALandedUnit(t *testing.T) {
 	planPath, dep, other := crossDepState(t)
-	p, st := Plan{}, &State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	p, st := plan.Plan{}, &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 
 	// No state file at all: not satisfied, and not an error.
-	if depSatisfied(planPath, p, st, dep) {
+	if plan.DepSatisfied(planPath, p, st, dep) {
 		t.Fatal("a missing other state must not satisfy a dep")
 	}
 
-	statePath := StatePath(resolveDepPlan(planPath, dep))
-	if err := SaveState(statePath, other); err != nil {
+	statePath := plan.StatePath(plan.ResolveDepPlan(planPath, dep))
+	if err := plan.SaveState(statePath, other); err != nil {
 		t.Fatal(err)
 	}
-	if depSatisfied(planPath, p, st, dep) {
+	if plan.DepSatisfied(planPath, p, st, dep) {
 		t.Fatal("done without landed must not satisfy a cross-plan dep")
 	}
 
 	other.SetLanded("rates", "api/integration", "abc1234")
-	if err := SaveState(statePath, other); err != nil {
+	if err := plan.SaveState(statePath, other); err != nil {
 		t.Fatal(err)
 	}
-	if !depSatisfied(planPath, p, st, dep) {
+	if !plan.DepSatisfied(planPath, p, st, dep) {
 		t.Fatal("done and landed must satisfy a cross-plan dep")
 	}
 }
 
 func TestLandRecordsLanded(t *testing.T) {
 	planPath, statePath, repo := landSetup(t)
-	commitIn(t, worktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
 	if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", planPath); code != 0 {
 		t.Fatalf("set: %s", stderr)
 	}
@@ -244,7 +245,7 @@ func TestLandRecordsLanded(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, stderr, stdout)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,20 +266,20 @@ func TestLandRecordsLanded(t *testing.T) {
 
 func TestLandLeavesAFailedGateUnlanded(t *testing.T) {
 	planPath, statePath, repo := landSetup(t)
-	commitIn(t, worktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
 	if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", planPath); code != 0 {
 		t.Fatalf("set: %s", stderr)
 	}
-	plan := strings.Replace(twoWorkerPlan, "accept: test -f a.txt", "accept: false", 1)
-	plan = strings.Replace(plan, "%REPO%", repo, 1)
-	if err := os.WriteFile(planPath, []byte(plan), 0o644); err != nil {
+	p := strings.Replace(twoWorkerPlan, "accept: test -f a.txt", "accept: false", 1)
+	p = strings.Replace(p, "%REPO%", repo, 1)
+	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	if code, stdout, _ := runCLI("land", "--force", "--plan", planPath); code != 1 {
 		t.Fatalf("exit %d, want 1\n%s", code, stdout)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +297,7 @@ func TestLandStopsLandingAtAFailedGate(t *testing.T) {
 		t.Fatalf("up: %s", stderr)
 	}
 	// A's file is committed, C's is not, so C's gate fails after A's passes.
-	commitIn(t, worktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
 	for _, u := range []string{"A", "C"} {
 		if code, _, stderr := runCLI("set", "unit", u, "done", "--plan", planPath); code != 0 {
 			t.Fatalf("set %s: %s", u, stderr)
@@ -306,7 +307,7 @@ func TestLandStopsLandingAtAFailedGate(t *testing.T) {
 	if code, stdout, _ := runCLI("land", "--plan", planPath); code != 1 {
 		t.Fatalf("exit %d, want 1\n%s", code, stdout)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,20 +328,20 @@ func TestBriefNamesACrossPlanDep(t *testing.T) {
 	src := depLocalPlan("{plan: ../other/plan.yaml, unit: rates}")
 	writeDepFile(t, planPath, src)
 	p := decodeOK(t, src)
-	m, _ := findMinion(p, "w1")
+	m, _ := plan.FindMinion(p, "w1")
 
-	other := State{
+	other := plan.State{
 		Encounter: "other",
-		Units:     map[string]UnitState{"rates": {Status: "done", At: now()}},
-		Minions:   map[string]MinionState{},
+		Units:     map[string]plan.UnitState{"rates": {Status: "done", At: plan.Now()}},
+		Minions:   map[string]plan.MinionState{},
 	}
 	other.SetLanded("rates", "other/integration", "abc1234")
-	if err := SaveState(StatePath(otherPath), other); err != nil {
+	if err := plan.SaveState(plan.StatePath(otherPath), other); err != nil {
 		t.Fatal(err)
 	}
 
 	path, err := writeBrief(newDM(), briefInput{
-		opts: dispatchOpts{planPath: planPath}, plan: p, minion: m, unit: p.Units[0], state: &State{},
+		opts: dispatchOpts{planPath: planPath}, plan: p, minion: m, unit: p.Units[0], state: &plan.State{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -366,9 +367,9 @@ func TestBriefNamesACrossPlanDep(t *testing.T) {
 
 func TestSnapshotShowsWhatLanded(t *testing.T) {
 	p := decodeOK(t, depLocalPlan("recon"))
-	st := State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	st.SetLanded("A", "enc/integration", "abc1234")
-	s := buildSnapshot(p, "plan.yaml", st, nil)
+	s := plan.BuildSnapshot(p, "plan.yaml", st, nil)
 	if got := s.Units[0].Landed; got != "enc/integration@abc1234" {
 		t.Fatalf("landed %q, want enc/integration@abc1234", got)
 	}
@@ -383,15 +384,15 @@ func TestDepMappingNeedsAPlanAndPlainValues(t *testing.T) {
 		`{plan: [other/plan.yaml], unit: rates}`,
 		`{plan: other/plan.yaml, unit: [rates]}`,
 	} {
-		_, f := Decode([]byte(depLocalPlan(dep)))
-		wantCodes(t, f, EParse)
+		_, f := plan.Decode([]byte(depLocalPlan(dep)))
+		wantCodes(t, f, plan.EParse)
 	}
 }
 
-// yaml.v3 refuses a duplicate key everywhere else in the plan.
+// yaml.v3 refuses a duplicate key everywhere else in the
 func TestDepMappingRefusesADuplicateKey(t *testing.T) {
-	_, f := Decode([]byte(depLocalPlan("{plan: a.yaml, plan: b.yaml, unit: u}")))
-	wantCodes(t, f, EParse)
+	_, f := plan.Decode([]byte(depLocalPlan("{plan: a.yaml, plan: b.yaml, unit: u}")))
+	wantCodes(t, f, plan.EParse)
 	if !strings.Contains(f[0].Message, "already defined") {
 		t.Fatalf("the error must name the duplicate: %q", f[0].Message)
 	}
@@ -399,33 +400,33 @@ func TestDepMappingRefusesADuplicateKey(t *testing.T) {
 
 // A review has no branch to merge, so done is the whole proof. A worker still
 // needs Landed. The review here is generated by the other plan's loop, so this
-// also proves the role is read from the expanded plan.
+// also proves the role is read from the expanded
 func TestCrossPlanDepOnAReviewNeedsOnlyDone(t *testing.T) {
 	dir := t.TempDir()
 	otherPath := filepath.Join(dir, "other", "plan.yaml")
 	writeDepFile(t, otherPath, depOtherPlan)
 	planPath := filepath.Join(dir, "plan.yaml")
-	review := Dep{Plan: "other/plan.yaml", Unit: "polish-review-3"}
-	rates := Dep{Plan: "other/plan.yaml", Unit: "rates"}
+	review := plan.Dep{Plan: "other/plan.yaml", Unit: "polish-review-3"}
+	rates := plan.Dep{Plan: "other/plan.yaml", Unit: "rates"}
 
-	other := State{
+	other := plan.State{
 		Encounter: "other",
-		Units: map[string]UnitState{
-			"rates":           {Status: "done", At: now()},
-			"polish-review-3": {Status: "done", At: now()},
+		Units: map[string]plan.UnitState{
+			"rates":           {Status: "done", At: plan.Now()},
+			"polish-review-3": {Status: "done", At: plan.Now()},
 		},
-		Minions: map[string]MinionState{},
+		Minions: map[string]plan.MinionState{},
 	}
-	if err := SaveState(StatePath(otherPath), other); err != nil {
+	if err := plan.SaveState(plan.StatePath(otherPath), other); err != nil {
 		t.Fatal(err)
 	}
-	p := Plan{}
-	st := &State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	p := plan.Plan{}
+	st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 
-	if !depSatisfied(planPath, p, st, review) {
+	if !plan.DepSatisfied(planPath, p, st, review) {
 		t.Fatal("a done review has no branch to merge, so it releases its dependants")
 	}
-	if depSatisfied(planPath, p, st, rates) {
+	if plan.DepSatisfied(planPath, p, st, rates) {
 		t.Fatal("a done worker that has not landed must not release its dependants")
 	}
 }
@@ -439,7 +440,7 @@ func TestValidateDepsFindsACyclePastTheDepthCap(t *testing.T) {
 	for i := range paths {
 		paths[i] = filepath.Join(dir, fmt.Sprintf("p%d.yaml", i))
 	}
-	plan := func(name, unit, dep string) string {
+	pp := func(name, unit, dep string) string {
 		return fmt.Sprintf("encounter: %s\nrepo: /r\nunits:\n  - {id: %s, deps: [%s]}\n", name, unit, dep)
 	}
 	dep := func(path, unit string) string {
@@ -454,28 +455,28 @@ func TestValidateDepsFindsACyclePastTheDepthCap(t *testing.T) {
 		if i == 7 {
 			target = dep(paths[8], "y")
 		}
-		writeDepFile(t, paths[i], plan(fmt.Sprintf("p%d", i), fmt.Sprintf("c%d", i), target))
+		writeDepFile(t, paths[i], pp(fmt.Sprintf("p%d", i), fmt.Sprintf("c%d", i), target))
 	}
-	writeDepFile(t, paths[8], plan("p8", "y", dep(paths[9], "z")))
-	writeDepFile(t, paths[9], plan("p9", "z", dep(paths[8], "y")))
+	writeDepFile(t, paths[8], pp("p8", "y", dep(paths[9], "z")))
+	writeDepFile(t, paths[9], pp("p9", "z", dep(paths[8], "y")))
 
 	src, err := os.ReadFile(paths[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, findings := Decode(src)
+	p, findings := plan.Decode(src)
 	if len(findings) > 0 {
 		t.Fatalf("decode: %v", findings)
 	}
 
 	cycles := 0
-	for _, c := range codes(ValidateDeps(paths[0], p)) {
-		if c == ECycle {
+	for _, c := range codes(plan.ValidateDeps(paths[0], p)) {
+		if c == plan.ECycle {
 			cycles++
 		}
 	}
 	if cycles != 1 {
-		t.Fatalf("want the y/z cycle reported once, got %v", codes(ValidateDeps(paths[0], p)))
+		t.Fatalf("want the y/z cycle reported once, got %v", codes(plan.ValidateDeps(paths[0], p)))
 	}
 }
 
@@ -517,13 +518,13 @@ func TestValidateDepsWalksAFanOutOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, findings := Decode(src)
+	p, findings := plan.Decode(src)
 	if len(findings) > 0 {
 		t.Fatalf("decode: %v", findings)
 	}
 
 	start := time.Now()
-	f := ValidateDeps(paths[0], p)
+	f := plan.ValidateDeps(paths[0], p)
 	elapsed := time.Since(start)
 	if len(f) > 0 {
 		t.Fatalf("this graph has no cycle, got %v", codes(f))

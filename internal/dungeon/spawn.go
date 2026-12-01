@@ -2,13 +2,11 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
-	"strings"
 )
 
 // up spawns the encounter's minions. It is idempotent: a minion whose agent is
@@ -30,129 +28,10 @@ func (r spawnResult) String() string {
 		len(r.Spawned), len(r.Already), len(r.Failed))
 }
 
-// laneCut is what up learned about a lane's branch when it cut or reused the
-// worktree. The facts go into the state and the brief, so the agent driving
-// the lane sees the branch it inherited before it writes.
-type laneCut struct {
-	Path      string
-	Branch    string
-	Head      string
-	Subject   string
-	Ahead     int
-	Dirty     int
-	Resumed   bool
-	Recreated bool
-}
-
-func ensureWorktree(repo, base, encounter, minion, path string) (laneCut, error) {
-	branch := encounter + "/" + minion
-	lane := laneCut{Path: path, Branch: branch}
-	if _, err := os.Stat(path); err == nil {
-		fillLaneFacts(repo, base, &lane)
-		return lane, nil
-	}
-	create := true
-	if branchExists(repo, branch) {
-		lane.Ahead = commitsAhead(repo, base, branch)
-		if lane.Ahead == 0 {
-			// No unique commits: the branch holds no work that base lacks, so
-			// replace it and start from base.
-			if _, err := gitRun(repo, "branch", "-D", branch); err != nil {
-				return lane, err
-			}
-			lane.Recreated = true
-		} else {
-			lane.Resumed = true
-			create = false
-		}
-	}
-	if err := cutWorktree(repo, base, branch, path, create); err != nil {
-		return lane, err
-	}
-	fillLaneFacts(repo, base, &lane)
-	return lane, nil
-}
-
-func branchExists(repo, branch string) bool {
-	_, err := gitRun(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
-	return err == nil
-}
-
-func commitsAhead(repo, base, branch string) int {
-	out, err := gitRun(repo, "rev-list", "--count", base+"..refs/heads/"+branch)
-	if err != nil {
-		return 0
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(out))
-	if err != nil {
-		return 0
-	}
-	return n
-}
-
-func fillLaneFacts(repo, base string, lane *laneCut) {
-	lane.Head, _ = gitRun(repo, "rev-parse", "--short", "refs/heads/"+lane.Branch)
-	lane.Subject, _ = gitRun(repo, "log", "-1", "--format=%s", "refs/heads/"+lane.Branch)
-	lane.Ahead = commitsAhead(repo, base, lane.Branch)
-	if files, err := changedFiles(lane.Path); err == nil {
-		lane.Dirty = len(files)
-	}
-}
-
-// cutWorktree cuts a worktree at path. Worktrunk does the work when it is
-// installed, so its hooks and ignored-file copies run. The path override pins
-// the lane where worktreePath put it. Plain git is the fallback, and only when
-// wt is missing.
-func cutWorktree(repo, base, branch, path string, create bool) error {
-	if _, err := exec.LookPath("wt"); err == nil {
-		args := []string{
-			"--config-set", fmt.Sprintf("worktree-path=%q", path),
-			"-C", repo, "-y", "switch", "--no-cd", "--format", "json",
-		}
-		if create {
-			args = append(args, "--create", "--base", base)
-		}
-		args = append(args, branch)
-		var stderr strings.Builder
-		cmd := exec.Command("wt", args...)
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("wt switch %s: %s", branch, strings.TrimSpace(stderr.String()))
-		}
-	} else {
-		args := []string{"-C", repo, "worktree", "add"}
-		if create {
-			args = append(args, "-b", branch, path, base)
-		} else {
-			args = append(args, path, branch)
-		}
-		var stderr strings.Builder
-		cmd := exec.Command("git", args...)
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("git worktree add %s: %s", path, strings.TrimSpace(stderr.String()))
-		}
-	}
-	if _, err := os.Stat(path); err != nil {
-		return fmt.Errorf("worktree %s was not created: %w", path, err)
-	}
-	return nil
-}
-
-// worktreePath uses the project's worktree convention, ../<repo>.worktrees/<name>,
-// so dungeon's lanes sit where worktrunk puts every other worktree. A worktree
-// nested in its own repository confuses every tool that walks the tree.
-// This is the creation path, not proof of where an existing lane is. lanePath
-// asks worktrunk or git first, then falls back to this convention.
-func worktreePath(repo, encounter, minion string) string {
-	root := filepath.Base(repo) + ".worktrees"
-	return filepath.Join(filepath.Dir(repo), root, encounter+"-"+minion)
-}
-
 // ensureToken gives the run its own agent names on the first up. The state is
 // saved by the caller, so the token survives the spawn and every later command
 // reuses it.
-func ensureToken(ctx context.Context, h dm, st *State, minions []Minion, gen func() string) error {
+func ensureToken(ctx context.Context, h dm, st *plan.State, minions []plan.Minion, gen func() string) error {
 	if st.Token != "" {
 		return nil
 	}
@@ -168,7 +47,7 @@ func ensureToken(ctx context.Context, h dm, st *State, minions []Minion, gen fun
 	if legacyRunLive(st, agents, minions) {
 		return nil
 	}
-	token, err := pickToken(agents, minions, gen)
+	token, err := plan.PickToken(agents, minions, gen)
 	if err != nil {
 		return err
 	}
@@ -180,7 +59,7 @@ func ensureToken(ctx context.Context, h dm, st *State, minions []Minion, gen fun
 // agents it sees. The pane record is the proof: a live bare agent at the pane
 // this state recorded is this run's lane. Any other live bare agent is another
 // run's.
-func legacyRunLive(st *State, agents map[string]Agent, minions []Minion) bool {
+func legacyRunLive(st *plan.State, agents map[string]plan.Agent, minions []plan.Minion) bool {
 	for _, m := range minions {
 		pane := st.Minions[m.ID].Pane
 		if pane == "" {
@@ -197,8 +76,8 @@ func legacyRunLive(st *State, agents map[string]Agent, minions []Minion) bool {
 // what happened.
 type spawnInput struct {
 	planPath string
-	plan     Plan
-	state    *State
+	plan     plan.Plan
+	state    *plan.State
 	split    string
 	out      io.Writer
 }
@@ -206,7 +85,7 @@ type spawnInput struct {
 func spawnMinions(ctx context.Context, h dm, in spawnInput) (spawnResult, error) {
 	var res spawnResult
 	planPath, p, st := in.planPath, in.plan, in.state
-	if err := ensureToken(ctx, h, st, p.Minions, newToken); err != nil {
+	if err := ensureToken(ctx, h, st, p.Minions, plan.NewToken); err != nil {
 		return res, err
 	}
 	agents, err := h.Agents(ctx)
@@ -217,7 +96,7 @@ func spawnMinions(ctx context.Context, h dm, in spawnInput) (spawnResult, error)
 	if _, err := os.Stat(p.Repo); err != nil {
 		return res, fmt.Errorf("repo %s is not readable", p.Repo)
 	}
-	dir := encounterDir(planPath)
+	dir := plan.EncounterDir(planPath)
 	_, counts := countRoles(p.Minions)
 	// Tall and narrow beats short and wide, so panes grow sideways unless the
 	// plan says otherwise.
@@ -236,7 +115,7 @@ func spawnMinions(ctx context.Context, h dm, in spawnInput) (spawnResult, error)
 	// first use. The root pane takes the first minion's cwd, so a reviewer's tab
 	// opens where the reviewer must read. A resumed encounter reuses the
 	// workspace it finds.
-	tab := func(m Minion, cwd string) (*tabFor, error) {
+	tab := func(m plan.Minion, cwd string) (*tabFor, error) {
 		if t, ok := tabs[m.Role]; ok {
 			return t, nil
 		}
@@ -275,17 +154,17 @@ func spawnMinions(ctx context.Context, h dm, in spawnInput) (spawnResult, error)
 		// the base checkout. The accept command already runs in the same place.
 		// The worktree must exist before the pane opens, so a reviewer declared
 		// before its writer still gets a real cwd.
-		cwd := minionDir(p, m)
+		cwd := plan.MinionDir(p, m)
 		owner := ""
 		switch {
-		case writes(m.Role):
+		case plan.Writes(m.Role):
 			owner = m.ID
 		case m.Of != "":
 			owner = m.Of
 		}
 
 		if owner != "" {
-			lane, err := ensureWorktree(p.Repo, p.Base, p.Encounter, owner, cwd)
+			lane, err := plan.EnsureWorktree(p.Repo, p.Base, p.Encounter, owner, cwd)
 			if err != nil {
 				res.Failed = append(res.Failed, m.ID)
 				fmt.Fprintf(in.out, "%s: %v\n", m.ID, err)
@@ -341,7 +220,7 @@ func spawnMinions(ctx context.Context, h dm, in spawnInput) (spawnResult, error)
 func laneArgs(role, tools, sessionDir string) []string {
 	if tools == "" {
 		tools = "read,bash,edit,write"
-		if !writes(role) {
+		if !plan.Writes(role) {
 			tools = "read,bash"
 		}
 	}

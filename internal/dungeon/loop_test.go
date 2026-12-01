@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,26 +24,26 @@ loops:
      pass: "Merge verdict: PASS", paths: [a/**]}
 `
 
-func expanded(t *testing.T) Plan {
+func expanded(t *testing.T) plan.Plan {
 	t.Helper()
 	p := decodeOK(t, loopPlan)
-	if f := Validate(p); len(f) > 0 {
+	if f := plan.Validate(p); len(f) > 0 {
 		t.Fatalf("plan is not valid: %v", f)
 	}
-	e, f := ExpandLoops(p)
+	e, f := plan.ExpandLoops(p)
 	if len(f) > 0 {
 		t.Fatalf("expand: %v", f)
 	}
 	return e
 }
 
-func unitByID(p Plan, id string) (Unit, bool) {
+func unitByID(p plan.Plan, id string) (plan.Unit, bool) {
 	for _, u := range p.Units {
 		if u.ID == id {
 			return u, true
 		}
 	}
-	return Unit{}, false
+	return plan.Unit{}, false
 }
 
 func TestExpandLoops(t *testing.T) {
@@ -110,7 +111,7 @@ func TestExpandLoopsUsesCustomGoals(t *testing.T) {
 	src := strings.Replace(loopPlan, "pass: \"Merge verdict: PASS\"",
 		"pass: \"Merge verdict: PASS\", review_goal: Look hard., fix_goal: Fix hard.", 1)
 	p := decodeOK(t, src)
-	e, f := ExpandLoops(p)
+	e, f := plan.ExpandLoops(p)
 	if len(f) > 0 {
 		t.Fatalf("expand: %v", f)
 	}
@@ -126,7 +127,7 @@ func TestExpandLoopsUsesCustomGoals(t *testing.T) {
 
 func TestExpandLoopsIsIdempotent(t *testing.T) {
 	p := expanded(t)
-	again, f := ExpandLoops(p)
+	again, f := plan.ExpandLoops(p)
 	if len(f) > 0 {
 		t.Fatalf("second expand: %v", f)
 	}
@@ -148,8 +149,8 @@ func TestExpandLoopsReportsACollision(t *testing.T) {
     goal: Not the loop's unit.
 `, 1)
 	p := decodeOK(t, src)
-	_, f := ExpandLoops(p)
-	wantCodes(t, f, EDuplicateID)
+	_, f := plan.ExpandLoops(p)
+	wantCodes(t, f, plan.EDuplicateID)
 }
 
 func TestLoadPlanExpandsLoops(t *testing.T) {
@@ -158,7 +159,7 @@ func TestLoadPlanExpandsLoops(t *testing.T) {
 	if err := os.WriteFile(path, []byte(loopPlan), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p, f, err := loadPlan(path)
+	p, f, err := plan.LoadPlan(path)
 	if err != nil || len(f) > 0 {
 		t.Fatalf("loadPlan: %v %v", f, err)
 	}
@@ -171,13 +172,13 @@ func TestLoadPlanExpandsLoops(t *testing.T) {
 
 func TestStopLoopAfterCancelsLaterRounds(t *testing.T) {
 	p := expanded(t)
-	st := &State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	for _, u := range p.Units {
 		st.SetUnit(u.ID, "planned", "")
 	}
 	st.SetUnit("polish-review-1", "done", "verdict")
 
-	StopLoopAfter(p, st, "polish-review-1")
+	plan.StopLoopAfter(p, st, "polish-review-1")
 
 	for _, u := range p.Units {
 		got := st.UnitStatus(u.ID)
@@ -199,12 +200,12 @@ func TestStopLoopAfterCancelsLaterRounds(t *testing.T) {
 
 func TestStopLoopAfterIgnoresNonReviewUnits(t *testing.T) {
 	p := expanded(t)
-	st := &State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	for _, u := range p.Units {
 		st.SetUnit(u.ID, "planned", "")
 	}
-	StopLoopAfter(p, st, "polish-fix-1")
-	StopLoopAfter(p, st, "A")
+	plan.StopLoopAfter(p, st, "polish-fix-1")
+	plan.StopLoopAfter(p, st, "A")
 	for _, id := range []string{"polish-review-2", "polish-fix-2", "polish-review-3"} {
 		if got := st.UnitStatus(id); got != "planned" {
 			t.Fatalf("%s is %q, a non-review unit must cancel nothing", id, got)
@@ -235,7 +236,7 @@ func TestReviewOutcomeDrivesTheLoop(t *testing.T) {
 			if err := os.WriteFile(reportPath(planPath, "polish-review-1"), []byte(tc.report), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			st := &State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+			st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 			for _, u := range p.Units {
 				st.SetUnit(u.ID, "planned", "")
 			}
@@ -271,7 +272,7 @@ func TestReviewOutcomeDrivesTheLoop(t *testing.T) {
 // plain unproven dep does not.
 func TestProvisionalReadiness(t *testing.T) {
 	p := expanded(t)
-	st := &State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	for _, u := range p.Units {
 		st.SetUnit(u.ID, "planned", "")
 	}
@@ -346,10 +347,10 @@ func TestExpandLoopsTagsGeneratedUnits(t *testing.T) {
 func TestLoopDepsReachTheFirstReview(t *testing.T) {
 	src := strings.Replace(loopPlan, "paths: [a/**]}", "paths: [a/**], deps: [A]}", 1)
 	p := decodeOK(t, src)
-	if f := Validate(p); len(f) > 0 {
+	if f := plan.Validate(p); len(f) > 0 {
 		t.Fatalf("plan is not valid: %v", f)
 	}
-	e, f := ExpandLoops(p)
+	e, f := plan.ExpandLoops(p)
 	if len(f) > 0 {
 		t.Fatalf("expand: %v", f)
 	}
@@ -367,8 +368,8 @@ func TestLoopDepsReachTheFirstReview(t *testing.T) {
 func TestLoopDepsMustNameADeclaredUnit(t *testing.T) {
 	src := strings.Replace(loopPlan, "paths: [a/**]}", "paths: [a/**], deps: [nope]}", 1)
 	p := decodeOK(t, src)
-	f := Validate(p)
-	wantCodes(t, f, EMissingDep)
+	f := plan.Validate(p)
+	wantCodes(t, f, plan.EMissingDep)
 	if f[0].Path != "loops[0].deps[0]" {
 		t.Fatalf("finding at %q, want loops[0].deps[0]", f[0].Path)
 	}
@@ -376,6 +377,6 @@ func TestLoopDepsMustNameADeclaredUnit(t *testing.T) {
 
 func TestGeneratedTagsAreNotPlanFields(t *testing.T) {
 	src := strings.Replace(loopPlan, "    goal: Do A.\n", "    loop: polish\n    goal: Do A.\n", 1)
-	_, f := Decode([]byte(src))
-	wantCodes(t, f, EParse)
+	_, f := plan.Decode([]byte(src))
+	wantCodes(t, f, plan.EParse)
 }

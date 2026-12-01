@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -65,21 +66,21 @@ func TestFleetActionKeysDoNotCollideWithMotion(t *testing.T) {
 func fleetSplitFixture(t *testing.T) fleetViewModel {
 	t.Helper()
 	planPath := writePlan(t, statusPlan)
-	if err := SaveState(StatePath(planPath), State{
+	if err := plan.SaveState(plan.StatePath(planPath), plan.State{
 		Encounter: "st",
-		Units:     map[string]UnitState{},
-		Minions:   map[string]MinionState{},
+		Units:     map[string]plan.UnitState{},
+		Minions:   map[string]plan.MinionState{},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	model := FleetModel{
-		Encounters: []FleetEncounter{{Name: "st", Path: planPath, LastTouch: now}},
-		Rows: []FleetRow{
+	model := plan.FleetModel{
+		Encounters: []plan.FleetEncounter{{Name: "st", Path: planPath, LastTouch: now}},
+		Rows: []plan.FleetRow{
 			{Encounter: "st", ID: "A", Minion: "w1", Role: "worker", Status: "working", Pane: "%1", LastTouch: now},
 			{Encounter: "st", ID: "B", Minion: "w1", Role: "worker", Status: "ready", LastTouch: now},
 		},
-		Sources: FleetSources{Worktrunk: FleetSource{Available: true}, Hunk: FleetSource{Available: true}},
+		Sources: plan.FleetSources{Worktrunk: plan.FleetSource{Available: true}, Hunk: plan.FleetSource{Available: true}},
 	}
 	m := newFleetViewModel(time.Second, "no-such-mux")
 	m.width, m.height = 120, 40
@@ -136,10 +137,10 @@ func TestFleetEnterOpensAPlanWithoutState(t *testing.T) {
 	planPath := writePlan(t, statusPlan)
 	m := newFleetViewModel(time.Second, "no-such-mux")
 	m.width, m.height = 120, 40
-	m.model = FleetModel{
-		Encounters: []FleetEncounter{{Name: "st", Path: planPath, LastTouch: time.Now()}},
-		Rows:       []FleetRow{{Encounter: "st", ID: "A", Status: "planned"}},
-		Sources:    FleetSources{Worktrunk: FleetSource{Available: true}, Hunk: FleetSource{Available: true}},
+	m.model = plan.FleetModel{
+		Encounters: []plan.FleetEncounter{{Name: "st", Path: planPath, LastTouch: time.Now()}},
+		Rows:       []plan.FleetRow{{Encounter: "st", ID: "A", Status: "planned"}},
+		Sources:    plan.FleetSources{Worktrunk: plan.FleetSource{Available: true}, Hunk: plan.FleetSource{Available: true}},
 	}
 	m.rebuildOrder(fleetRowKey(m.model.Rows[0]))
 	cmd := m.key("enter")
@@ -202,7 +203,7 @@ func TestFleetSplitTabAndEsc(t *testing.T) {
 func TestFleetEnterOnAnUnreadablePlanSaysWhy(t *testing.T) {
 	m := newFleetViewModel(time.Second, "")
 	m.width, m.height = 120, 30
-	m.model = FleetModel{Encounters: []FleetEncounter{{
+	m.model = plan.FleetModel{Encounters: []plan.FleetEncounter{{
 		Name:      "broken",
 		Path:      filepath.Join(t.TempDir(), ".dungeon", "broken", "plan.yaml"),
 		LastTouch: time.Now(),

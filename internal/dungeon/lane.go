@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"errors"
 	"time"
 )
@@ -48,7 +49,7 @@ func stopPinned(ctx context.Context, h dm, agent string) error {
 // verifyDown re-reads the fleet before down reports. A lane that ignores the
 // interrupt is still running, and counting it as stopped would be the kind of
 // claim this tool refuses everywhere else.
-func verifyDown(ctx context.Context, h dm, st *State, stopped, refused []string) ([]string, []string) {
+func verifyDown(ctx context.Context, h dm, st *plan.State, stopped, refused []string) ([]string, []string) {
 	time.Sleep(500 * time.Millisecond)
 	after, err := h.Agents(ctx)
 	if err != nil {

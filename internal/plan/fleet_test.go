@@ -1,4 +1,4 @@
-package dungeon
+package plan
 
 import (
 	"context"
@@ -253,7 +253,7 @@ func TestFleetModelCachesWorktrunkForAFewSeconds(t *testing.T) {
 		t.Fatalf("wt called %d times inside the cache window, want 1", wtCalls)
 	}
 
-	now = base.Add(fleetWTCacheTTL)
+	now = base.Add(FleetWTCacheTTL)
 	BuildFleetModel(context.Background(), opts)
 	if wtCalls != 2 {
 		t.Fatalf("wt called %d times after the cache expired, want 2", wtCalls)
@@ -417,7 +417,21 @@ func TestFleetModelReadsTheExpandedLoopUnits(t *testing.T) {
 	if got["pass-review-1"] != "failed" {
 		t.Fatalf("a failed review must keep its status, got %q", got["pass-review-1"])
 	}
-	if !fleetEncounterLive(model, "looped") {
+	// The view asks whether the encounter is still live from its sections; the
+	// model answers it directly: a row in play is working, blocked or ready.
+	live := false
+	for _, row := range model.Rows {
+		if row.Encounter != "looped" {
+			continue
+		}
+		// Everything that is not settled or failed is in play.
+		switch row.Status {
+		case "done", "canceled", "failed":
+		default:
+			live = true
+		}
+	}
+	if !live {
 		t.Fatal("a loop with unjudged rounds is live, not settled")
 	}
 }

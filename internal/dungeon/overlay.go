@@ -1,11 +1,11 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -37,7 +37,7 @@ type artifact struct {
 // artifacts resolves the files a unit keeps: the ones attached by hand, then the
 // brief and report a dispatch writes under the encounter directory, which is
 // the plan's own .dungeon/ so they live as long as the plan does.
-func (m viewModel) artifacts(u UnitRow) []artifact {
+func (m viewModel) artifacts(u plan.UnitRow) []artifact {
 	var out []artifact
 	seen := map[string]bool{}
 
@@ -104,14 +104,14 @@ func (m viewModel) detailOverlay() string {
 			deps += " (" + u.Agent + ")"
 		}
 	}
-	b.WriteString(dimStyle.Render(truncate(deps, inner)) + "\n")
+	b.WriteString(dimStyle.Render(plan.Truncate(deps, inner)) + "\n")
 	if u.Note != "" {
 		b.WriteString(wrap("note: "+u.Note, inner) + "\n")
 	}
 
 	files := m.artifacts(u)
 	if u.Link != "" {
-		b.WriteString("\n" + sectionStyle.Render("LINK") + "\n" + truncate(u.Link, inner) + "\n")
+		b.WriteString("\n" + sectionStyle.Render("LINK") + "\n" + plan.Truncate(u.Link, inner) + "\n")
 	}
 	b.WriteString("\n" + sectionStyle.Render(fmt.Sprintf("FILES %d", len(files))) + "\n")
 	for i, a := range files {
@@ -122,11 +122,11 @@ func (m viewModel) detailOverlay() string {
 		line := fmt.Sprintf("%s %s", mark, a.Label)
 		meta := a.Err
 		if meta == "" {
-			meta = fmt.Sprintf("%s  %s", humanSize(a.Size), age(a.Mod.UTC().Format(time.RFC3339)))
+			meta = fmt.Sprintf("%s  %s", humanSize(a.Size), plan.Age(a.Mod.UTC().Format(time.RFC3339)))
 		}
 		line += "  " + dimStyle.Render(meta)
 		if i == m.artIdx {
-			line = selectedStyle.Render(truncate(fmt.Sprintf("%s %s  %s", mark, a.Label, meta), inner))
+			line = selectedStyle.Render(plan.Truncate(fmt.Sprintf("%s %s  %s", mark, a.Label, meta), inner))
 		}
 		b.WriteString(line + "\n")
 	}
@@ -542,7 +542,7 @@ func (m *viewModel) handleOverlayKey(key string) bool {
 	return false
 }
 
-func (m viewModel) mustSelected() UnitRow {
+func (m viewModel) mustSelected() plan.UnitRow {
 	u, _ := m.cardRow()
 	return u
 }
@@ -563,37 +563,15 @@ func (m *viewModel) closeCard() {
 type loopRoundRow struct {
 	Round     int
 	Final     bool
-	Review    UnitRow
-	Fix       UnitRow
+	Review    plan.UnitRow
+	Fix       plan.UnitRow
 	hasReview bool
 	hasFix    bool
 }
 
-// loopChildKind reads the kind and round back out of a generated unit id. The
-// loop row names the loop, so the suffix carries the rest.
-func loopChildKind(loopID, unitID string) (string, int, bool) {
-	rest := strings.TrimPrefix(unitID, loopID+"-")
-	if rest == unitID {
-		return "", 0, false
-	}
-	i := strings.LastIndex(rest, "-")
-	if i < 0 {
-		return "", 0, false
-	}
-	kind := rest[:i]
-	if kind != "review" && kind != "fix" {
-		return "", 0, false
-	}
-	round, err := strconv.Atoi(rest[i+1:])
-	if err != nil {
-		return "", 0, false
-	}
-	return kind, round, true
-}
-
 // loopRounds is one row per round, plus the final review when the loop has
 // generated units. A loop with no generated units has no timeline rows.
-func (m viewModel) loopRounds(l LoopRow) []loopRoundRow {
+func (m viewModel) loopRounds(l plan.LoopRow) []loopRoundRow {
 	if len(l.Units) == 0 || l.Rounds < 1 {
 		return nil
 	}
@@ -603,7 +581,7 @@ func (m viewModel) loopRounds(l LoopRow) []loopRoundRow {
 	}
 	var final *loopRoundRow
 	for _, id := range l.Units {
-		kind, round, ok := loopChildKind(l.ID, id)
+		kind, round, ok := plan.LoopChildKind(l.ID, id)
 		if !ok {
 			continue
 		}
@@ -631,7 +609,7 @@ func (m viewModel) loopRounds(l LoopRow) []loopRoundRow {
 	return rows
 }
 
-func (m viewModel) selectedLoop() *LoopRow {
+func (m viewModel) selectedLoop() *plan.LoopRow {
 	return m.snapLoop(m.selectedID())
 }
 
@@ -644,7 +622,7 @@ func (m viewModel) selectedLoopRounds() []loopRoundRow {
 }
 
 // currentRoundIndex opens the timeline on the loop's current round.
-func (m viewModel) currentRoundIndex(l LoopRow) int {
+func (m viewModel) currentRoundIndex(l plan.LoopRow) int {
 	rows := m.loopRounds(l)
 	if len(rows) == 0 {
 		return 0
@@ -659,8 +637,8 @@ func (m viewModel) currentRoundIndex(l LoopRow) int {
 
 // roundPick is the unit a round's card and lane mean: the live one when there
 // is one, else the review that judges the round.
-func (m viewModel) roundPick(r loopRoundRow) (UnitRow, bool) {
-	candidates := make([]UnitRow, 0, 2)
+func (m viewModel) roundPick(r loopRoundRow) (plan.UnitRow, bool) {
+	candidates := make([]plan.UnitRow, 0, 2)
 	if r.hasReview {
 		candidates = append(candidates, r.Review)
 	}
@@ -668,7 +646,7 @@ func (m viewModel) roundPick(r loopRoundRow) (UnitRow, bool) {
 		candidates = append(candidates, r.Fix)
 	}
 	if len(candidates) == 0 {
-		return UnitRow{}, false
+		return plan.UnitRow{}, false
 	}
 	for _, working := range []bool{true, false} {
 		for _, u := range candidates {
@@ -685,18 +663,18 @@ func (m viewModel) roundPick(r loopRoundRow) (UnitRow, bool) {
 	return candidates[0], true
 }
 
-func (m viewModel) roundUnit() (UnitRow, bool) {
+func (m viewModel) roundUnit() (plan.UnitRow, bool) {
 	rows := m.selectedLoopRounds()
 	if m.roundIdx < 0 || m.roundIdx >= len(rows) {
-		return UnitRow{}, false
+		return plan.UnitRow{}, false
 	}
 	return m.roundPick(rows[m.roundIdx])
 }
 
 // liveLoopUnit is the loop's live lane, used when space f is pressed on the
 // summary row itself.
-func (m viewModel) liveLoopUnit(l LoopRow) (UnitRow, bool) {
-	var any UnitRow
+func (m viewModel) liveLoopUnit(l plan.LoopRow) (plan.UnitRow, bool) {
+	var any plan.UnitRow
 	for _, id := range l.Units {
 		u := m.unitByID(id)
 		if u.ID == "" {
@@ -771,7 +749,7 @@ func (m viewModel) loopOverlay() string {
 		if r.hasFix {
 			fix = r.Fix.Status
 		}
-		line := truncate(fmt.Sprintf("%s%s  review %-9s  fix %-9s", mark, pad(label, 7), review, fix), inner)
+		line := plan.Truncate(fmt.Sprintf("%s%s  review %-9s  fix %-9s", mark, plan.Pad(label, 7), review, fix), inner)
 		if i == m.roundIdx {
 			b.WriteString(selectedStyle.Render(line) + "\n")
 		} else {

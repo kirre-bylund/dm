@@ -1,4 +1,4 @@
-package dungeon
+package plan
 
 import (
 	"os"
@@ -28,7 +28,7 @@ func TestDefaultPlanIsSearchedUpwards(t *testing.T) {
 	if err := os.Chdir(deep); err != nil {
 		t.Fatal(err)
 	}
-	if got := defaultPlan(); got != plan {
+	if got := DefaultPlan(); got != plan {
 		t.Fatalf("got %q, want %q", got, plan)
 	}
 }
@@ -42,7 +42,7 @@ func TestDefaultPlanFallsBackWhenThereIsNone(t *testing.T) {
 	}
 	// /tmp has no ancestor plan in a normal checkout, but the fallback must still
 	// be the relative default rather than an error.
-	if got := defaultPlan(); got == "" {
+	if got := DefaultPlan(); got == "" {
 		t.Fatal("want a path, got empty")
 	}
 }
@@ -62,8 +62,8 @@ func TestChangedFileUnderTheEncounterIsNotOutside(t *testing.T) {
 	}
 
 	p := Plan{Encounter: "enc", Repo: repo}
-	wt := worktreePath(repo, p.Encounter, "w1")
-	if err := ensureIntegrationWorktree(repo, "main", wt, "enc/w1"); err != nil {
+	wt := WorktreePath(repo, p.Encounter, "w1")
+	if err := EnsureIntegrationWorktree(repo, "main", wt, "enc/w1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(wt, ".dungeon", "shots"), 0o755); err != nil {
@@ -78,8 +78,7 @@ func TestChangedFileUnderTheEncounterIsNotOutside(t *testing.T) {
 
 	st, _ := LoadState(filepath.Join(enc, ".dungeon", "state.json"))
 	u := Unit{ID: "A", Paths: []string{"src/**"}}
-	o := dispatchOpts{planPath: planPath}
-	if blocked, _ := blockedByWorktree(o, p, &st, u, Minion{ID: "w1", Role: RoleWorker}); !blocked {
+	if blocked, _ := BlockedByWorktree(planPath, p, &st, u, Minion{ID: "w1", Role: RoleWorker}); !blocked {
 		t.Fatal("want the outside change to block")
 	}
 	if got := st.Units["A"].Note; strings.Contains(got, "a.png") || strings.Contains(got, ".dungeon") {
@@ -164,7 +163,7 @@ func TestChangedFilesReportsEveryModifiedFile(t *testing.T) {
 		}
 	}
 
-	got, err := changedFiles(repo)
+	got, err := ChangedFiles(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +189,7 @@ func TestChangedFilesFirstOwnedSecondOutside(t *testing.T) {
 		}
 	}
 
-	got, err := changedFiles(repo)
+	got, err := ChangedFiles(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +218,7 @@ func TestChangedFilesRenameTakesDestination(t *testing.T) {
 		t.Fatalf("git mv: %v\n%s", err, out)
 	}
 
-	got, err := changedFiles(repo)
+	got, err := ChangedFiles(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,8 +243,8 @@ func TestUntrackedDirectoryIsMatchedFileByFile(t *testing.T) {
 	}
 
 	p := Plan{Encounter: "enc", Repo: repo}
-	wt := worktreePath(repo, p.Encounter, "w1")
-	if err := ensureIntegrationWorktree(repo, "main", wt, "enc/w1"); err != nil {
+	wt := WorktreePath(repo, p.Encounter, "w1")
+	if err := EnsureIntegrationWorktree(repo, "main", wt, "enc/w1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(wt, "cmd", "tool"), 0o755); err != nil {
@@ -257,8 +256,7 @@ func TestUntrackedDirectoryIsMatchedFileByFile(t *testing.T) {
 
 	st, _ := LoadState(filepath.Join(enc, ".dungeon", "state.json"))
 	u := Unit{ID: "A", Paths: []string{"cmd/**"}}
-	o := dispatchOpts{planPath: planPath}
-	if blocked, note := blockedByWorktree(o, p, &st, u, Minion{ID: "w1", Role: RoleWorker}); blocked {
+	if blocked, note := BlockedByWorktree(planPath, p, &st, u, Minion{ID: "w1", Role: RoleWorker}); blocked {
 		t.Fatalf("work inside cmd/** blocked: %q", note)
 	}
 }
@@ -278,11 +276,11 @@ func TestCommittedWorkOutsideThePathsBlocks(t *testing.T) {
 	}
 
 	p := Plan{Encounter: "enc", Repo: repo}
-	wt := worktreePath(repo, p.Encounter, "w1")
-	if err := ensureIntegrationWorktree(repo, "main", wt, "enc/w1"); err != nil {
+	wt := WorktreePath(repo, p.Encounter, "w1")
+	if err := EnsureIntegrationWorktree(repo, "main", wt, "enc/w1"); err != nil {
 		t.Fatal(err)
 	}
-	head, err := gitRun(wt, "rev-parse", "HEAD")
+	head, err := GitRun(wt, "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,12 +290,11 @@ func TestCommittedWorkOutsideThePathsBlocks(t *testing.T) {
 	commitAll(t, wt, "lane wanders")
 
 	u := Unit{ID: "A", Paths: []string{"src/**"}}
-	o := dispatchOpts{planPath: planPath}
 	m := Minion{ID: "w1", Role: RoleWorker}
 
 	guarded, _ := LoadState(filepath.Join(enc, ".dungeon", "state.json"))
 	guarded.RecordLaneHead("A", head)
-	blocked, _ := blockedByWorktree(o, p, &guarded, u, m)
+	blocked, _ := BlockedByWorktree(planPath, p, &guarded, u, m)
 	if !blocked {
 		t.Fatal("a commit outside the paths must block")
 	}
@@ -312,7 +309,7 @@ func TestCommittedWorkOutsideThePathsBlocks(t *testing.T) {
 	// The guard is not retroactive: a state with no recorded head reads git
 	// status alone, as it did before, so the same commit goes unseen.
 	legacy, _ := LoadState(filepath.Join(enc, ".dungeon", "state.json"))
-	if blocked, note := blockedByWorktree(o, p, &legacy, u, m); blocked {
+	if blocked, note := BlockedByWorktree(planPath, p, &legacy, u, m); blocked {
 		t.Fatalf("a state with no recorded head blocked: %q", note)
 	}
 }
@@ -331,11 +328,11 @@ func TestCommittedThenModifiedFileIsNamedOnce(t *testing.T) {
 	}
 
 	p := Plan{Encounter: "enc", Repo: repo}
-	wt := worktreePath(repo, p.Encounter, "w1")
-	if err := ensureIntegrationWorktree(repo, "main", wt, "enc/w1"); err != nil {
+	wt := WorktreePath(repo, p.Encounter, "w1")
+	if err := EnsureIntegrationWorktree(repo, "main", wt, "enc/w1"); err != nil {
 		t.Fatal(err)
 	}
-	head, err := gitRun(wt, "rev-parse", "HEAD")
+	head, err := GitRun(wt, "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +347,7 @@ func TestCommittedThenModifiedFileIsNamedOnce(t *testing.T) {
 	st, _ := LoadState(filepath.Join(enc, ".dungeon", "state.json"))
 	st.RecordLaneHead("A", head)
 	u := Unit{ID: "A", Paths: []string{"src/**"}}
-	if blocked, _ := blockedByWorktree(dispatchOpts{planPath: planPath}, p, &st, u, Minion{ID: "w1", Role: RoleWorker}); !blocked {
+	if blocked, _ := BlockedByWorktree(planPath, p, &st, u, Minion{ID: "w1", Role: RoleWorker}); !blocked {
 		t.Fatal("want the outside change to block")
 	}
 	note := st.Units["A"].Note
@@ -369,7 +366,7 @@ func TestChangedSinceSeesBothSidesOfARename(t *testing.T) {
 		t.Fatal(err)
 	}
 	commitAll(t, repo, "dep work")
-	head, err := gitRun(repo, "rev-parse", "HEAD")
+	head, err := GitRun(repo, "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +396,7 @@ func TestChangedSinceSeesBothSidesOfARename(t *testing.T) {
 // paths, so the uncommitted list is what makes it count.
 func TestChangedSinceCountsAnUntrackedFile(t *testing.T) {
 	repo := gitRepo(t)
-	head, err := gitRun(repo, "rev-parse", "HEAD")
+	head, err := GitRun(repo, "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,5 +483,47 @@ func TestBlindStateAllowsTheDungeonRepo(t *testing.T) {
 	}
 	if note != "" {
 		t.Fatalf("note %q, want none on the dungeon repo", note)
+	}
+}
+
+// gitRepo builds a real repository, so the path checks meet git rather than a
+// mock. The dungeon tests keep their own copy: a fixture may not cross the
+// package line.
+func gitRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", ".")
+	run("commit", "-q", "-m", "root")
+	return dir
+}
+
+// commitIn writes a file and commits it in dir, with the test identity the
+// whole suite uses.
+func commitIn(t *testing.T, dir, file, content, msg string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", file}, {"commit", "-q", "-m", msg}} {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
 	}
 }

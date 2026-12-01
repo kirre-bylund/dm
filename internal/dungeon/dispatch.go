@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"errors"
 	"fmt"
 	"io"
@@ -37,11 +38,11 @@ type dispatchOpts struct {
 
 // guardPlan refuses a plan edited after dispatch. The hash records what the
 // lanes were told; --force accepts the edit and records the new hash.
-func (o dispatchOpts) guardPlan(st *State, stderr io.Writer) int {
+func (o dispatchOpts) guardPlan(st *plan.State, stderr io.Writer) int {
 	if st.PlanHash == "" {
 		return 0
 	}
-	h, err := PlanHash(o.planPath)
+	h, err := plan.PlanHash(o.planPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
@@ -51,23 +52,16 @@ func (o dispatchOpts) guardPlan(st *State, stderr io.Writer) int {
 	}
 	if !o.force {
 		fmt.Fprintf(stderr, "dungeon: plan changed since dispatch (%s, dispatched %s)\n",
-			shortHash(h), shortHash(st.PlanHash))
+			plan.ShortHash(h), plan.ShortHash(st.PlanHash))
 		fmt.Fprintln(stderr, "dungeon: re-run dungeon up, or pass --force to accept the edit")
 		return 1
 	}
 	st.PlanHash = h
-	if err := SaveState(o.statePath, *st); err != nil {
+	if err := plan.SaveState(o.statePath, *st); err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
 	return 0
-}
-
-func shortHash(h string) string {
-	if len(h) > 12 {
-		return h[:12]
-	}
-	return h
 }
 
 type digest struct {
@@ -88,10 +82,10 @@ type digest struct {
 // the parent asks for a plan change instead of narrating a stalled watch. A
 // loop fix settles unproven on purpose: the review after it is the judge, so it
 // never gets a hint.
-func planFixes(p Plan, st *State, d digest) []string {
+func planFixes(p plan.Plan, st *plan.State, d digest) []string {
 	var out []string
 	for _, id := range d.Unproven {
-		u, ok := findUnit(p, id)
+		u, ok := plan.FindUnit(p, id)
 		if !ok || u.Provisional || u.Loop != "" {
 			continue
 		}
@@ -136,11 +130,11 @@ func (d digest) String() string {
 }
 
 func briefPath(planPath, unit string) string {
-	return filepath.Join(encounterDir(planPath), "briefs", unit+".md")
+	return filepath.Join(plan.EncounterDir(planPath), "briefs", unit+".md")
 }
 
 func reportPath(planPath, unit string) string {
-	return filepath.Join(encounterDir(planPath), "reports", unit+".md")
+	return filepath.Join(plan.EncounterDir(planPath), "reports", unit+".md")
 }
 
 // laneBoxKey is the session box key for one lane. It carries the encounter, so
@@ -150,61 +144,18 @@ func laneBoxKey(encounter, minion string) string {
 	return "lane/" + encounter + "/" + minion
 }
 
-// minionDir is where a minion reads and runs its accept command. A writer
-// works in its own worktree. A staff minion paired with a writer reads the
-// writer's worktree, so a reviewer sees the branch it reviews. Staff with no
-// pair reads the base checkout.
-func minionDir(p Plan, m Minion) string {
-	if writes(m.Role) {
-		return lanePath(p, m.ID)
-	}
-	if m.Of != "" {
-		return lanePath(p, m.Of)
-	}
-	return p.Repo
-}
-
-// lanePath is where a lane actually is. A worktree that moved after it was cut
-// is still the lane, so ask worktrunk or git before falling back to the path
-// dungeon would create.
-func lanePath(p Plan, minion string) string {
-	branch := p.Encounter + "/" + minion
-	if path, ok := resolveWorktreePath(p.Repo, branch); ok {
-		return path
-	}
-	return worktreePath(p.Repo, p.Encounter, minion)
-}
-
-// depReport is one dep's report, named by unit so the lane knows which report
-// answers which dependency. A cross-plan dep also says the ref and commit it
-// landed on: that report is the contract the lane reads.
-type depReport struct {
-	ID   string
-	Path string
-	Note string
-}
-
-// depLabels is every dep as one token, for a brief line or a status row.
-func depLabels(deps []Dep) []string {
-	out := make([]string, len(deps))
-	for i, d := range deps {
-		out[i] = d.String()
-	}
-	return out
-}
-
 // briefData is everything a brief says. It is grouped so the callers pass one
 // value instead of a row of positions.
 type briefData struct {
-	minion     Minion
-	unit       Unit
+	minion     plan.Minion
+	unit       plan.Unit
 	dir        string
 	report     string
-	depReports []depReport
+	depReports []plan.DepReport
 	ping       string
 	pingNote   string
 	base       string
-	lane       MinionState
+	lane       plan.MinionState
 }
 
 // briefText is the whole contract the lane gets. It names what to do, what it
@@ -239,7 +190,7 @@ func briefText(d briefData) string {
 		}
 	}
 	if len(u.Deps) > 0 {
-		fmt.Fprintf(&b, "deps that landed: %s\n", strings.Join(depLabels(u.Deps), " "))
+		fmt.Fprintf(&b, "deps that landed: %s\n", strings.Join(plan.DepLabels(u.Deps), " "))
 	}
 	if len(d.depReports) > 0 {
 		b.WriteString("\n## reports from deps\n\n")
@@ -294,10 +245,10 @@ what is missing. A command you ran is evidence; a summary is not.
 // briefInput is one brief to write: which encounter, which lane, which run.
 type briefInput struct {
 	opts   dispatchOpts
-	plan   Plan
-	minion Minion
-	unit   Unit
-	state  *State
+	plan   plan.Plan
+	minion plan.Minion
+	unit   plan.Unit
+	state  *plan.State
 }
 
 func writeBrief(h dm, in briefInput) (string, error) {
@@ -312,23 +263,23 @@ func writeBrief(h dm, in briefInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	depReports := make([]depReport, 0, len(u.Deps))
+	depReports := make([]plan.DepReport, 0, len(u.Deps))
 	for _, dep := range u.Deps {
 		planPath, note := o.planPath, ""
 		if !dep.Local() {
-			planPath = resolveDepPlan(o.planPath, dep)
+			planPath = plan.ResolveDepPlan(o.planPath, dep)
 			note = landedNote(planPath, dep.Unit)
 		}
 		abs, err := filepath.Abs(reportPath(planPath, dep.Unit))
 		if err != nil {
 			return "", err
 		}
-		depReports = append(depReports, depReport{ID: dep.String(), Path: abs, Note: note})
+		depReports = append(depReports, plan.DepReport{ID: dep.String(), Path: abs, Note: note})
 	}
-	lane := MinionState{}
+	lane := plan.MinionState{}
 	if st != nil {
 		switch {
-		case writes(m.Role):
+		case plan.Writes(m.Role):
 			lane = st.Minions[m.ID]
 		case m.Of != "":
 			lane = st.Minions[m.Of]
@@ -344,7 +295,7 @@ func writeBrief(h dm, in briefInput) (string, error) {
 	text := briefText(briefData{
 		minion:     m,
 		unit:       u,
-		dir:        minionDir(p, m),
+		dir:        plan.MinionDir(p, m),
 		report:     absReport,
 		depReports: depReports,
 		ping:       ping,
@@ -358,7 +309,7 @@ func writeBrief(h dm, in briefInput) (string, error) {
 	return path, nil
 }
 
-func dispatchUnit(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State, u Unit, m Minion) error {
+func dispatchUnit(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.State, u plan.Unit, m plan.Minion) error {
 	brief, err := writeBrief(h, briefInput{opts: o, plan: p, minion: m, unit: u, state: st})
 	if err != nil {
 		return err
@@ -384,24 +335,24 @@ func dispatchUnit(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State, 
 		// guard counts this unit's changes from there, so a lane that commits
 		// its own work is still checked. The first head is kept: work a lane did
 		// between two dispatches is still the unit's work.
-		st.RecordLaneHead(u.ID, laneHead(p, m))
+		st.RecordLaneHead(u.ID, plan.LaneHead(p, m))
 		if err := st.SetUnit(u.ID, "working", "brief "+brief); err != nil {
 			return err
 		}
 	}
 	st.SetPromptPending(u.ID, true)
-	if err := SaveState(o.statePath, *st); err != nil {
+	if err := plan.SaveState(o.statePath, *st); err != nil {
 		return err
 	}
 	if err := h.Prompt(ctx, st.AgentName(m.ID), text); err != nil {
 		return err
 	}
 	st.SetPromptPending(u.ID, false)
-	return SaveState(o.statePath, *st)
+	return plan.SaveState(o.statePath, *st)
 }
 
 // settle runs the acceptance command. It is the only path to done.
-func settle(ctx context.Context, o dispatchOpts, p Plan, st *State, u Unit, m Minion) string {
+func settle(ctx context.Context, o dispatchOpts, p plan.Plan, st *plan.State, u plan.Unit, m plan.Minion) string {
 	report := reportPath(o.planPath, u.ID)
 	if _, err := os.Stat(report); err != nil {
 		st.SetUnit(u.ID, "blocked", "settled with no report at "+report)
@@ -409,7 +360,7 @@ func settle(ctx context.Context, o dispatchOpts, p Plan, st *State, u Unit, m Mi
 	}
 	// Dungeon commits the lane's work on the lane branch before the accept runs.
 	// A change outside the unit's paths still blocks the unit and names the files.
-	blocked, laneNote := blockedByWorktree(o, p, st, u, m)
+	blocked, laneNote := plan.BlockedByWorktree(o.planPath, p, st, u, m)
 	if blocked {
 		return "blocked"
 	}
@@ -422,7 +373,7 @@ func settle(ctx context.Context, o dispatchOpts, p Plan, st *State, u Unit, m Mi
 	}
 	cmdCtx, cancel := acceptContext(ctx, o)
 	defer cancel()
-	out, err := acceptCommand(cmdCtx, minionDir(p, m), u.Accept)
+	out, err := acceptCommand(cmdCtx, plan.MinionDir(p, m), u.Accept)
 	receipt := lastLine(string(out))
 	if err != nil {
 		if acceptCutShort(cmdCtx, o) {
@@ -504,7 +455,7 @@ func acceptCutShort(cmdCtx context.Context, o dispatchOpts) bool {
 // settleVerdict proves a reviewer unit by its report, not by a shell command.
 // Any report line whose trimmed text equals the wanted verdict proves it. A
 // report without that line rejects the unit and names what it saw instead.
-func settleVerdict(st *State, u Unit, report string) string {
+func settleVerdict(st *plan.State, u plan.Unit, report string) string {
 	raw, err := os.ReadFile(report)
 	if err != nil {
 		st.SetUnit(u.ID, "blocked", "settled with no readable report at "+report)
@@ -535,7 +486,7 @@ func lastLine(s string) string {
 	if line == "" {
 		line = "no output"
 	}
-	return truncate(line, 120)
+	return plan.Truncate(line, 120)
 }
 
 // reconcile looks at every working unit and settles the ones whose lane has
@@ -548,7 +499,7 @@ func lastLine(s string) string {
 // being settled or left alone: the paste may never have landed, and a lane that
 // was never told to work cannot finish. A lane that already wrote its report
 // did get the brief, so the marker is cleared and the unit settles as usual.
-func reconcile(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State, d *digest) bool {
+func reconcile(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.State, d *digest) bool {
 	// An unreadable fleet settles nothing: calling a working lane blocked
 	// because the backend blinked would be a false claim.
 	agents, err := h.Agents(ctx)
@@ -560,7 +511,7 @@ func reconcile(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State, d *
 		if st.UnitStatus(u.ID) != "working" {
 			continue
 		}
-		m, ok := findMinion(p, u.Minion)
+		m, ok := plan.FindMinion(p, u.Minion)
 		if !ok {
 			continue
 		}
@@ -596,7 +547,7 @@ func reconcile(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State, d *
 			}
 		}
 		switch a.Status {
-		case AgentBlocked:
+		case plan.AgentBlocked:
 			if o.dryRun {
 				d.WouldBlock = append(d.WouldBlock, u.ID)
 				continue
@@ -605,8 +556,8 @@ func reconcile(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State, d *
 			d.Blocked = append(d.Blocked, u.ID)
 			progressed = true
 			continue
-		case AgentIdle, AgentDone:
-		case AgentUnknown:
+		case plan.AgentIdle, plan.AgentDone:
+		case plan.AgentUnknown:
 			// No status protocol: the report is the only finish signal, so the
 			// lane is held until it lands. Settling early would call a working
 			// unit blocked on the first poll and never look at it again.
@@ -624,8 +575,8 @@ func reconcile(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State, d *
 		}
 		switch settle(ctx, o, p, st, u, m) {
 		case "done":
-			StopLoopAfter(p, st, u.ID)
-			PromoteLoopFix(p, st, u.ID)
+			plan.StopLoopAfter(p, st, u.ID)
+			plan.PromoteLoopFix(p, st, u.ID)
 			d.Done = append(d.Done, u.ID)
 			key := laneBoxKey(p.Encounter, m.ID)
 			if err := h.MarkReadyToReap(ctx, key); err != nil {
@@ -646,7 +597,7 @@ func reconcile(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State, d *
 		progressed = true
 	}
 	if progressed && !o.dryRun {
-		SaveState(o.statePath, *st)
+		plan.SaveState(o.statePath, *st)
 	}
 	d.PlanFix = planFixes(p, st, *d)
 	return progressed && !o.dryRun
@@ -655,15 +606,15 @@ func reconcile(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State, d *
 // readyUnits returns the planned units whose deps have all landed. A failed
 // dep counts: it may be the review that tells the fixer what to do. So does an
 // unproven dep when the dep is provisional, because the next review judges it.
-func readyUnits(planPath string, p Plan, st *State) []Unit {
-	var out []Unit
+func readyUnits(planPath string, p plan.Plan, st *plan.State) []plan.Unit {
+	var out []plan.Unit
 	for _, u := range p.Units {
 		if st.UnitStatus(u.ID) != "planned" {
 			continue
 		}
 		ready := true
 		for _, d := range u.Deps {
-			if !depSatisfied(planPath, p, st, d) {
+			if !plan.DepSatisfied(planPath, p, st, d) {
 				ready = false
 				break
 			}
@@ -675,64 +626,10 @@ func readyUnits(planPath string, p Plan, st *State) []Unit {
 	return out
 }
 
-// depSatisfied answers whether a dep releases its dependants. A provisional
-// unit is unproven on purpose: the review after it is the judge.
-//
-// A cross-plan dep needs the other plan to be done with the unit. A unit that
-// produced a branch must also be landed: done alone means proven, not merged. A
-// staff unit has no branch to merge, so done is the whole proof, which is what
-// lets one repo wait on another's review.
-func depSatisfied(planPath string, p Plan, st *State, dep Dep) bool {
-	if !dep.Local() {
-		otherPath := resolveDepPlan(planPath, dep)
-		other, err := LoadState(StatePath(otherPath))
-		if err != nil {
-			return false // an unreadable state satisfies nothing and is no error here
-		}
-		u, ok := other.Units[dep.Unit]
-		if !ok || u.Status != "done" {
-			return false
-		}
-		staff, known := depStaff(otherPath, dep.Unit)
-		return (known && staff) || u.Landed != nil
-	}
-	switch st.UnitStatus(dep.Unit) {
-	case "done", "failed":
-		return true
-	case "unproven":
-		for _, u := range p.Units {
-			if u.ID == dep.Unit {
-				return u.Provisional
-			}
-		}
-	}
-	return false
-}
-
-// depStaff reports whether the named unit of another plan has no branch to
-// merge. known is false when the plan or the unit cannot be read, and the dep
-// then needs Landed: a claim nothing backs is not a claim.
-func depStaff(planPath, unit string) (staff, known bool) {
-	p, findings, err := DecodeFile(planPath)
-	if err != nil || len(findings) > 0 {
-		return false, false
-	}
-	p, _ = ExpandLoops(p)
-	u, ok := findUnit(p, unit)
-	if !ok {
-		return false, false
-	}
-	m, ok := findMinion(p, u.Minion)
-	if !ok {
-		return false, false
-	}
-	return !writes(m.Role), true
-}
-
 // landedNote names the ref and commit a cross-plan dep landed on, so the brief
 // points at a report that is really on a branch. A missing state says nothing.
 func landedNote(planPath, unit string) string {
-	other, err := LoadState(StatePath(planPath))
+	other, err := plan.LoadState(plan.StatePath(planPath))
 	if err != nil {
 		return ""
 	}
@@ -742,7 +639,7 @@ func landedNote(planPath, unit string) string {
 	return ""
 }
 
-func workingCount(p Plan, st *State) int {
+func workingCount(p plan.Plan, st *plan.State) int {
 	n := 0
 	for _, u := range p.Units {
 		if st.UnitStatus(u.ID) == "working" {
@@ -759,7 +656,7 @@ func workingCount(p Plan, st *State) int {
 //
 // It reports whether the pass changed something. An unreadable fleet is an
 // error: a caller must not guess which lanes are alive.
-func step(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State, d *digest) (bool, error) {
+func step(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.State, d *digest) (bool, error) {
 	progressed := reconcile(ctx, h, o, p, st, d)
 
 	// Every plan keeps its own cap: a fleet has no shared slot pool.
@@ -782,7 +679,7 @@ func step(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State, d *diges
 		if slots <= 0 {
 			break
 		}
-		m, ok := findMinion(p, u.Minion)
+		m, ok := plan.FindMinion(p, u.Minion)
 		if !ok || busy[m.ID] {
 			continue
 		}
@@ -816,7 +713,7 @@ func step(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State, d *diges
 
 // next drives the encounter until nothing can move: settle what landed,
 // dispatch what is ready, wait, repeat.
-func next(ctx context.Context, h dm, o dispatchOpts, p Plan, st *State) (digest, error) {
+func next(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.State) (digest, error) {
 	var d digest
 	if o.parentPane == "" {
 		o.parentPane = h.SelfPane(ctx)

@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"path/filepath"
 )
 
@@ -13,7 +14,7 @@ import (
 
 // projectName is the rail group the encounter workspace joins: the plan's
 // project, or the repo folder name when the plan names none.
-func projectName(p Plan) string {
+func projectName(p plan.Plan) string {
 	if p.Project != "" {
 		return p.Project
 	}
@@ -26,7 +27,7 @@ func projectName(p Plan) string {
 
 // tagProject puts a freshly created encounter workspace in its project group.
 // A plan that names no project leaves the workspace untagged.
-func tagProject(ctx context.Context, h dm, ws string, p Plan) error {
+func tagProject(ctx context.Context, h dm, ws string, p plan.Plan) error {
 	name := projectName(p)
 	if name == "" {
 		return nil
@@ -47,7 +48,7 @@ func findWorkspace(ctx context.Context, h dm, label string) string {
 // closeEncounter closes the workspace up created, unless a pane the operator
 // pinned lives inside it. A pinned pane belongs to the operator, so the
 // workspace stays and they close it when they are done.
-func closeEncounter(ctx context.Context, h dm, p Plan) {
+func closeEncounter(ctx context.Context, h dm, p plan.Plan) {
 	ws := findWorkspace(ctx, h, p.Encounter)
 	if ws == "" {
 		return
@@ -100,7 +101,7 @@ func roleLabel(role string, n int) string {
 }
 
 // countRoles returns the number of minions per role, in first appearance order.
-func countRoles(minions []Minion) (order []string, counts map[string]int) {
+func countRoles(minions []plan.Minion) (order []string, counts map[string]int) {
 	counts = map[string]int{}
 	for _, m := range minions {
 		if counts[m.Role] == 0 {

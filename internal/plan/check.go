@@ -1,4 +1,4 @@
-package dungeon
+package plan
 
 import (
 	"fmt"
@@ -119,10 +119,10 @@ func Validate(p Plan) []Finding {
 				fmt.Sprintf("role %q is not one of scout, worker, reviewer, integrator", m.Role),
 			})
 		}
-		if writes(m.Role) && m.Worktree == "" {
+		if Writes(m.Role) && m.Worktree == "" {
 			f = append(f, Finding{
 				ENoWorktree, at + ".worktree",
-				fmt.Sprintf("role %q writes, so minion %q needs its own worktree", m.Role, m.ID),
+				fmt.Sprintf("role %q Writes, so minion %q needs its own worktree", m.Role, m.ID),
 			})
 		}
 		roleOf[m.ID] = m.Role
@@ -142,7 +142,7 @@ func Validate(p Plan) []Finding {
 		}
 		if m.Of == m.ID {
 			f = append(f, Finding{ECycle, at, "a minion cannot be its own pair"})
-		} else if role, ok := roleOf[m.Of]; ok && roles[role] && !writes(role) {
+		} else if role, ok := roleOf[m.Of]; ok && roles[role] && !Writes(role) {
 			f = append(f, Finding{
 				EOfNotWriter, at,
 				fmt.Sprintf("minion %q has role %q, which does not write, so it has no worktree to read", m.Of, role),
@@ -208,7 +208,7 @@ func Validate(p Plan) []Finding {
 				}
 				role = r
 			}
-			if len(u.Paths) > 0 && role != "" && !writes(role) {
+			if len(u.Paths) > 0 && role != "" && !Writes(role) {
 				f = append(f, Finding{
 					EDMPlaysMinion, at + ".paths",
 					fmt.Sprintf("the DM does not play a minion: role %q may not declare paths", role),
@@ -269,18 +269,18 @@ func Validate(p Plan) []Finding {
 	return append(f, cycles(p.Units, rep)...)
 }
 
-// resolveDepPlan is the plan file a dep names. An absolute plan is used as it
+// ResolveDepPlan is the plan file a dep names. An absolute plan is used as it
 // is. A relative one resolves against the plan that names it, because a
 // committed plan should carry a relative path.
-func resolveDepPlan(planPath string, d Dep) string {
+func ResolveDepPlan(planPath string, d Dep) string {
 	if filepath.IsAbs(d.Plan) {
 		return filepath.Clean(d.Plan)
 	}
 	return filepath.Clean(filepath.Join(filepath.Dir(planPath), d.Plan))
 }
 
-// absPath is the key a plan is cached and compared by: one file, one key.
-func absPath(path string) string {
+// AbsPath is the key a plan is cached and compared by: one file, one key.
+func AbsPath(path string) string {
 	if abs, err := filepath.Abs(path); err == nil {
 		return filepath.Clean(abs)
 	}
@@ -325,7 +325,7 @@ func (c depPlans) get(path string) depPlan {
 // one plan.
 func ValidateDeps(planPath string, p Plan) []Finding {
 	var f []Finding
-	self := absPath(planPath)
+	self := AbsPath(planPath)
 	cache := depPlans{}
 	local, _ := ExpandLoops(p)
 	cache[self] = depPlan{plan: local}
@@ -336,7 +336,7 @@ func ValidateDeps(planPath string, p Plan) []Finding {
 				continue
 			}
 			where := fmt.Sprintf("units[%d].deps[%d]", i, j)
-			path := absPath(resolveDepPlan(planPath, d))
+			path := AbsPath(ResolveDepPlan(planPath, d))
 			if path == self {
 				f = append(f, Finding{
 					EDepSelf, where,
@@ -357,7 +357,7 @@ func ValidateDeps(planPath string, p Plan) []Finding {
 					fmt.Sprintf("dep %s: %s is not a valid plan: %s", d, path, other.findings[0]),
 				})
 			default:
-				if _, ok := findUnit(other.plan, d.Unit); !ok {
+				if _, ok := FindUnit(other.plan, d.Unit); !ok {
 					f = append(f, Finding{
 						EDepUnit, where,
 						fmt.Sprintf("dep %s: %s declares no unit %q", d, path, d.Unit),
@@ -426,11 +426,11 @@ func crossPlanCycles(self string, p Plan, cache depPlans) []Finding {
 			return
 		}
 		stack = append(stack, node{key, label})
-		if u, ok := findUnit(cache.get(planPath).plan, unit); ok {
+		if u, ok := FindUnit(cache.get(planPath).plan, unit); ok {
 			for _, d := range u.Deps {
 				next := planPath
 				if !d.Local() {
-					next = absPath(resolveDepPlan(planPath, d))
+					next = AbsPath(ResolveDepPlan(planPath, d))
 					if next == planPath {
 						continue // a dep on the plan's own file is E_DEP_SELF's finding
 					}
@@ -469,7 +469,7 @@ func duplicateAgentNames(minions []Minion) []Finding {
 		if m.ID == "" {
 			continue
 		}
-		name := AgentName("00", m.ID)
+		name := agentName("00", m.ID)
 		if other, ok := first[name]; ok {
 			f = append(f, Finding{
 				EDuplicateAgent, fmt.Sprintf("minions[%d].id", i),
@@ -562,7 +562,7 @@ func checkLoops(loops []Loop, roleOf map[string]string, unitIDs map[string]bool)
 				EUnknownMinion, at + ".fixer",
 				fmt.Sprintf("minion %q is not declared", l.Fixer),
 			})
-		case !writes(fixRole):
+		case !Writes(fixRole):
 			f = append(f, Finding{
 				ELoopRole, at + ".fixer",
 				fmt.Sprintf("loop fixer %q has role %q, so it cannot write a fix", l.Fixer, fixRole),
@@ -689,4 +689,24 @@ func loopKey(loop []string) string {
 		rotated = append(rotated, loop[(min+i)%len(loop)])
 	}
 	return strings.Join(rotated, ">")
+}
+
+// FindUnit is the unit called id, from the plan's declaration order.
+func FindUnit(p Plan, id string) (Unit, bool) {
+	for _, u := range p.Units {
+		if u.ID == id {
+			return u, true
+		}
+	}
+	return Unit{}, false
+}
+
+// FindMinion is the minion called id, from the plan's declaration order.
+func FindMinion(p Plan, id string) (Minion, bool) {
+	for _, m := range p.Minions {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	return Minion{}, false
 }

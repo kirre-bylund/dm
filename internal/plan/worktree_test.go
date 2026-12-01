@@ -1,4 +1,4 @@
-package dungeon
+package plan
 
 import (
 	"fmt"
@@ -29,7 +29,7 @@ func TestWorktreeFallsBackToGitWhenWtIsMissing(t *testing.T) {
 	hideWorktrunk(t)
 	path := filepath.Join(t.TempDir(), "enc-w1")
 
-	if _, err := ensureWorktree(repo, "main", "enc", "w1", path); err != nil {
+	if _, err := EnsureWorktree(repo, "main", "enc", "w1", path); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(path, "README.md")); err != nil {
@@ -60,7 +60,7 @@ git -C "$FAKE_WT_REPO" worktree add -b "$FAKE_WT_BRANCH" "$FAKE_WT_PATH" "$FAKE_
 	t.Setenv("FAKE_WT_REPO", repo)
 	t.Setenv("FAKE_WT_BASE", "main")
 
-	if _, err := ensureWorktree(repo, "main", "enc", "w1", path); err != nil {
+	if _, err := EnsureWorktree(repo, "main", "enc", "w1", path); err != nil {
 		t.Fatal(err)
 	}
 	calls, err := os.ReadFile(log)
@@ -97,7 +97,7 @@ EOF
 	if !ok || got != moved {
 		t.Fatalf("got %q, %v; want %q, true", got, ok, moved)
 	}
-	if got := lanePath(Plan{Repo: repo, Encounter: "enc"}, "w1"); got != moved {
+	if got := LanePath(Plan{Repo: repo, Encounter: "enc"}, "w1"); got != moved {
 		t.Fatalf("lanePath got %q, want %q", got, moved)
 	}
 	if _, ok := resolveWorktreePath(repo, "enc/nope"); ok {
@@ -111,10 +111,10 @@ func TestResolveWorktreePathFollowsAGitWorktreeMove(t *testing.T) {
 	hideWorktrunk(t)
 	old := filepath.Join(t.TempDir(), "enc-w1")
 	moved := filepath.Join(t.TempDir(), "moved-enc-w1")
-	if _, err := gitRun(repo, "worktree", "add", "-b", "enc/w1", old, "main"); err != nil {
+	if _, err := GitRun(repo, "worktree", "add", "-b", "enc/w1", old, "main"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gitRun(repo, "worktree", "move", old, moved); err != nil {
+	if _, err := GitRun(repo, "worktree", "move", old, moved); err != nil {
 		t.Fatal(err)
 	}
 	got, ok := resolveWorktreePath(repo, "enc/w1")
@@ -129,16 +129,16 @@ func TestEnsureWorktreeAttachesABranchWithUniqueCommits(t *testing.T) {
 	repo := gitRepo(t)
 	hideWorktrunk(t)
 	work := filepath.Join(t.TempDir(), "work")
-	if _, err := gitRun(repo, "worktree", "add", "-b", "enc/w1", work, "main"); err != nil {
+	if _, err := GitRun(repo, "worktree", "add", "-b", "enc/w1", work, "main"); err != nil {
 		t.Fatal(err)
 	}
 	commitIn(t, work, "work.txt", "one\n", "w1 work")
-	if _, err := gitRun(repo, "worktree", "remove", work); err != nil {
+	if _, err := GitRun(repo, "worktree", "remove", work); err != nil {
 		t.Fatal(err)
 	}
 
 	path := filepath.Join(t.TempDir(), "enc-w1")
-	lane, err := ensureWorktree(repo, "main", "enc", "w1", path)
+	lane, err := EnsureWorktree(repo, "main", "enc", "w1", path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,12 +157,12 @@ func TestEnsureWorktreeAttachesABranchWithUniqueCommits(t *testing.T) {
 func TestEnsureWorktreeRecreatesABranchWithNoUniqueCommits(t *testing.T) {
 	repo := gitRepo(t)
 	hideWorktrunk(t)
-	if _, err := gitRun(repo, "branch", "enc/w1", "main"); err != nil {
+	if _, err := GitRun(repo, "branch", "enc/w1", "main"); err != nil {
 		t.Fatal(err)
 	}
 
 	path := filepath.Join(t.TempDir(), "enc-w1")
-	lane, err := ensureWorktree(repo, "main", "enc", "w1", path)
+	lane, err := EnsureWorktree(repo, "main", "enc", "w1", path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestEnsureWorktreeRecreatesABranchWithNoUniqueCommits(t *testing.T) {
 	if lane.Ahead != 0 {
 		t.Fatalf("recreated lane is %d commits ahead, want 0", lane.Ahead)
 	}
-	got, err := gitRun(path, "rev-parse", "--abbrev-ref", "HEAD")
+	got, err := GitRun(path, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestEnsureWorktreeRecreatesABranchWithNoUniqueCommits(t *testing.T) {
 }
 
 func TestWorktreePathFollowsTheProjectConvention(t *testing.T) {
-	got := worktreePath("/code/acme", "enc", "w1")
+	got := WorktreePath("/code/acme", "enc", "w1")
 	want := filepath.Join("/code", "acme.worktrees", "enc-w1")
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
@@ -193,14 +193,14 @@ func TestIntegrationWorktreeAttachesAnExistingBranch(t *testing.T) {
 	repo := gitRepo(t)
 	hideWorktrunk(t)
 	path := filepath.Join(t.TempDir(), "enc-integration")
-	if _, err := gitRun(repo, "branch", "enc/int", "main"); err != nil {
+	if _, err := GitRun(repo, "branch", "enc/int", "main"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := ensureIntegrationWorktree(repo, "main", path, "enc/int"); err != nil {
+	if err := EnsureIntegrationWorktree(repo, "main", path, "enc/int"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := gitRun(path, "rev-parse", "--abbrev-ref", "HEAD")
+	got, err := GitRun(path, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}

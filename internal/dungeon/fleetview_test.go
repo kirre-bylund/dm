@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,23 +9,23 @@ import (
 	"time"
 )
 
-func fleetViewFixture(t *testing.T) (FleetModel, fleetViewModel, FleetRow) {
+func fleetViewFixture(t *testing.T) (plan.FleetModel, fleetViewModel, plan.FleetRow) {
 	t.Helper()
 	now := time.Now()
 	report := now.Add(-2 * time.Hour)
-	model := FleetModel{
-		Encounters: []FleetEncounter{
+	model := plan.FleetModel{
+		Encounters: []plan.FleetEncounter{
 			{Name: "alpha", Path: filepath.Join(t.TempDir(), ".dungeon", "alpha", "plan.yaml"), LastTouch: now.Add(-3 * time.Hour)},
 			{Name: "beta", Path: filepath.Join(t.TempDir(), ".dungeon", "beta", "plan.yaml"), LastTouch: now.Add(-1 * time.Hour)},
 		},
-		Rows: []FleetRow{
+		Rows: []plan.FleetRow{
 			{
 				Encounter: "alpha", ID: "A", Minion: "w1", Role: "worker",
 				Status: "blocked", Pane: "%1", Branch: "fleet/w1",
 				Worktree: "/repo/alpha.worktrees/w1", Ahead: 2, Dirty: 1,
 				Accept: "go test ./...", LastReport: &report,
 				LastTouch: now.Add(-3 * time.Hour),
-				WT:        &FleetWT{Added: intp(7), Deleted: intp(3)},
+				WT:        &plan.FleetWT{Added: intp(7), Deleted: intp(3)},
 			},
 			{
 				Encounter: "alpha", ID: "B", Minion: "w2", Role: "worker",
@@ -47,9 +48,9 @@ func fleetViewFixture(t *testing.T) (FleetModel, fleetViewModel, FleetRow) {
 				LastTouch: now.Add(-1 * time.Hour),
 			},
 		},
-		Sources: FleetSources{
-			Worktrunk: FleetSource{Available: true},
-			Hunk:      FleetSource{Available: true},
+		Sources: plan.FleetSources{
+			Worktrunk: plan.FleetSource{Available: true},
+			Hunk:      plan.FleetSource{Available: true},
 		},
 	}
 	m := newFleetViewModel(time.Second, "")
@@ -121,9 +122,9 @@ func TestFleetPreviewFallsBackToTheReportWhenTheLaneIsGone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(encDir, "reports", "A.md"), []byte("report body\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	model := FleetModel{
-		Encounters: []FleetEncounter{{Name: "alpha", Path: filepath.Join(encDir, "plan.yaml")}},
-		Rows:       []FleetRow{{Encounter: "alpha", ID: "A", Pane: "%1"}},
+	model := plan.FleetModel{
+		Encounters: []plan.FleetEncounter{{Name: "alpha", Path: filepath.Join(encDir, "plan.yaml")}},
+		Rows:       []plan.FleetRow{{Encounter: "alpha", ID: "A", Pane: "%1"}},
 	}
 	text, key, header, errText := fleetPreview(t.Context(), "no-such-mux", model, fleetRowKey(model.Rows[0]))
 	if text != "report body\n" {
@@ -166,19 +167,19 @@ func fleetLine(t *testing.T, out, want string) string {
 // name it.
 func TestFleetViewNamesTheSourceThatFailed(t *testing.T) {
 	now := time.Now()
-	model := FleetModel{
-		Encounters: []FleetEncounter{{
+	model := plan.FleetModel{
+		Encounters: []plan.FleetEncounter{{
 			Name:      "alpha",
 			Path:      filepath.Join(t.TempDir(), ".dungeon", "alpha", "plan.yaml"),
 			LastTouch: now,
 		}},
-		Rows: []FleetRow{{
+		Rows: []plan.FleetRow{{
 			Encounter: "alpha", ID: "A", Minion: "w1", Role: "worker", Status: "working",
 			Pane: "%1", Branch: "fleet/w1", Worktree: "/repo/alpha.worktrees/w1", LastTouch: now,
 		}},
-		Sources: FleetSources{
-			Worktrunk: FleetSource{Err: "wt: exit status 1"},
-			Hunk:      FleetSource{Available: true},
+		Sources: plan.FleetSources{
+			Worktrunk: plan.FleetSource{Err: "wt: exit status 1"},
+			Hunk:      plan.FleetSource{Available: true},
 		},
 	}
 	m := newFleetViewModel(time.Second, "")
@@ -203,13 +204,13 @@ func TestFleetViewNamesTheSourceThatFailed(t *testing.T) {
 func TestFleetChangedSaysUnknownNotZero(t *testing.T) {
 	cases := []struct {
 		name string
-		row  FleetRow
+		row  plan.FleetRow
 		want string
 	}{
-		{"worktree with no wt fact", FleetRow{Worktree: "/repo/w1"}, "?"},
-		{"wt fact with no diff", FleetRow{Worktree: "/repo/w1", WT: &FleetWT{}}, "+?/-?"},
-		{"a real zero", FleetRow{Worktree: "/repo/w1", WT: &FleetWT{Added: intp(0), Deleted: intp(0)}}, "+0/-0"},
-		{"no worktree at all", FleetRow{}, "-"},
+		{"worktree with no wt fact", plan.FleetRow{Worktree: "/repo/w1"}, "?"},
+		{"wt fact with no diff", plan.FleetRow{Worktree: "/repo/w1", WT: &plan.FleetWT{}}, "+?/-?"},
+		{"a real zero", plan.FleetRow{Worktree: "/repo/w1", WT: &plan.FleetWT{Added: intp(0), Deleted: intp(0)}}, "+0/-0"},
+		{"no worktree at all", plan.FleetRow{}, "-"},
 	}
 	for _, c := range cases {
 		if got := fleetChanged(c.row); got != c.want {
@@ -225,10 +226,10 @@ func TestFleetViewNamesAMissingStateFile(t *testing.T) {
 	if err := os.MkdirAll(encDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	model := FleetModel{
-		Encounters: []FleetEncounter{{Name: "alpha", Path: filepath.Join(encDir, "plan.yaml"), LastTouch: time.Now()}},
-		Rows:       []FleetRow{{Encounter: "alpha", ID: "A", Status: "planned"}},
-		Sources:    FleetSources{Worktrunk: FleetSource{Available: true}, Hunk: FleetSource{Available: true}},
+	model := plan.FleetModel{
+		Encounters: []plan.FleetEncounter{{Name: "alpha", Path: filepath.Join(encDir, "plan.yaml"), LastTouch: time.Now()}},
+		Rows:       []plan.FleetRow{{Encounter: "alpha", ID: "A", Status: "planned"}},
+		Sources:    plan.FleetSources{Worktrunk: plan.FleetSource{Available: true}, Hunk: plan.FleetSource{Available: true}},
 	}
 	m := newFleetViewModel(time.Second, "")
 	m.width, m.height = 120, 30
@@ -264,7 +265,7 @@ func TestFleetViewKeepsThePreviewReadErrorBesideTheReport(t *testing.T) {
 // Hunk that could not be asked is not a worktree with no session.
 func TestFleetHunkActionSaysWhenHunkCouldNotBeAsked(t *testing.T) {
 	model, m, row := fleetViewFixture(t)
-	model.Sources.Hunk = FleetSource{Err: "hunk: exit status 1"}
+	model.Sources.Hunk = plan.FleetSource{Err: "hunk: exit status 1"}
 	m.model = model
 	it := fleetItem{row: model.Rows[0], encounter: row.Encounter, label: row.ID}
 	msg, ok := m.hunkCmd(it)().(fleetNoticeMsg)
@@ -278,7 +279,7 @@ func TestFleetHunkActionSaysWhenHunkCouldNotBeAsked(t *testing.T) {
 		t.Fatalf("notice %q claims something it cannot know", msg.text)
 	}
 
-	model.Sources.Hunk = FleetSource{Available: true}
+	model.Sources.Hunk = plan.FleetSource{Available: true}
 	m.model = model
 	msg, _ = m.hunkCmd(it)().(fleetNoticeMsg)
 	if !strings.Contains(msg.text, "no hunk session on this worktree") {
@@ -324,11 +325,11 @@ func TestFleetDetailDoesNotPrintZeroAheadDirty(t *testing.T) {
 
 func TestFleetDetailShowsStaleChecksAndMergeable(t *testing.T) {
 	model, m, _ := fleetViewFixture(t)
-	model.Rows[0].WT = &FleetWT{
+	model.Rows[0].WT = &plan.FleetWT{
 		Added:   intp(7),
 		Deleted: intp(3),
-		Checks:  &FleetChecks{Status: "passing", Stale: true},
-		PR:      &FleetPR{Number: 42, Review: "approved", Mergeable: boolp(false)},
+		Checks:  &plan.FleetChecks{Status: "passing", Stale: true},
+		PR:      &plan.FleetPR{Number: 42, Review: "approved", Mergeable: boolp(false)},
 	}
 	m.model = model
 	m.overlay = "detail"
@@ -363,14 +364,14 @@ func TestFleetJSONIsStable(t *testing.T) {
 
 func TestFleetViewNamesABrokenPlanUnderBlocked(t *testing.T) {
 	now := time.Now()
-	model := FleetModel{
-		Encounters: []FleetEncounter{{
+	model := plan.FleetModel{
+		Encounters: []plan.FleetEncounter{{
 			Name:      "broken",
 			Path:      "/tmp/broken/plan.yaml",
 			LastTouch: now,
 			Err:       "plan.yaml: unexpected end of file",
 		}},
-		Rows: []FleetRow{},
+		Rows: []plan.FleetRow{},
 	}
 	m := newFleetViewModel(time.Second, "")
 	m.width, m.height = 120, 24
@@ -392,19 +393,19 @@ func TestFleetViewNamesABrokenPlanUnderBlocked(t *testing.T) {
 // unit, so a listed failure reads as work nobody did.
 func TestFleetViewLeadsWithWorkingAndFoldsFailures(t *testing.T) {
 	now := time.Now()
-	model := FleetModel{
-		Encounters: []FleetEncounter{{
+	model := plan.FleetModel{
+		Encounters: []plan.FleetEncounter{{
 			Name:      "alpha",
 			Path:      filepath.Join(t.TempDir(), ".dungeon", "alpha", "plan.yaml"),
 			LastTouch: now,
 		}},
-		Rows: []FleetRow{
+		Rows: []plan.FleetRow{
 			{Encounter: "alpha", ID: "review-1", Status: "failed", UnitTouch: now, LastTouch: now},
 			{Encounter: "alpha", ID: "review-2", Status: "failed", UnitTouch: now.Add(-time.Hour), LastTouch: now},
 			{Encounter: "alpha", ID: "fix-1", Status: "working", Pane: "%1", UnitTouch: now.Add(-10 * time.Minute), LastTouch: now},
 			{Encounter: "alpha", ID: "plan-1", Status: "planned", UnitTouch: now.Add(-2 * time.Hour), LastTouch: now},
 		},
-		Sources: FleetSources{Worktrunk: FleetSource{Available: true}, Hunk: FleetSource{Available: true}},
+		Sources: plan.FleetSources{Worktrunk: plan.FleetSource{Available: true}, Hunk: plan.FleetSource{Available: true}},
 	}
 	m := newFleetViewModel(time.Second, "")
 	m.width, m.height = 140, 40
@@ -457,16 +458,16 @@ func TestFleetViewLeadsWithWorkingAndFoldsFailures(t *testing.T) {
 // two lanes. The unit that moved last leads, whatever encounter it is in.
 func TestFleetSectionLeadsWithTheUnitThatMovedLast(t *testing.T) {
 	now := time.Now()
-	model := FleetModel{
-		Encounters: []FleetEncounter{
+	model := plan.FleetModel{
+		Encounters: []plan.FleetEncounter{
 			{Name: "alpha", Path: filepath.Join(t.TempDir(), ".dungeon", "alpha", "plan.yaml"), LastTouch: now},
 			{Name: "beta", Path: filepath.Join(t.TempDir(), ".dungeon", "beta", "plan.yaml"), LastTouch: now.Add(-3 * time.Hour)},
 		},
-		Rows: []FleetRow{
+		Rows: []plan.FleetRow{
 			{Encounter: "alpha", ID: "older-unit", Status: "working", UnitTouch: now.Add(-2 * time.Hour), LastTouch: now},
 			{Encounter: "beta", ID: "newer-unit", Status: "working", UnitTouch: now.Add(-5 * time.Minute), LastTouch: now.Add(-3 * time.Hour)},
 		},
-		Sources: FleetSources{Worktrunk: FleetSource{Available: true}, Hunk: FleetSource{Available: true}},
+		Sources: plan.FleetSources{Worktrunk: plan.FleetSource{Available: true}, Hunk: plan.FleetSource{Available: true}},
 	}
 	m := newFleetViewModel(time.Second, "")
 	m.width, m.height = 140, 40
@@ -480,16 +481,16 @@ func TestFleetSectionLeadsWithTheUnitThatMovedLast(t *testing.T) {
 // FAILED and SETTLED fold separately: opening one must not reveal the other.
 func TestFleetFoldsFailedAndSettledIndependently(t *testing.T) {
 	now := time.Now()
-	model := FleetModel{
-		Encounters: []FleetEncounter{{Name: "alpha", Path: "/tmp/alpha/plan.yaml", LastTouch: now}},
-		Rows: []FleetRow{
+	model := plan.FleetModel{
+		Encounters: []plan.FleetEncounter{{Name: "alpha", Path: "/tmp/alpha/plan.yaml", LastTouch: now}},
+		Rows: []plan.FleetRow{
 			{Encounter: "alpha", ID: "review-1", Status: "failed", UnitTouch: now},
 			{Encounter: "alpha", ID: "build-1", Status: "done", UnitTouch: now},
 		},
 	}
 	items := fleetItems(model, map[string]bool{})
 	if len(items) != 2 || !items[0].summary || !items[1].summary {
-		t.Fatalf("both sections must fold to one row: %+v", items)
+		t.Fatalf("both plan.Sections must fold to one row: %+v", items)
 	}
 	if items[0].fold == items[1].fold {
 		t.Fatalf("two folds of one encounter must not share a key: %q", items[0].fold)

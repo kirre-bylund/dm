@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"fmt"
 	"io"
 	"os"
@@ -42,9 +43,9 @@ var (
 type tickMsg time.Time
 
 type refreshedMsg struct {
-	plan  Plan
-	state State
-	snap  Snapshot
+	plan  plan.Plan
+	state plan.State
+	snap  plan.Snapshot
 	err   error
 }
 
@@ -75,7 +76,7 @@ func (m viewModel) focusCmd() tea.Cmd {
 // openReport is the focus fallback for a dead lane: a finished unit keeps its
 // report after the agent and pane are gone. A missing report says so, so the
 // key never looks like it did nothing.
-func (m *viewModel) openReport(u UnitRow) {
+func (m *viewModel) openReport(u plan.UnitRow) {
 	path := filepath.Join(filepath.Dir(m.statePath), "reports", u.ID+".md")
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -97,7 +98,7 @@ func (m *viewModel) openReport(u UnitRow) {
 // focusTarget is the unit the operator means when they press space f. In the
 // loop timeline that is the selected round's live unit; in a card opened from
 // one it is that card's unit; on a loop summary row it is the loop's live unit.
-func (m viewModel) focusTarget() (UnitRow, bool) {
+func (m viewModel) focusTarget() (plan.UnitRow, bool) {
 	if m.overlay == "loop" {
 		return m.roundUnit()
 	}
@@ -121,16 +122,16 @@ type viewModel struct {
 	statePath string
 	interval  time.Duration
 
-	plan  Plan
-	state State
-	snap  Snapshot
+	plan  plan.Plan
+	state plan.State
+	snap  plan.Snapshot
 	err   error
 
 	mode        string // "tree" or "sections"
 	hideSettled bool
 	help        bool
-	prefix      bool        // the prefix is open: the next key names an action
-	choosing    []Encounter // a picker is open: choose an encounter before loading
+	prefix      bool             // the prefix is open: the next key names an action
+	choosing    []plan.Encounter // a picker is open: choose an encounter before loading
 	choice      int
 
 	notice         string // the last thing that went wrong, shown in the footer until the next key
@@ -194,12 +195,12 @@ func loadSnapshotFor(planPath, statePath, backend string) refreshedMsg {
 	if code != 0 {
 		return refreshedMsg{err: fmt.Errorf("no usable plan at %s: run dungeon init or dungeon check", planPath)}
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		return refreshedMsg{err: err}
 	}
-	snap := buildSnapshot(p, planPath, st, probeAgents(context.Background(), backend))
-	markPlanDrift(&snap, planPath, st)
+	snap := plan.BuildSnapshot(p, planPath, st, probeAgents(context.Background(), backend))
+	plan.MarkPlanDrift(&snap, planPath, st)
 	return refreshedMsg{plan: p, state: st, snap: snap}
 }
 
@@ -346,7 +347,7 @@ func (m *viewModel) runPrefix(key string) tea.Cmd {
 		m.hideSettled = !m.hideSettled
 		m.rebuildOrder(m.selectedID())
 	case "c":
-		for _, id := range foldable(pruneForest(buildForest(m.snap), m.hidden)) {
+		for _, id := range plan.Foldable(plan.PruneForest(plan.BuildForest(m.snap), m.hidden)) {
 			m.folded[id] = true
 			m.foldExplicit[id] = true
 		}
@@ -380,8 +381,8 @@ func (m viewModel) prefixBox() string {
 	}
 	keyW, labelW := 0, 0
 	for _, a := range prefixMenu {
-		keyW = max(keyW, runeLen(keyLabel(a.key)))
-		labelW = max(labelW, runeLen(a.label))
+		keyW = max(keyW, plan.RuneLen(keyLabel(a.key)))
+		labelW = max(labelW, plan.RuneLen(a.label))
 	}
 	var rows []string
 	for i := 0; i < len(prefixMenu); i += 2 {
@@ -435,10 +436,10 @@ func (m *viewModel) choose(key string) tea.Cmd {
 		e := m.choosing[m.choice]
 		m.choosing = nil
 		if e.Err != nil {
-			m.err = fmt.Errorf("%s: %w", shortPath(e.Path), e.Err)
+			m.err = fmt.Errorf("%s: %w", plan.ShortPath(e.Path), e.Err)
 			return nil
 		}
-		m.planPath, m.statePath = e.Path, StatePath(e.Path)
+		m.planPath, m.statePath = e.Path, plan.StatePath(e.Path)
 		return tea.Batch(m.refresh(), tick(m.interval))
 	case "q", "esc", "ctrl+c":
 		return tea.Quit
@@ -456,7 +457,7 @@ func (m *viewModel) choose(key string) tea.Cmd {
 func (m viewModel) choiceView() string {
 	width := 0
 	for _, e := range m.choosing {
-		width = max(width, runeLen(shortPath(e.Path)))
+		width = max(width, plan.RuneLen(plan.ShortPath(e.Path)))
 	}
 	var b strings.Builder
 	for i, e := range m.choosing {
@@ -468,7 +469,7 @@ func (m viewModel) choiceView() string {
 		if e.Err != nil {
 			name = "unreadable"
 		}
-		fmt.Fprintf(&b, "%s%s  %s", cursor, pad(shortPath(e.Path), width), name)
+		fmt.Fprintf(&b, "%s%s  %s", cursor, plan.Pad(plan.ShortPath(e.Path), width), name)
 		if i+1 < len(m.choosing) {
 			b.WriteString("\n")
 		}
@@ -542,14 +543,14 @@ func (m *viewModel) rebuildOrder(keep string) {
 
 // tree builds the display forest once: hide settled work, then fold, then walk.
 // It also reports which units have children, so a row can show whether it folds.
-func (m viewModel) tree() ([]treeLine, map[string]int, map[string]bool) {
-	roots := pruneForest(buildForest(m.snap), m.hidden)
+func (m viewModel) tree() ([]plan.TreeLine, map[string]int, map[string]bool) {
+	roots := plan.PruneForest(plan.BuildForest(m.snap), m.hidden)
 	branches := map[string]bool{}
-	for _, id := range foldable(roots) {
+	for _, id := range plan.Foldable(roots) {
 		branches[id] = true
 	}
-	roots, counts := applyFolds(roots, m.foldsNow())
-	return flattenForest(roots), counts, branches
+	roots, counts := plan.ApplyFolds(roots, m.foldsNow())
+	return plan.FlattenForest(roots), counts, branches
 }
 
 func (m viewModel) hidden(id string) bool {
@@ -565,7 +566,7 @@ func (m viewModel) hidden(id string) bool {
 	return st == "done" || st == "canceled"
 }
 
-func (m viewModel) snapLoop(id string) *LoopRow {
+func (m viewModel) snapLoop(id string) *plan.LoopRow {
 	for i := range m.snap.Loops {
 		if m.snap.Loops[i].ID == id {
 			return &m.snap.Loops[i]
@@ -576,8 +577,8 @@ func (m viewModel) snapLoop(id string) *LoopRow {
 
 // loopRow is the summary of a loop: its aggregate state and the pane of the
 // unit that is live now.
-func (m viewModel) loopRow(l LoopRow) UnitRow {
-	r := UnitRow{ID: l.ID, Status: l.State}
+func (m viewModel) loopRow(l plan.LoopRow) plan.UnitRow {
+	r := plan.UnitRow{ID: l.ID, Status: l.State}
 	for i, id := range l.Units {
 		c := m.unitByID(id)
 		if i == 0 {
@@ -594,23 +595,23 @@ func (m viewModel) loopRow(l LoopRow) UnitRow {
 	return r
 }
 
-func (m viewModel) unitByID(id string) UnitRow {
+func (m viewModel) unitByID(id string) plan.UnitRow {
 	for _, u := range m.snap.Units {
 		if u.ID == id {
 			return u
 		}
 	}
-	return UnitRow{}
+	return plan.UnitRow{}
 }
 
-func (m viewModel) rowByID(id string) UnitRow {
+func (m viewModel) rowByID(id string) plan.UnitRow {
 	if u := m.unitByID(id); u.ID != "" {
 		return u
 	}
 	if l := m.snapLoop(id); l != nil {
 		return m.loopRow(*l)
 	}
-	return UnitRow{}
+	return plan.UnitRow{}
 }
 
 func (m *viewModel) clampCursor() {
@@ -629,17 +630,17 @@ func (m viewModel) selectedID() string {
 	return m.order[m.cursor]
 }
 
-func (m viewModel) selected() (UnitRow, bool) {
+func (m viewModel) selected() (plan.UnitRow, bool) {
 	id := m.selectedID()
 	if id == "" {
-		return UnitRow{}, false
+		return plan.UnitRow{}, false
 	}
 	return m.rowByID(id), true
 }
 
 // cardRow is the unit a detail card shows. A card opened from a loop round
 // names its unit; every other card follows the cursor.
-func (m viewModel) cardRow() (UnitRow, bool) {
+func (m viewModel) cardRow() (plan.UnitRow, bool) {
 	if m.cardID != "" {
 		u := m.rowByID(m.cardID)
 		return u, u.ID != ""
@@ -741,9 +742,9 @@ func (m viewModel) headerView() string {
 	}
 	right := dimStyle.Render(status)
 	chips := ""
-	for _, sec := range sections {
-		if n := s.Counts[sec.status]; n > 0 {
-			chips += "  " + statusStyles[sec.status].Render(fmt.Sprintf("%d %s", n, strings.ToLower(sec.label)))
+	for _, sec := range plan.Sections {
+		if n := s.Counts[sec.Status]; n > 0 {
+			chips += "  " + statusStyles[sec.Status].Render(fmt.Sprintf("%d %s", n, strings.ToLower(sec.Label)))
 		}
 	}
 	return spread(left, right, m.width) + "\n" + chips + "\n" +
@@ -832,7 +833,7 @@ func (m viewModel) treeLines(width int) ([]string, int) {
 
 // loopDisplay is the loop summary row: the id, its round progress and focus in
 // the goal column, its aggregate state in the status column, and no lane.
-func (m viewModel) loopDisplay(l LoopRow) displayRow {
+func (m viewModel) loopDisplay(l plan.LoopRow) displayRow {
 	u := m.loopRow(l)
 	return displayRow{
 		u:    u,
@@ -860,10 +861,10 @@ func (m viewModel) sectionLines(width int) ([]string, int) {
 	var lines []string
 	cursorLine := 0
 	cursor := m.selectedID()
-	for _, sec := range sections {
-		var rows []UnitRow
+	for _, sec := range plan.Sections {
+		var rows []plan.UnitRow
 		for _, u := range m.snap.Units {
-			if u.Status == sec.status && !m.hidden(u.ID) {
+			if u.Status == sec.Status && !m.hidden(u.ID) {
 				rows = append(rows, u)
 			}
 		}
@@ -879,7 +880,7 @@ func (m viewModel) sectionLines(width int) ([]string, int) {
 		if len(lines) > 0 {
 			lines = append(lines, "")
 		}
-		lines = append(lines, sectionStyle.Render(fmt.Sprintf("%s %d", sec.label, len(rows))))
+		lines = append(lines, sectionStyle.Render(fmt.Sprintf("%s %d", sec.Label, len(rows))))
 		for _, u := range rows {
 			if u.ID == cursor {
 				cursorLine = len(lines)
@@ -891,7 +892,7 @@ func (m viewModel) sectionLines(width int) ([]string, int) {
 }
 
 // statusText is the right hand column: what this unit is doing, or waiting for.
-func (m viewModel) statusText(u UnitRow) string {
+func (m viewModel) statusText(u plan.UnitRow) string {
 	switch u.Status {
 	case "blocked":
 		return "needs you"
@@ -921,7 +922,7 @@ type rowMetrics struct {
 	pad   int
 }
 
-func (m viewModel) paintRight(u UnitRow, right string) string {
+func (m viewModel) paintRight(u plan.UnitRow, right string) string {
 	if u.ID == m.selectedID() {
 		return selectedStyle.Render(right)
 	}
@@ -957,7 +958,7 @@ func (m viewModel) detailBox(width, height int) string {
 
 // unitDetailLines is the bottom strip for a unit: what it is, what it waits
 // for, and its latest note or change.
-func (m viewModel) unitDetailLines(u UnitRow, inner int) []string {
+func (m viewModel) unitDetailLines(u plan.UnitRow, inner int) []string {
 	var lines []string
 	head := titleStyle.Render(u.ID) + "  " + statusStyles[u.Status].Render(u.Status)
 	tail := u.Role + " " + u.Minion
@@ -967,10 +968,10 @@ func (m viewModel) unitDetailLines(u UnitRow, inner int) []string {
 			tail += " (" + u.Agent + ")"
 		}
 	}
-	head += dimStyle.Render(truncate("  "+tail, max(0, inner-runeLen(u.ID)-runeLen(u.Status)-4)))
+	head += dimStyle.Render(plan.Truncate("  "+tail, max(0, inner-plan.RuneLen(u.ID)-plan.RuneLen(u.Status)-4)))
 	lines = append(lines, head)
 
-	lines = append(lines, truncate(collapseSpace(u.Goal), inner))
+	lines = append(lines, plan.Truncate(collapseSpace(u.Goal), inner))
 
 	deps := fmt.Sprintf("deps %d/%d", u.DepsDone, u.DepsTotal)
 	if len(u.WaitsOn) > 0 {
@@ -978,10 +979,10 @@ func (m viewModel) unitDetailLines(u UnitRow, inner int) []string {
 	} else if len(u.Inputs) > 0 {
 		deps += " · all inputs landed"
 	}
-	lines = append(lines, dimStyle.Render(truncate(deps, inner)))
+	lines = append(lines, dimStyle.Render(plan.Truncate(deps, inner)))
 
 	if u.Note != "" {
-		lines = append(lines, truncate("note: "+collapseSpace(u.Note), inner))
+		lines = append(lines, plan.Truncate("note: "+collapseSpace(u.Note), inner))
 	} else if us, ok := m.state.Units[u.ID]; ok && len(us.History) > 0 {
 		last := us.History[len(us.History)-1]
 		when := last.At
@@ -992,11 +993,11 @@ func (m viewModel) unitDetailLines(u UnitRow, inner int) []string {
 		if last.Note != "" {
 			line += "  " + collapseSpace(last.Note)
 		}
-		lines = append(lines, dimStyle.Render(truncate(line, inner)))
+		lines = append(lines, dimStyle.Render(plan.Truncate(line, inner)))
 	}
 
 	if u.Link != "" {
-		lines = append(lines, dimStyle.Render(truncate("link: "+u.Link, inner)))
+		lines = append(lines, dimStyle.Render(plan.Truncate("link: "+u.Link, inner)))
 	}
 	return lines
 }
@@ -1004,23 +1005,23 @@ func (m viewModel) unitDetailLines(u UnitRow, inner int) []string {
 // loopDetailLines is the bottom strip for a loop summary row. The row carries
 // the loop, not a unit, so the strip names the round the loop is on and the
 // unit that round is working.
-func (m viewModel) loopDetailLines(l LoopRow, inner int) []string {
+func (m viewModel) loopDetailLines(l plan.LoopRow, inner int) []string {
 	head := titleStyle.Render(l.ID) + "  " + statusStyles[l.State].Render(l.State) + dimStyle.Render("  loop")
 	lines := []string{head}
-	lines = append(lines, truncate("focus: "+collapseSpace(l.Focus), inner))
+	lines = append(lines, plan.Truncate("focus: "+collapseSpace(l.Focus), inner))
 
 	rows := m.loopRounds(l)
 	if len(rows) == 0 {
-		lines = append(lines, dimStyle.Render(truncate(fmt.Sprintf("cap: %d", l.Rounds), inner)))
+		lines = append(lines, dimStyle.Render(plan.Truncate(fmt.Sprintf("cap: %d", l.Rounds), inner)))
 	} else {
-		lines = append(lines, dimStyle.Render(truncate(fmt.Sprintf("round %d/%d", l.Round, l.Rounds), inner)))
+		lines = append(lines, dimStyle.Render(plan.Truncate(fmt.Sprintf("round %d/%d", l.Round, l.Rounds), inner)))
 		if u, ok := m.roundPick(rows[m.currentRoundIndex(l)]); ok {
-			kind, round, _ := loopChildKind(l.ID, u.ID)
+			kind, round, _ := plan.LoopChildKind(l.ID, u.ID)
 			now := fmt.Sprintf("%s, round %d", kind, round)
-			lines = append(lines, truncate("now: "+now+" · "+collapseSpace(u.Goal), inner))
+			lines = append(lines, plan.Truncate("now: "+now+" · "+collapseSpace(u.Goal), inner))
 		}
 	}
-	lines = append(lines, dimStyle.Render(truncate("d opens the round timeline", inner)))
+	lines = append(lines, dimStyle.Render(plan.Truncate("d opens the round timeline", inner)))
 	return lines
 }
 
@@ -1038,13 +1039,13 @@ func (m viewModel) footerView() string {
 	return ruleStyle.Render(strings.Repeat("─", max(0, m.width))) + "\n" + dimStyle.Render(keys)
 }
 
-func idWidth(s Snapshot) int {
+func idWidth(s plan.Snapshot) int {
 	w := 4
 	for _, u := range s.Units {
-		w = max(w, runeLen(displayUnitID(s, u.ID)))
+		w = max(w, plan.RuneLen(displayUnitID(s, u.ID)))
 	}
 	for _, l := range s.Loops {
-		w = max(w, runeLen(l.ID))
+		w = max(w, plan.RuneLen(l.ID))
 	}
 	return w
 }
@@ -1052,7 +1053,7 @@ func idWidth(s Snapshot) int {
 // displayUnitID drops the loop prefix a generated unit's parent already names.
 // A declared unit keeps its full id even when it starts with a loop id, because
 // only a generated unit is listed under its loop.
-func displayUnitID(s Snapshot, id string) string {
+func displayUnitID(s plan.Snapshot, id string) string {
 	for _, l := range s.Loops {
 		for _, generated := range l.Units {
 			if generated == id {
@@ -1063,7 +1064,7 @@ func displayUnitID(s Snapshot, id string) string {
 	return id
 }
 
-func whereWidth(s Snapshot) int {
+func whereWidth(s plan.Snapshot) int {
 	w := 4
 	for _, u := range s.Units {
 		n := len(u.Minion)
@@ -1164,19 +1165,19 @@ func viewCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		*planPath = fs.Arg(0)
 	}
 	explicit := fs.NArg() > 0 || *planPath != ""
-	var found []Encounter
+	var found []plan.Encounter
 	if !explicit {
-		found = discoverPlans()
+		found = plan.DiscoverPlans()
 		switch len(found) {
 		case 0:
-			*planPath = defaultPlan()
+			*planPath = plan.DefaultPlan()
 		case 1:
 			*planPath = found[0].Path
 			found = nil
 		}
 	}
 	if *statePath == "" {
-		*statePath = StatePath(*planPath)
+		*statePath = plan.StatePath(*planPath)
 	}
 	if *mode != "tree" && *mode != "sections" {
 		fmt.Fprintf(stderr, "dungeon: mode must be tree or sections, not %q\n", *mode)
@@ -1184,8 +1185,8 @@ func viewCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if len(found) > 1 {
 		if *once || !isTerminal(stdout) || *detail != "" {
-			fmt.Fprintf(stderr, "dungeon: %d encounters under %s\n", len(found), shortPath(filepath.Dir(found[0].Path)))
-			printEncounters(stderr, found)
+			fmt.Fprintf(stderr, "dungeon: %d encounters under %s\n", len(found), plan.ShortPath(filepath.Dir(found[0].Path)))
+			plan.PrintEncounters(stderr, found)
 			fmt.Fprintln(stderr, "pass --plan to choose one")
 			return 2
 		}

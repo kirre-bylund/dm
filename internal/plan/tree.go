@@ -1,7 +1,8 @@
-package dungeon
+package plan
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -40,9 +41,9 @@ func loopUnits(s Snapshot) (map[string]string, map[string][]string) {
 	return of, units
 }
 
-// buildForest returns the roots. Every unit and loop in the snapshot appears
+// BuildForest returns the roots. Every unit and loop in the snapshot appears
 // exactly once, depth first, ordered by urgency.
-func buildForest(s Snapshot) []*forestNode {
+func BuildForest(s Snapshot) []*forestNode {
 	byID := make(map[string]UnitRow, len(s.Units))
 	urgency := make(map[string]int, len(s.Units)+len(s.Loops))
 	for i, u := range s.Units {
@@ -150,7 +151,7 @@ func buildForest(s Snapshot) []*forestNode {
 		var reviews []string
 		fixes := map[int]string{}
 		for _, id := range loopKids[l.ID] {
-			kind, round, ok := loopChildKind(l.ID, id)
+			kind, round, ok := LoopChildKind(l.ID, id)
 			if !ok {
 				reviews = append(reviews, id)
 				continue
@@ -164,7 +165,7 @@ func buildForest(s Snapshot) []*forestNode {
 		}
 		children[l.ID] = reviews
 		for _, id := range reviews {
-			_, round, ok := loopChildKind(l.ID, id)
+			_, round, ok := LoopChildKind(l.ID, id)
 			if !ok {
 				continue
 			}
@@ -201,8 +202,8 @@ func buildForest(s Snapshot) []*forestNode {
 	return out
 }
 
-// treeLine is one rendered row: the unit, and the connectors to its left.
-type treeLine struct {
+// TreeLine is one rendered row: the unit, and the connectors to its left.
+type TreeLine struct {
 	ID     string
 	Prefix string
 	Loop   bool   // a synthetic loop summary row
@@ -214,10 +215,10 @@ type treeLine struct {
 // place, which still reads as "under the same chain".
 const maxIndent = 30
 
-// pruneForest removes the units a caller hides and splices their children into
+// PruneForest removes the units a caller hides and splices their children into
 // the parent, so hiding settled work does not leave orphaned connectors or
 // indent a chain by levels that are no longer on screen.
-func pruneForest(roots []*forestNode, hide func(string) bool) []*forestNode {
+func PruneForest(roots []*forestNode, hide func(string) bool) []*forestNode {
 	var out []*forestNode
 	var prune func(n *forestNode) []*forestNode
 	prune = func(n *forestNode) []*forestNode {
@@ -237,10 +238,10 @@ func pruneForest(roots []*forestNode, hide func(string) bool) []*forestNode {
 	return out
 }
 
-// applyFolds removes the children of every folded node and reports how many
+// ApplyFolds removes the children of every folded node and reports how many
 // descendants each fold hides, so a folded branch still says how much is under
 // it. A fold on a leaf does nothing.
-func applyFolds(roots []*forestNode, folded map[string]bool) ([]*forestNode, map[string]int) {
+func ApplyFolds(roots []*forestNode, folded map[string]bool) ([]*forestNode, map[string]int) {
 	counts := map[string]int{}
 	var descendants func(n *forestNode) int
 	descendants = func(n *forestNode) int {
@@ -267,8 +268,8 @@ func applyFolds(roots []*forestNode, folded map[string]bool) ([]*forestNode, map
 	return roots, counts
 }
 
-// foldable returns the ids that have children after hidden work is pruned.
-func foldable(roots []*forestNode) []string {
+// Foldable returns the ids that have children after hidden work is pruned.
+func Foldable(roots []*forestNode) []string {
 	var out []string
 	var walk func(n *forestNode)
 	walk = func(n *forestNode) {
@@ -285,23 +286,23 @@ func foldable(roots []*forestNode) []string {
 	return out
 }
 
-// flattenForest walks the forest depth first and returns every unit with its
+// FlattenForest walks the forest depth first and returns every unit with its
 // connector prefix.
-func flattenForest(roots []*forestNode) []treeLine {
-	var out []treeLine
+func FlattenForest(roots []*forestNode) []TreeLine {
+	var out []TreeLine
 	var walk func(n *forestNode, prefix string, depth int, last, isRoot bool)
 	walk = func(n *forestNode, prefix string, depth int, last, isRoot bool) {
 		branch, childPrefix := "", prefix
 		switch {
 		case isRoot:
-		case runeLen(prefix) >= maxIndent:
+		case RuneLen(prefix) >= maxIndent:
 			branch, childPrefix = "› ", prefix
 		case last:
 			branch, childPrefix = "└─", prefix+"  "
 		default:
 			branch, childPrefix = "├─", prefix+"│ "
 		}
-		out = append(out, treeLine{ID: n.ID, Prefix: prefix + branch, Loop: n.Loop, Label: n.Label})
+		out = append(out, TreeLine{ID: n.ID, Prefix: prefix + branch, Loop: n.Loop, Label: n.Label})
 		for i, c := range n.Children {
 			walk(c, childPrefix, depth+1, i == len(n.Children)-1, false)
 		}
@@ -310,4 +311,26 @@ func flattenForest(roots []*forestNode) []treeLine {
 		walk(r, "", 0, true, true)
 	}
 	return out
+}
+
+// loopChildKind reads the kind and round back out of a generated unit id. The
+// loop row names the loop, so the suffix carries the rest.
+func LoopChildKind(loopID, unitID string) (string, int, bool) {
+	rest := strings.TrimPrefix(unitID, loopID+"-")
+	if rest == unitID {
+		return "", 0, false
+	}
+	i := strings.LastIndex(rest, "-")
+	if i < 0 {
+		return "", 0, false
+	}
+	kind := rest[:i]
+	if kind != "review" && kind != "fix" {
+		return "", 0, false
+	}
+	round, err := strconv.Atoi(rest[i+1:])
+	if err != nil {
+		return "", 0, false
+	}
+	return kind, round, true
 }

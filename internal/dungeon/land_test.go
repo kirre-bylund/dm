@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"bytes"
+	"dm/internal/plan"
 	"errors"
 	"os"
 	"os/exec"
@@ -62,8 +63,8 @@ func landSetup(t *testing.T) (planPath, statePath, repo string) {
 
 func TestLandMergesInDeclarationOrderAndGates(t *testing.T) {
 	planPath, _, repo := landSetup(t)
-	commitIn(t, worktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
-	commitIn(t, worktreePath(repo, "enc", "w2"), "b.txt", "two\n", "B")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w2"), "b.txt", "two\n", "B")
 	for _, u := range []string{"A", "B"} {
 		if code, _, stderr := runCLI("set", "unit", u, "done", "--plan", planPath); code != 0 {
 			t.Fatalf("set %s: %s", u, stderr)
@@ -83,7 +84,7 @@ func TestLandMergesInDeclarationOrderAndGates(t *testing.T) {
 	if !strings.Contains(stdout, "nothing was pushed") {
 		t.Fatalf("land must say it did not push:\n%s", stdout)
 	}
-	integration := worktreePath(repo, "enc", "integration")
+	integration := plan.WorktreePath(repo, "enc", "integration")
 	for _, f := range []string{"a.txt", "b.txt"} {
 		if _, err := os.Stat(filepath.Join(integration, f)); err != nil {
 			t.Fatalf("%s should be in the integration worktree: %v", f, err)
@@ -93,8 +94,8 @@ func TestLandMergesInDeclarationOrderAndGates(t *testing.T) {
 
 func TestLandStopsOnAConflict(t *testing.T) {
 	planPath, _, repo := landSetup(t)
-	commitIn(t, worktreePath(repo, "enc", "w1"), "shared.txt", "one\n", "A")
-	commitIn(t, worktreePath(repo, "enc", "w2"), "shared.txt", "two\n", "B")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "shared.txt", "one\n", "A")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w2"), "shared.txt", "two\n", "B")
 	for _, u := range []string{"A", "B"} {
 		if code, _, stderr := runCLI("set", "unit", u, "done", "--plan", planPath); code != 0 {
 			t.Fatalf("set %s: %s", u, stderr)
@@ -126,14 +127,14 @@ func TestLandWithNothingDone(t *testing.T) {
 
 func TestLandReportsAFailedGate(t *testing.T) {
 	planPath, _, repo := landSetup(t)
-	commitIn(t, worktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
 	if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", planPath); code != 0 {
 		t.Fatalf("set: %s", stderr)
 	}
 	// B never lands, so only A's gate runs, and it fails.
-	plan := strings.Replace(twoWorkerPlan, "accept: test -f a.txt", "accept: false", 1)
-	plan = strings.Replace(plan, "%REPO%", repo, 1)
-	if err := os.WriteFile(planPath, []byte(plan), 0o644); err != nil {
+	p := strings.Replace(twoWorkerPlan, "accept: test -f a.txt", "accept: false", 1)
+	p = strings.Replace(p, "%REPO%", repo, 1)
+	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -155,7 +156,7 @@ func TestAChangeOutsideTheDeclaredPathsBlocks(t *testing.T) {
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
 	}
-	wt := worktreePath(repo, "enc", "w1")
+	wt := plan.WorktreePath(repo, "enc", "w1")
 	if err := os.MkdirAll(filepath.Join(wt, "src"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -163,8 +164,8 @@ func TestAChangeOutsideTheDeclaredPathsBlocks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(wt, "elsewhere.txt"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := strings.Replace(planFor(repo), "paths: [src/**]", "paths: [src/**]", 1)
-	if err := os.WriteFile(planPath, []byte(plan), 0o644); err != nil {
+	p := strings.Replace(planFor(repo), "paths: [src/**]", "paths: [src/**]", 1)
+	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -175,7 +176,7 @@ func TestAChangeOutsideTheDeclaredPathsBlocks(t *testing.T) {
 	if !strings.Contains(stdout, "blocked: A") {
 		t.Fatalf("output:\n%s", stdout)
 	}
-	st, _ := LoadState(statePath)
+	st, _ := plan.LoadState(statePath)
 	if got := st.Units["A"].Note; !strings.Contains(got, "outside your paths: elsewhere.txt") {
 		t.Fatalf("note %q", got)
 	}
@@ -241,7 +242,7 @@ func TestLandMergesOneBranchOncePerMinion(t *testing.T) {
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
 	}
-	wt := worktreePath(repo, "enc", "w1")
+	wt := plan.WorktreePath(repo, "enc", "w1")
 	commitIn(t, wt, "a.txt", "one\n", "A")
 	commitIn(t, wt, "c.txt", "two\n", "C")
 	for _, u := range []string{"A", "C"} {
@@ -299,9 +300,9 @@ func TestLandGroupsByFirstDoneUnit(t *testing.T) {
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
 	}
-	commitIn(t, worktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
-	commitIn(t, worktreePath(repo, "enc", "w1"), "c.txt", "three\n", "C")
-	commitIn(t, worktreePath(repo, "enc", "w2"), "b.txt", "two\n", "B")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "c.txt", "three\n", "C")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w2"), "b.txt", "two\n", "B")
 	for _, u := range []string{"A", "B", "C"} {
 		if code, _, stderr := runCLI("set", "unit", u, "done", "--plan", planPath); code != 0 {
 			t.Fatalf("set %s: %s", u, stderr)
@@ -347,7 +348,7 @@ func TestPassingReviewPromotesItsFixForLand(t *testing.T) {
 			if err := os.WriteFile(report, []byte(tc.report), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			st := &State{Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+			st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 			for _, u := range p.Units {
 				st.SetUnit(u.ID, "planned", "")
 			}
@@ -387,10 +388,10 @@ func TestPassingReviewPromotesItsFixForLand(t *testing.T) {
 // dies with its children instead of holding the land open past the limit.
 func TestLandGateIsBoundedAndKillsItsChildren(t *testing.T) {
 	planPath, _, repo := landSetup(t)
-	commitIn(t, worktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
-	plan := strings.Replace(twoWorkerPlan, "accept: test -f a.txt", "accept: sleep 4; true", 1)
-	plan = strings.Replace(plan, "%REPO%", repo, 1)
-	if err := os.WriteFile(planPath, []byte(plan), 0o644); err != nil {
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
+	p := strings.Replace(twoWorkerPlan, "accept: test -f a.txt", "accept: sleep 4; true", 1)
+	p = strings.Replace(p, "%REPO%", repo, 1)
+	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", planPath); code != 0 {
@@ -427,14 +428,14 @@ func TestAnInterruptedLandSaysSoAndExitsNotZero(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan := "encounter: enc\nrepo: " + repo + "\nbase: main\nminions:\n  - {id: w1, role: worker, worktree: w1}\nunits:\n" +
+	p := "encounter: enc\nrepo: " + repo + "\nbase: main\nminions:\n  - {id: w1, role: worker, worktree: w1}\nunits:\n" +
 		"  - id: A\n    minion: w1\n    paths: [a.txt]\n    goal: First change.\n    accept: " + gate + "\n"
-	planPath, statePath, root := encounter(t, repo, plan)
+	planPath, statePath, root := encounter(t, repo, p)
 	t.Chdir(root)
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
 	}
-	commitIn(t, worktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
 	if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", planPath); code != 0 {
 		t.Fatalf("set: %s", stderr)
 	}
@@ -473,7 +474,7 @@ func TestAnInterruptedLandSaysSoAndExitsNotZero(t *testing.T) {
 	if strings.Contains(text, "nothing was pushed") {
 		t.Fatalf("an interrupted land must not report the branch as ready:\n%s", text)
 	}
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +487,7 @@ func TestAnInterruptedLandSaysSoAndExitsNotZero(t *testing.T) {
 // silently ignored, so nobody believes it renamed anything.
 func TestLandRefusesBranchWithoutAll(t *testing.T) {
 	planPath, _, repo := landSetup(t)
-	commitIn(t, worktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
 	if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", planPath); code != 0 {
 		t.Fatalf("set: %s", stderr)
 	}
@@ -501,7 +502,7 @@ func TestLandRefusesBranchWithoutAll(t *testing.T) {
 	if strings.Contains(stdout, "merged") {
 		t.Fatalf("a refused land must merge nothing:\n%s", stdout)
 	}
-	if _, err := gitRun(repo, "rev-parse", "--verify", "refs/heads/enc/renamed"); err == nil {
+	if _, err := plan.GitRun(repo, "rev-parse", "--verify", "refs/heads/enc/renamed"); err == nil {
 		t.Fatalf("the refused branch must not exist")
 	}
 }

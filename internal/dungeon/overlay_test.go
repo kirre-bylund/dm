@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestReaderRendersMarkdown(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	p := writePlan(t, statusPlan)
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state.json")
 	report := filepath.Join(dir, "reports", "A.md")
@@ -22,13 +23,13 @@ func TestReaderRendersMarkdown(t *testing.T) {
 	if err := os.WriteFile(report, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st := State{Encounter: "st", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	st.Attach("A", report)
-	if err := SaveState(state, st); err != nil {
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
 
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	m = press(t, m, "d")
 	m = press(t, m, "enter")
 
@@ -50,20 +51,20 @@ func TestReaderRendersMarkdown(t *testing.T) {
 }
 
 func TestReaderLeavesPlainTextAlone(t *testing.T) {
-	plan := writePlan(t, statusPlan)
+	p := writePlan(t, statusPlan)
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state.json")
 	log := filepath.Join(dir, "build.log")
 	if err := os.WriteFile(log, []byte("# not a heading\nplain line\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st := State{Encounter: "st", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	st.Attach("A", log)
-	if err := SaveState(state, st); err != nil {
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
 
-	m := newTestView(t, plan, state)
+	m := newTestView(t, p, state)
 	m = press(t, m, "d")
 	m = press(t, m, "enter")
 	if out := m.View(); !strings.Contains(out, "# not a heading") {
@@ -71,9 +72,9 @@ func TestReaderLeavesPlainTextAlone(t *testing.T) {
 	}
 }
 
-func writeReport(t *testing.T, body string) (plan, state string) {
+func writeReport(t *testing.T, body string) (p, state string) {
 	t.Helper()
-	plan = writePlan(t, statusPlan)
+	p = writePlan(t, statusPlan)
 	dir := t.TempDir()
 	state = filepath.Join(dir, "state.json")
 	report := filepath.Join(dir, "reports", "A.md")
@@ -83,12 +84,12 @@ func writeReport(t *testing.T, body string) (plan, state string) {
 	if err := os.WriteFile(report, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st := State{Encounter: "st", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
+	st := plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	st.Attach("A", report)
-	if err := SaveState(state, st); err != nil {
+	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
-	return plan, state
+	return p, state
 }
 
 func TestReaderSearchJumpsAndCycles(t *testing.T) {

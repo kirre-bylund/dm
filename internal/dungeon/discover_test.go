@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +40,7 @@ func TestDiscoverPlansListsNewestTouchFirst(t *testing.T) {
 	touchEncounter(t, filepath.Join(root, ".dungeon", "plan.yaml"), base)
 	t.Chdir(root)
 
-	found := discoverPlans()
+	found := plan.DiscoverPlans()
 	if len(found) != 3 {
 		t.Fatalf("found %d plans, want 3: %+v", len(found), found)
 	}
@@ -65,7 +66,7 @@ func TestDiscoverPlansListsAnUnreadablePlan(t *testing.T) {
 	}
 	t.Chdir(root)
 
-	found := discoverPlans()
+	found := plan.DiscoverPlans()
 	if len(found) != 2 {
 		t.Fatalf("found %d plans, want 2", len(found))
 	}
@@ -95,7 +96,7 @@ func TestDiscoverPlansRanksAStateWriteAsATouch(t *testing.T) {
 	touchEncounter(t, state, base.Add(time.Hour))
 	t.Chdir(root)
 
-	found := discoverPlans()
+	found := plan.DiscoverPlans()
 	if len(found) != 2 || found[0].Name != "auth" {
 		t.Fatalf("a state write should lift the encounter: %+v", found)
 	}
@@ -183,7 +184,7 @@ func TestPickerChoosesAnEncounter(t *testing.T) {
 	m := viewModel{
 		width:    100,
 		height:   30,
-		choosing: []Encounter{{Path: first, Name: "root"}, {Path: second, Name: "auth"}},
+		choosing: []plan.Encounter{{Path: first, Name: "root"}, {Path: second, Name: "auth"}},
 	}
 	out := m.View()
 	for _, want := range []string{"choose an encounter", "root", "auth", "enter open"} {
@@ -203,7 +204,7 @@ func TestPickerChoosesAnEncounter(t *testing.T) {
 	if m.planPath != second {
 		t.Fatalf("planPath %q, want %q", m.planPath, second)
 	}
-	if m.statePath != StatePath(second) {
-		t.Fatalf("statePath %q, want %q", m.statePath, StatePath(second))
+	if m.statePath != plan.StatePath(second) {
+		t.Fatalf("statePath %q, want %q", m.statePath, plan.StatePath(second))
 	}
 }

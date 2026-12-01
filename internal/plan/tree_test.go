@@ -1,4 +1,4 @@
-package dungeon
+package plan
 
 import (
 	"fmt"
@@ -20,10 +20,10 @@ func forestOf(t *testing.T, plan string) []*forestNode {
 	t.Helper()
 	p := decodeOK(t, plan)
 	st, _ := LoadState(t.TempDir() + "/missing.json")
-	return buildForest(buildSnapshot(p, "plan.yaml", st, nil))
+	return BuildForest(BuildSnapshot(p, "plan.yaml", st, nil))
 }
 
-func idsIn(lines []treeLine) []string {
+func idsIn(lines []TreeLine) []string {
 	out := make([]string, 0, len(lines))
 	for _, l := range lines {
 		out = append(out, l.ID)
@@ -33,7 +33,7 @@ func idsIn(lines []treeLine) []string {
 
 func TestForestPlacesEveryUnitExactlyOnce(t *testing.T) {
 	roots := forestOf(t, diamondPlan)
-	got := idsIn(flattenForest(roots))
+	got := idsIn(FlattenForest(roots))
 	want := []string{"A", "B", "C", "D"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("got %v, want %v", got, want)
@@ -57,7 +57,7 @@ func TestForestNestsUnderTheDeepestDependency(t *testing.T) {
 
 func TestForestConnectors(t *testing.T) {
 	roots := forestOf(t, diamondPlan)
-	lines := flattenForest(roots)
+	lines := FlattenForest(roots)
 	prefix := map[string]string{}
 	for _, l := range lines {
 		prefix[l.ID] = l.Prefix
@@ -76,7 +76,7 @@ func TestForestConnectors(t *testing.T) {
 func TestForestHidingKeepsTheChildren(t *testing.T) {
 	roots := forestOf(t, diamondPlan)
 	hide := func(id string) bool { return id == "A" }
-	got := idsIn(flattenForest(pruneForest(roots, hide)))
+	got := idsIn(FlattenForest(PruneForest(roots, hide)))
 	if strings.Join(got, ",") != "B,C,D" {
 		t.Fatalf("hiding a settled root must keep its children, got %v", got)
 	}
@@ -98,13 +98,13 @@ func TestForestCapsTheIndent(t *testing.T) {
 	if f := Validate(p); len(f) > 0 {
 		t.Fatalf("findings: %v", f)
 	}
-	snap := buildSnapshot(p, "plan.yaml", State{}, nil)
-	lines := flattenForest(buildForest(snap))
+	snap := BuildSnapshot(p, "plan.yaml", State{}, nil)
+	lines := FlattenForest(BuildForest(snap))
 	if len(lines) != 20 {
 		t.Fatalf("got %d lines, want 20", len(lines))
 	}
 	for _, l := range lines {
-		if runeLen(l.Prefix) > maxIndent+2 {
+		if RuneLen(l.Prefix) > maxIndent+2 {
 			t.Fatalf("prefix %q is deeper than the cap", l.Prefix)
 		}
 	}
@@ -112,11 +112,11 @@ func TestForestCapsTheIndent(t *testing.T) {
 
 func TestApplyFoldsCountsWhatItHides(t *testing.T) {
 	roots := forestOf(t, diamondPlan)
-	folded, counts := applyFolds(roots, map[string]bool{"A": true})
+	folded, counts := ApplyFolds(roots, map[string]bool{"A": true})
 	if counts["A"] != 3 {
 		t.Fatalf("folding A hides %d, want 3", counts["A"])
 	}
-	got := idsIn(flattenForest(folded))
+	got := idsIn(FlattenForest(folded))
 	if strings.Join(got, ",") != "A" {
 		t.Fatalf("got %v, want just A", got)
 	}
@@ -124,14 +124,14 @@ func TestApplyFoldsCountsWhatItHides(t *testing.T) {
 
 func TestFoldingALeafDoesNothing(t *testing.T) {
 	roots := forestOf(t, diamondPlan)
-	_, counts := applyFolds(roots, map[string]bool{"D": true})
+	_, counts := ApplyFolds(roots, map[string]bool{"D": true})
 	if len(counts) != 0 {
 		t.Fatalf("a leaf has nothing to hide, got %v", counts)
 	}
 }
 
 func TestFoldableListsOnlyNodesWithChildren(t *testing.T) {
-	got := foldable(forestOf(t, diamondPlan))
+	got := Foldable(forestOf(t, diamondPlan))
 	if strings.Join(got, ",") != "A,C" {
 		t.Fatalf("got %v, want A,C", got)
 	}
@@ -167,7 +167,7 @@ func loopForestOf(t *testing.T, src string, set map[string]string) []*forestNode
 			t.Fatal(err)
 		}
 	}
-	return buildForest(buildSnapshot(e, "plan.yaml", st, nil))
+	return BuildForest(BuildSnapshot(e, "plan.yaml", st, nil))
 }
 
 func nodeByID(roots []*forestNode, id string) *forestNode {
@@ -195,13 +195,13 @@ func nodeByID(roots []*forestNode, id string) *forestNode {
 func TestForestNestsLoopUnderItsEntryDep(t *testing.T) {
 	roots := loopForestOf(t, loopForestPlan, nil)
 	if len(roots) != 1 || roots[0].ID != "A" {
-		t.Fatalf("roots %v, want just A", idsIn(flattenForest(roots)))
+		t.Fatalf("roots %v, want just A", idsIn(FlattenForest(roots)))
 	}
 	loop := nodeByID(roots, "polish")
 	if loop == nil || !loop.Loop {
-		t.Fatalf("the loop is not a node: %v", idsIn(flattenForest(roots)))
+		t.Fatalf("the loop is not a node: %v", idsIn(FlattenForest(roots)))
 	}
-	if got := idsIn(flattenForest(roots)); strings.Join(got, ",") != "A,polish,polish-review-1,polish-fix-1,polish-review-2,polish-fix-2,polish-review-3" {
+	if got := idsIn(FlattenForest(roots)); strings.Join(got, ",") != "A,polish,polish-review-1,polish-fix-1,polish-review-2,polish-fix-2,polish-review-3" {
 		t.Fatalf("flattened %v", got)
 	}
 }
@@ -211,7 +211,7 @@ func TestForestNestsLoopUnderItsEntryDep(t *testing.T) {
 func TestForestPlacesLoopByItsFirstUnitWhenItHasNoEntryDeps(t *testing.T) {
 	src := strings.Replace(loopForestPlan, ", deps: [A]}", "}", 1)
 	roots := loopForestOf(t, src, map[string]string{"polish-review-1": "working"})
-	got := idsIn(flattenForest(roots))
+	got := idsIn(FlattenForest(roots))
 	if len(got) == 0 || got[0] != "polish" {
 		t.Fatalf("the loop should take its first unit's place, got %v", got)
 	}

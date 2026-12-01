@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/plan"
 	"fmt"
 	"io"
 )
@@ -12,8 +13,8 @@ import (
 
 // downOpts is one down: what to stop, how hard, and where to say it.
 type downOpts struct {
-	plan  Plan
-	state *State
+	plan  plan.Plan
+	state *plan.State
 	force bool
 	out   io.Writer
 }
@@ -36,7 +37,7 @@ func down(ctx context.Context, h dm, o downOpts) (stopped, refused []string, err
 		// A working lane is refused, and so is one the backend cannot classify:
 		// closing a pane on a guess stops work silently, which is the one thing
 		// this command must not do.
-		if (a.Status == AgentWorking || a.Status == AgentUnknown) && !o.force {
+		if (a.Status == plan.AgentWorking || a.Status == plan.AgentUnknown) && !o.force {
 			refused = append(refused, m.ID)
 			fmt.Fprintf(o.out, "%s is %s in %s; not closing it. pass --force to stop it anyway\n",
 				m.ID, a.Status, a.Pane)
@@ -77,9 +78,9 @@ func downCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if *statePath == "" {
-		*statePath = StatePath(*planPath)
+		*statePath = plan.StatePath(*planPath)
 	}
-	st, err := LoadState(*statePath)
+	st, err := plan.LoadState(*statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
@@ -100,7 +101,7 @@ func downCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
-	if err := SaveState(*statePath, st); err != nil {
+	if err := plan.SaveState(*statePath, st); err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}

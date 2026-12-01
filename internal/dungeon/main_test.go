@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"bytes"
+	"dm/internal/plan"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -96,7 +97,7 @@ func TestCheckJSON(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, want 0", code)
 	}
-	var got []Finding
+	var got []plan.Finding
 	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
 		t.Fatalf("not JSON: %v in %q", err, stdout)
 	}
@@ -202,11 +203,11 @@ func TestStatusJSONShowsPanes(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	var snap Snapshot
+	var snap plan.Snapshot
 	if err := json.Unmarshal([]byte(stdout), &snap); err != nil {
 		t.Fatalf("not JSON: %v", err)
 	}
-	var found UnitRow
+	var found plan.UnitRow
 	for _, u := range snap.Units {
 		if u.ID == "api-timeout" {
 			found = u
@@ -235,8 +236,8 @@ func TestStatusRefusesABrokenPlan(t *testing.T) {
 func TestStateEncounterMismatch(t *testing.T) {
 	path := writePlan(t, goodPlan)
 	state := filepath.Join(t.TempDir(), "state.json")
-	other := State{Encounter: "something-else", Units: map[string]UnitState{}, Minions: map[string]MinionState{}}
-	if err := SaveState(state, other); err != nil {
+	other := plan.State{Encounter: "something-else", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
+	if err := plan.SaveState(state, other); err != nil {
 		t.Fatal(err)
 	}
 	code, _, stderr := runCLI("set", "unit", "recon", "working", "--plan", path, "--state", state)
@@ -285,7 +286,7 @@ func TestOpenMuxSelectsTheBackend(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("status %v exit %d: %s", args, code, stderr)
 		}
-		var snap Snapshot
+		var snap plan.Snapshot
 		if err := json.Unmarshal([]byte(stdout), &snap); err != nil {
 			t.Fatalf("status %v is not JSON: %v", args, err)
 		}
@@ -311,13 +312,13 @@ func TestOpenMuxSelectsTheBackend(t *testing.T) {
 
 // A status word outside the boundary's vocabulary is unknown, never guessed.
 func TestParseDMStateRefusesToGuess(t *testing.T) {
-	cases := map[string]AgentState{
-		"working": AgentWorking,
-		"idle":    AgentIdle,
-		"blocked": AgentBlocked,
-		"done":    AgentDone,
-		"busy":    AgentUnknown,
-		"":        AgentUnknown,
+	cases := map[string]plan.AgentState{
+		"working": plan.AgentWorking,
+		"idle":    plan.AgentIdle,
+		"blocked": plan.AgentBlocked,
+		"done":    plan.AgentDone,
+		"busy":    plan.AgentUnknown,
+		"":        plan.AgentUnknown,
 	}
 	for in, want := range cases {
 		if got := parseDMState(in); got != want {

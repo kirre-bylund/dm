@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/plan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,7 +42,7 @@ func TestDownStopsIdleLanesAndLeavesTheRun(t *testing.T) {
 	if !strings.Contains(string(calls), `"action":"close-workspace"`) {
 		t.Fatalf("the encounter workspace should be closed:\n%s", calls)
 	}
-	st, _ := LoadState(statePath)
+	st, _ := plan.LoadState(statePath)
 	if st.MinionStatus("w1") != "absent" {
 		t.Fatalf("minion %q, want absent", st.MinionStatus("w1"))
 	}
@@ -64,7 +65,7 @@ func TestDownRefusesToStopAWorkingLane(t *testing.T) {
 	if strings.Contains(string(calls), `"action":"close-workspace"`) {
 		t.Fatalf("the workspace must stay while a lane is working:\n%s", calls)
 	}
-	st, _ := LoadState(statePath)
+	st, _ := plan.LoadState(statePath)
 	if st.MinionStatus("w2") != "absent" {
 		// w2 was never recorded as spawned in this test, so absent is the default
 		t.Fatalf("w2 %q", st.MinionStatus("w2"))
@@ -89,12 +90,12 @@ func TestDownForceStopsEverything(t *testing.T) {
 // setToken stamps the run's state with a token, as a first up would have.
 func setToken(t *testing.T, statePath, token string) {
 	t.Helper()
-	st, err := LoadState(statePath)
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	st.Token = token
-	if err := SaveState(statePath, st); err != nil {
+	if err := plan.SaveState(statePath, st); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -145,11 +146,11 @@ func TestDownInterruptsATokenizedPinnedLane(t *testing.T) {
 	if err := os.WriteFile(os.Getenv("FAKE_WS"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := strings.Replace(twoWorkerPlan, "%REPO%", repo, 1)
-	plan = strings.Replace(plan,
+	p := strings.Replace(twoWorkerPlan, "%REPO%", repo, 1)
+	p = strings.Replace(p,
 		"{id: w1, role: worker, worktree: w1}",
 		"{id: w1, role: worker, worktree: w1, pane: \"w9:p2\"}", 1)
-	planPath, statePath, _ := encounter(t, repo, plan)
+	planPath, statePath, _ := encounter(t, repo, p)
 	setToken(t, statePath, "7f")
 	t.Setenv("HERDR_WORKSPACE_ID", "w9")
 
