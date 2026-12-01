@@ -1747,16 +1747,26 @@ async function loadOlder() {
 // and wrapped again at the page's width. The read poll cannot do that, because
 // a read reply is rows with the pty's wrap already baked in.
 
-// RECORD_LINES_MAX bounds the rows this page keeps for one pane.
+// RECORD_LINES_MAX bounds the rows this page keeps for one pane, and
+// RECORD_LINE_MAX bounds one row that soft lines were joined into. A program
+// that prints without a newline never commits a row, so without the second
+// bound one string would grow for as long as it prints. A continuation past the
+// bound starts a new row instead of joining, which is one break this page adds
+// on the one case the pty gave it no line structure for.
 const RECORD_LINES_MAX = 4000;
+const RECORD_LINE_MAX = 8192;
 
 // recordLines folds one record's lines into the page's, joining a soft line to
 // the one before it: w names the wrap the pty applied and the page re-wraps.
 function recordLines(lines, into) {
   for (const line of lines || []) {
     const text = (line.s || []).map((span) => span[1]).join("");
-    if (line.w === "soft" && into.length) into[into.length - 1] += text;
-    else into.push(text);
+    const last = into.length - 1;
+    if (line.w === "soft" && last >= 0 && into[last].length + text.length <= RECORD_LINE_MAX) {
+      into[last] += text;
+    } else {
+      into.push(text);
+    }
   }
   return into;
 }
