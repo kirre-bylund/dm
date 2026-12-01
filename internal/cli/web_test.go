@@ -272,3 +272,70 @@ func TestAnnounceWebServed(t *testing.T) {
 		}
 	}
 }
+
+// TestDaemonWebRestartAsks proves dm web --restart sends the daemon the address
+// and token it resolved, and reads the new link back from the answer.
+func TestDaemonWebRestartAsks(t *testing.T) {
+	const reply = `{"auto":true,"url":"http://127.0.0.1:9/?t=new0001","addr":"127.0.0.1:9"}`
+	startFakeServer(t, "web", func(_ net.Conn, req wire.Msg) (wire.Msg, bool) {
+		if req.Action != "web-restart" {
+			return wire.Msg{OK: false, Error: "unknown action"}, false
+		}
+		if req.WebAddr != "127.0.0.1:9" || req.WebToken != "new0001" {
+			return wire.Msg{OK: false, Error: "restart without the resolved address and token"}, false
+		}
+		return wire.Msg{OK: true, Res: json.RawMessage(reply)}, true
+	})
+
+	info, err := daemonWebRestart(paths.StateDir(), "web", "127.0.0.1:9", "new0001")
+	if err != nil {
+		t.Fatalf("daemonWebRestart: %v", err)
+	}
+	if info.URL != "http://127.0.0.1:9/?t=new0001" || info.Addr != "127.0.0.1:9" {
+		t.Fatalf("web-restart = %+v", info)
+	}
+}
+
+// TestDaemonWebRestartRefusals proves the two failures a script must read from
+// the exit status: no daemon to restart, and a bind the daemon refused.
+func TestDaemonWebRestartRefusals(t *testing.T) {
+	t.Run("no daemon", func(t *testing.T) {
+		t.Setenv("DM_STATE", t.TempDir())
+		_, err := daemonWebRestart(paths.StateDir(), "ghost", "127.0.0.1:8099", "")
+		if err == nil || !strings.Contains(err.Error(), "no running daemon") {
+			t.Fatalf("error = %v, want the missing daemon", err)
+		}
+	})
+	t.Run("bind failure", func(t *testing.T) {
+		startFakeServer(t, "web", okHandler(`{"auto":false,"url":"","addr":"","error":"bind: address already in use"}`))
+		_, err := daemonWebRestart(paths.StateDir(), "web", "127.0.0.1:8099", "")
+		if err == nil || !strings.Contains(err.Error(), "address already in use") {
+			t.Fatalf("error = %v, want the daemon's bind failure", err)
+		}
+	})
+}
+
+// TestRestartWebRefusesReadOnly proves dm web --restart cannot quietly drop a
+// safety flag: the daemon's page always takes input, so the run refuses rather
+// than binding a writable listener the operator asked to be read-only.
+func TestRestartWebRefusesReadOnly(t *testing.T) {
+	c := webFlags(t, "", "--restart", "--read-only")
+	err := restartWeb(c)
+	if err == nil || !strings.Contains(err.Error(), "--read-only") {
+		t.Fatalf("restartWeb = %v, want a refusal naming --read-only", err)
+	}
+}
+
+// TestAnnounceWebRestarted proves the run says the daemon rebound the listener
+// and prints the new link, so a rotated token does not leave the old URL in
+// front of the operator.
+func TestAnnounceWebRestarted(t *testing.T) {
+	var out bytes.Buffer
+	announceWebRestarted(&out, "main", "http://127.0.0.1:8099/?t=new0001")
+	got := out.String()
+	for _, want := range []string{"session main", "http://127.0.0.1:8099/?t=new0001", "rebound"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("output %q does not name %q", got, want)
+		}
+	}
+}

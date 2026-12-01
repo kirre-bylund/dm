@@ -101,6 +101,12 @@ type Msg struct {
 	// allows a size: the bare resize, a pane claim and resize-split stay
 	// refused for every viewer.
 	Control bool `json:"control,omitempty"`
+	// WebAddr and WebToken ride the web-restart request: the address and the
+	// token the daemon rebinds its own web listener with. Empty means the
+	// daemon's configured web-addr and the session's web.token, the way
+	// `dm web` resolves both.
+	WebAddr  string `json:"webAddr,omitempty"`
+	WebToken string `json:"webToken,omitempty"`
 
 	Cols int `json:"cols,omitempty"`
 	Rows int `json:"rows,omitempty"`

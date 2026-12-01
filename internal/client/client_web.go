@@ -211,20 +211,20 @@ func webContentFor(v *webFloat) webContent {
 		for _, line := range wrapText(info.Error, webWrapCols) {
 			rows = append(rows, webLine{text: line})
 		}
-		return webContent{rows: append(rows, webLine{text: "fix web-addr, or run dm web by hand", dim: true})}
+		return webContent{rows: append(rows, webLine{text: "fix web-addr, then run dm web --restart", dim: true})}
 	case !info.Auto:
 		// The daemon holds no listener: the key is off, or a reload turned it
 		// on after startWeb ran and nothing binds it. The reply cannot tell the
-		// two apart, so the rows stay true for both and name the restart, since
-		// a reload alone never starts one.
+		// two apart, so the rows stay true for both and name the command that
+		// binds one now, which is what a reload cannot do.
 		return webContent{rows: []webLine{
 			{text: "the session daemon holds no web listener", dim: true},
-			{text: "start it with web-auto true, or run dm web by hand"},
+			{text: "run dm web --restart, or set web-auto true and restart"},
 		}}
 	case info.URL == "":
 		return webContent{rows: []webLine{
 			{text: "the daemon started no web listener", dim: true},
-			{text: "run dm web by hand", dim: true},
+			{text: "run dm web --restart", dim: true},
 		}}
 	}
 	out := webContent{rows: []webLine{{text: info.URL}}}

@@ -29,10 +29,12 @@ listener, the command prints that URL and binds nothing. An explicit `--addr` or
 
 The daemon binds `web-addr` when the server starts. The token comes from
 `web-token`, or from the session's `web.token`. A failed bind leaves the
-session running and holds the error. Fix `web-addr`, or run `dm web` by hand. A
-`reload` neither starts nor stops the listener, because the server fixes both
-at start. Set the node before the session. The daemon's listener always takes
-input, so run `dm web --read-only` when the page must not.
+session running and holds the error. Fix `web-addr`, then run `dm web
+--restart`. A `reload` neither starts nor stops the listener, because the
+server fixes both at start; `dm web --restart` is the command that closes the
+daemon's listener and binds a fresh one. Name `--addr` or `--token` to move it,
+or leave both out to rebind what the config names. The daemon's listener always
+takes input, so run `dm web --read-only` when the page must not.
 
 The `U` key, the `web-url` action, opens a floating pane with the URL and its QR
 code. The key reads the daemon, not the config, so the floating pane shows what

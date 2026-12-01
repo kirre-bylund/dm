@@ -27,7 +27,10 @@ type webInfoReply struct {
 // runs without its page.
 func (s *server) startWeb(root string) {
 	s.mu.Lock()
-	cfg, name := s.cfg, s.st.Name
+	cfg := s.cfg
+	// The root is remembered so a restart rebinds the same state tree: the
+	// session's web.token lives under it.
+	s.root = root
 	s.mu.Unlock()
 	if !cfg.WebAuto() {
 		return
@@ -38,8 +41,19 @@ func (s *server) startWeb(root string) {
 	if cfg.WebTokenSet() {
 		token = cfg.WebToken()
 	}
+	s.bindWeb(cfg.WebAddr(), token)
+}
+
+// bindWeb binds the daemon's listener at addr with token and remembers it with
+// its URL, or remembers the failure and logs it. An empty token keeps the
+// session's web.token, the way `dm web` does. The caller closes any listener
+// this one replaces.
+func (s *server) bindWeb(addr, token string) {
+	s.mu.Lock()
+	name, root := s.st.Name, s.root
+	s.mu.Unlock()
 	srv, err := webui.Listen(webui.Config{
-		Addr:    cfg.WebAddr(),
+		Addr:    addr,
 		Session: name,
 		Root:    root,
 		Token:   token,
@@ -54,6 +68,7 @@ func (s *server) startWeb(root string) {
 	s.mu.Lock()
 	s.web = srv
 	s.webURL = srv.URL()
+	s.webErr = nil
 	s.mu.Unlock()
 	log.Printf("web: %s", srv.URL())
 	go func() {
@@ -73,6 +88,23 @@ func (s *server) closeWeb() {
 	if srv != nil {
 		_ = srv.Close()
 	}
+}
+
+// webRestart closes the daemon's listener and binds a fresh one, so an operator
+// who freed a taken address, rotated the token or turned web-auto on with a
+// reload gets the page without restarting the session. An empty addr keeps the
+// config's web-addr and an empty token keeps the session's web.token. It
+// answers the web-info shape, so the caller prints the new URL or the new
+// failure the way it prints a read.
+func (s *server) webRestart(addr, token string) webInfoReply {
+	if addr == "" {
+		s.mu.Lock()
+		addr = s.cfg.WebAddr()
+		s.mu.Unlock()
+	}
+	s.closeWeb()
+	s.bindWeb(addr, token)
+	return s.webInfo()
 }
 
 // webInfo reports where the daemon's web listener stands. It is a read: the

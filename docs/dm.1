@@ -46,7 +46,7 @@ Aliases: list-sessions.
 .br
 \fB--json\fP print JSON
 .TP
-\fBdm web [-s name] [--addr host:port] [--token t] [--read-only]\fP
+\fBdm web [-s name] [--addr host:port] [--token t] [--restart] [--read-only]\fP
 serve the session to a browser, for a phone on your tailnet
 .br
 \fB--s name\fP session name
@@ -54,6 +54,8 @@ serve the session to a browser, for a phone on your tailnet
 \fB--addr host:port\fP listen address
 .br
 \fB--token t\fP access token; config.kdl web-token pins it, and one is generated when neither is set
+.br
+\fB--restart\fP close the daemon's listener and bind a fresh one
 .br
 \fB--read-only\fP refuse keys, messages and actions
 .br
@@ -1160,7 +1162,7 @@ reload config / settings
 .PP
 The toggle-secrets action turns a pane's secret redaction off and on. It exists so a human can edit a secret in place: while it is off the pane's registered values are kept and the pane's output passes through untouched, and turning it back on scrubs those values again and repaints the pane's history and screen, so nothing the reveal drew is left behind for a read-back or a scrollback to serve. It is not a security control: an agent that can reach the dm socket can flip it, as it can already type keys and read panes. The toast names the state the pane is left in.
 .PP
-The web listener belongs to the session daemon. The web-auto node set to true starts it with the server, on web-addr, with the token web-token pins or the one the session keeps in web.token. A dm web with no --addr and no --token then prints the URL the daemon already serves instead of binding a second listener on the same address; an explicit flag still binds its own. Before the first attach there is no daemon, so dm web binds one as it always did. The web-url key opens a temporary float with that URL and its QR code under it, and closes on esc, q or the key again.
+The web listener belongs to the session daemon. The web-auto node set to true starts it with the server, on web-addr, with the token web-token pins or the one the session keeps in web.token. A dm web with no --addr and no --token then prints the URL the daemon already serves instead of binding a second listener on the same address; an explicit flag still binds its own. Before the first attach there is no daemon, so dm web binds one as it always did. dm web --restart asks the daemon to close its listener and bind a fresh one, with --addr or --token when the run names them, so a fixed address or a rotated token lands without a session restart. The web-url key opens a temporary float with that URL and its QR code under it, and closes on esc, q or the key again.
 .SH KEYMAPS
 A keymap mode is a table of actions. A keymap node in config.kdl patches one mode, and an action the file leaves out keeps its built-in key. The built-in bindings are:
 .TP

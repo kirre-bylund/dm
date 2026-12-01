@@ -43,11 +43,47 @@ func webReply(t *testing.T, s *server) webInfoReply {
 	if !m.OK {
 		t.Fatalf("web-info failed: %s", m.Error)
 	}
+	return decodeWebReply(t, m)
+}
+
+// webRestartReply sends one web-restart request and decodes its answer, which
+// carries the web-info shape.
+func webRestartReply(t *testing.T, s *server, addr, token string) webInfoReply {
+	t.Helper()
+	cl, conn := boxConn(t)
+	m := rpcCall(t, s, cl, conn, wire.Msg{
+		Type: "req", Action: "web-restart", WebAddr: addr, WebToken: token,
+	})
+	if !m.OK {
+		t.Fatalf("web-restart failed: %s", m.Error)
+	}
+	return decodeWebReply(t, m)
+}
+
+// decodeWebReply reads the web-info shape both web requests answer with.
+func decodeWebReply(t *testing.T, m wire.Msg) webInfoReply {
+	t.Helper()
 	var out webInfoReply
 	if err := json.Unmarshal(m.Res, &out); err != nil {
-		t.Fatalf("web-info reply: %v", err)
+		t.Fatalf("web reply: %v", err)
 	}
 	return out
+}
+
+// freeAddr is an address the kernel picked and this test gave back, so the
+// listener under test can take it. The window between the close and the bind
+// is the test's; the daemon never sees it.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("hold an address: %v", err)
+	}
+	addr := held.Addr().String()
+	if err := held.Close(); err != nil {
+		t.Fatalf("release %s: %v", addr, err)
+	}
+	return addr
 }
 
 // TestWebInfoServes proves web-auto on gives the daemon a listener it owns:
@@ -199,5 +235,83 @@ func TestSnapshotCarriesWeb(t *testing.T) {
 	off, _ := webAutoServer(t, `prefix "ctrl+b"`)
 	if snapshot(off).Web {
 		t.Fatal("snapshot web = true, want false with no listener")
+	}
+}
+
+// TestWebRestartRebinds proves dm web --restart moves the daemon's listener:
+// the old port closes, the new address serves, and the answer carries the new
+// token so the operator has the link to use.
+func TestWebRestartRebinds(t *testing.T) {
+	first, second := freeAddr(t), freeAddr(t)
+	s, _ := webAutoServer(t, "prefix \"ctrl+b\"\nweb-auto true\nweb-addr \""+first+"\"")
+	live := webReply(t, s)
+	if live.Addr != first {
+		t.Fatalf("addr = %q, want the configured %q", live.Addr, first)
+	}
+
+	got := webRestartReply(t, s, second, "rotated0001")
+	if got.Error != "" {
+		t.Fatalf("error = %q, want a bound listener", got.Error)
+	}
+	if !got.Auto || got.Addr != second {
+		t.Fatalf("web-info = %+v, want a listener on %q", got, second)
+	}
+	u, err := url.Parse(got.URL)
+	if err != nil {
+		t.Fatalf("url %q: %v", got.URL, err)
+	}
+	if tok := u.Query().Get("t"); tok != "rotated0001" {
+		t.Fatalf("url token = %q, want the token the restart asked for", tok)
+	}
+
+	if conn, err := net.DialTimeout("tcp", first, 200*time.Millisecond); err == nil {
+		_ = conn.Close()
+		t.Fatalf("the old address %s still answers, want it closed", first)
+	}
+	res, err := http.Get(got.URL)
+	if err != nil {
+		t.Fatalf("GET %s: %v", got.URL, err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.StatusCode)
+	}
+}
+
+// TestWebRestartStartsAListenerAfterReload proves the command is what a reload
+// cannot do: a daemon started with the key off binds nothing, and a restart with
+// no address keeps the config's web-addr and serves.
+func TestWebRestartStartsAListenerAfterReload(t *testing.T) {
+	addr := freeAddr(t)
+	s, _ := webAutoServer(t, "prefix \"ctrl+b\"\nweb-addr \""+addr+"\"")
+	if got := webReply(t, s); got.Auto {
+		t.Fatalf("web-info = %+v, want no listener while web-auto is off", got)
+	}
+
+	got := webRestartReply(t, s, "", "")
+	if !got.Auto || got.Error != "" || got.Addr != addr {
+		t.Fatalf("web-info = %+v, want a listener on the config's %q", got, addr)
+	}
+}
+
+// TestWebRestartBindFailure proves a restart whose address is taken answers the
+// failure and holds no listener, so the caller reports it instead of a link.
+func TestWebRestartBindFailure(t *testing.T) {
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("hold an address: %v", err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+	s, _ := webAutoServer(t, "prefix \"ctrl+b\"\nweb-auto true\nweb-addr \""+freeAddr(t)+"\"")
+
+	got := webRestartReply(t, s, held.Addr().String(), "")
+	if got.Auto || got.URL != "" || got.Addr != "" {
+		t.Fatalf("web-info = %+v, want no listener on a failed bind", got)
+	}
+	if got.Error == "" {
+		t.Fatal("error is empty, want the bind failure")
+	}
+	if again := webReply(t, s); again.Error != got.Error {
+		t.Fatalf("web-info after the failure = %+v, want the same error", again)
 	}
 }

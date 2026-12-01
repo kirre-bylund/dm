@@ -121,12 +121,13 @@ var cliCommands = []cliCommand{
 	},
 	{
 		name:    "web",
-		args:    "[-s name] [--addr host:port] [--token t] [--read-only]",
+		args:    "[-s name] [--addr host:port] [--token t] [--restart] [--read-only]",
 		summary: "serve the session to a browser, for a phone on your tailnet",
 		flags: []cliFlag{
 			{"s", "name", "session name"},
 			{"addr", "host:port", "listen address"},
 			{"token", "t", "access token; config.kdl web-token pins it, and one is generated when neither is set"},
+			{"restart", "", "close the daemon's listener and bind a fresh one"},
 			{"read-only", "", "refuse keys, messages and actions"},
 		},
 		example: "dm web --addr you.ts.net:8099",

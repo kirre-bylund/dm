@@ -54,6 +54,7 @@ type cmdFlags struct {
 	addr         string
 	token        string
 	readOnly     bool
+	webRestart   bool
 	envs         []string
 	argv         []string
 	pluginSplit  bool
@@ -357,6 +358,8 @@ func (c *cmdFlags) register(name, desc string) {
 		c.fs.StringVar(&c.token, "token", "", desc)
 	case "read-only":
 		c.fs.BoolVar(&c.readOnly, "read-only", false, desc)
+	case "restart":
+		c.fs.BoolVar(&c.webRestart, "restart", false, desc)
 	case "env":
 		c.fs.Var(repeatValue{&c.envs}, "env", desc)
 	case "argv":

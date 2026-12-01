@@ -115,7 +115,7 @@ var flagDefaults = map[string]string{
 	"limit": "0", "after": "-1", "timeout": "5m0s", "dry-run": "false",
 	"all": "false", "raw": "false", "force": "false", "trust": "false", "action-json": "",
 	"argv": "", "split": "false", "window": "false", "target": "",
-	"addr": "127.0.0.1:8099", "token": "", "read-only": "false",
+	"addr": "127.0.0.1:8099", "token": "", "read-only": "false", "restart": "false",
 	"pane": "", "tool-call": "", "spec": "-",
 	"check": "false", "print": "false", "uninstall": "false",
 }
@@ -159,7 +159,8 @@ var fieldFlag = map[string]string{
 	"pluginSplit": "split", "pluginWindow": "window", "target": "target",
 	"pane": "pane", "toolCall": "tool-call", "spec": "spec",
 	"addr": "addr", "token": "token", "readOnly": "read-only",
-	"check": "check", "print": "print", "uninstall": "uninstall",
+	"webRestart": "restart",
+	"check":      "check", "print": "print", "uninstall": "uninstall",
 }
 
 // cmdFlagsMethods are the methods the walk recurses into. parse is missing on

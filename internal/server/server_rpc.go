@@ -96,6 +96,13 @@ func (s *server) handleReq(cl *client, m wire.Msg) {
 		// daemon already serves the page. Nothing here mutates.
 		s.reply(cl, m, s.webInfo(), nil)
 
+	case "web-restart":
+		// The daemon owns the listener, so only the daemon can rebind it. The
+		// request names the address and token; the old listener closes before
+		// the new one binds, and the answer is the web-info shape so the caller
+		// prints the new URL or the new failure.
+		s.reply(cl, m, s.webRestart(m.WebAddr, m.WebToken), nil)
+
 	case "read":
 		lines, st, err := s.paneLines(m.Target)
 		if err != nil {

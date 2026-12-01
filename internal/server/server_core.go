@@ -682,7 +682,10 @@ type server struct {
 	// process's whole life. endSession checks it still owns the path before it
 	// removes the directory. It is nil only for a server a test builds without
 	// Run, which holds no directory of its own.
-	lock   *paths.SessionLock
+	lock *paths.SessionLock
+	// root is the state tree this server serves, remembered from startWeb so a
+	// web restart rebinds the listener over the same session directory.
+	root   string
 	cols   int
 	rows   int
 	ln     net.Listener

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -18,6 +19,9 @@ import (
 // would only fail. An explicit flag keeps today's path, so an operator can
 // always bind their own.
 func runWeb(c *cmdFlags) error {
+	if c.webRestart {
+		return restartWeb(c)
+	}
 	explicit := c.flagGiven("addr") || c.flagGiven("token")
 	info, answered := webInfo{}, false
 	if !explicit {
@@ -41,6 +45,31 @@ func runWeb(c *cmdFlags) error {
 		Token:    token,
 		ReadOnly: c.readOnly,
 	})
+}
+
+// restartWeb asks the running session daemon to close its own web listener
+// and bind a fresh one. The daemon fixes the listener at start, so a reload
+// cannot move it: this command is how a fixed address and a rotated token land
+// without restarting the session. --read-only is refused, because the daemon's
+// page always takes input and a flag that silently did nothing would lie about
+// it.
+func restartWeb(c *cmdFlags) error {
+	if c.readOnly {
+		return errors.New("dm web --restart: the daemon's listener always takes input; drop --read-only")
+	}
+	addr, fromConfig, err := webAddr(c)
+	if err != nil {
+		return err
+	}
+	token, tokenFromConfig := webToken(c)
+	info, err := daemonWebRestart(c.root, c.session, addr, token)
+	if err != nil {
+		return err
+	}
+	announceWebAddr(os.Stdout, addr, fromConfig)
+	announceWebToken(os.Stdout, tokenFromConfig)
+	announceWebRestarted(os.Stdout, c.session, info.URL)
+	return nil
 }
 
 // webAddr resolves the listen address. An explicit --addr wins, so the flag's
