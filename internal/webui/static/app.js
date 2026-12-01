@@ -1908,8 +1908,9 @@ function applyRecord(at, rec) {
       // The pane's style table, which every span index names. Each record
       // carries the entries the table gained, in index order, so the table is
       // appended and never replaced: replacing it drops every colour the pane
-      // registered before the last record. A new subscription restates the
-      // table from index 0, which the snapshot that opens one resets.
+      // registered before the last record. A restated table says so, and the
+      // page forgets what it had before taking the entries again from zero.
+      if (rec.reset) at.styles = [];
       at.styles = (at.styles || []).concat(rec.s || []);
       scheduleScreen(at, true);
       break;
@@ -2001,10 +2002,11 @@ function openTextStream(at) {
     if (frame.pane !== at.id || !frame.record) return;
     applyRecord(at, frame.record);
   });
-  es.addEventListener("snapshot", () => {
-    // A snapshot opens a subscription. A reconnect restates the style table
-    // from index 0, so the page forgets the one it accumulated and lets the
-    // records that follow build it again.
+  es.addEventListener("open", () => {
+    // A connection is a subscription, and a subscription's table is restated
+    // from index 0. A snapshot is not the signal: the session sends one on
+    // every state change, and typing a command moves the pane's status, which
+    // cleared the table and every colour with it.
     at.styles = [];
   });
   es.addEventListener("exit", () => {

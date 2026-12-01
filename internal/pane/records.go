@@ -90,6 +90,10 @@ type RecordHead struct {
 type StylesRecord struct {
 	RecordHead
 	S []StyleEntry `json:"s"`
+	// Reset is true on the first chunk of a table a subscriber is given in
+	// full: a client that was already on the stream must forget the table it
+	// accumulated, because the entries that follow start again at index 0.
+	Reset bool `json:"reset,omitempty"`
 }
 
 // StyleEntry is one table entry. Fg and Bg are "#rrggbb" for a 24-bit colour,
@@ -768,7 +772,8 @@ func (r *Recorder) push(rec any) {
 func (r *Recorder) emitTable() {
 	for i := 0; i < len(r.styles); i += maxStyleRun {
 		end := min(i+maxStyleRun, len(r.styles))
-		r.out = append(r.out, marshalStyles(r.head(RecStyles), r.styles[i:end]))
+		reset := i == 0
+		r.out = append(r.out, marshalStyles(r.head(RecStyles), r.styles[i:end], reset))
 	}
 	r.added = nil
 	r.announced = true
@@ -785,15 +790,15 @@ func (r *Recorder) flushStyles() {
 	for len(r.added) > 0 {
 		end := min(maxStyleRun, len(r.added))
 		head := r.head(RecStyles)
-		r.out = append(r.out, marshalStyles(head, r.added[:end]))
+		r.out = append(r.out, marshalStyles(head, r.added[:end], false))
 		r.added = r.added[end:]
 	}
 }
 
 // marshalStyles encodes one styles record. The table is plain JSON, so the error
 // is impossible and only the caller's queue order matters.
-func marshalStyles(head RecordHead, entries []StyleEntry) []byte {
-	b, err := json.Marshal(&StylesRecord{RecordHead: head, S: entries})
+func marshalStyles(head RecordHead, entries []StyleEntry, reset bool) []byte {
+	b, err := json.Marshal(&StylesRecord{RecordHead: head, S: entries, Reset: reset})
 	if err != nil {
 		return []byte(`{"v":1,"t":"drop","reason":"encode","records":1}`)
 	}

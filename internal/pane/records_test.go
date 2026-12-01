@@ -269,6 +269,34 @@ func TestRecordsSpinnerUpdates(t *testing.T) {
 	}
 }
 
+// TestRecordsMarkARestatedTable proves a table given in full says so. A client
+// already on the stream accumulated entries, and a table that starts again at
+// index 0 has to be taken from zero or every colour lands on the wrong index.
+func TestRecordsMarkARestatedTable(t *testing.T) {
+	term := vt.NewTerm(40, 3)
+	rec := NewRecorder(term)
+
+	recWrite(t, term, rec, "\x1b[31mred\x1b[0m\r\n")
+	first := recWhere(recTake(t, rec), RecStyles)
+	if len(first) == 0 || first[0]["reset"] != true {
+		t.Fatalf("the opening table %v does not say it is a restatement", first)
+	}
+
+	recWrite(t, term, rec, "\x1b[32mgreen\x1b[0m\r\n")
+	for _, r := range recWhere(recTake(t, rec), RecStyles) {
+		if r["reset"] == true {
+			t.Fatalf("a gain of %v entries claims to be a restatement", r["s"])
+		}
+	}
+
+	// A second subscriber is handed the table again, from the first entry.
+	rec.emitTable()
+	again := recWhere(recTake(t, rec), RecStyles)
+	if len(again) == 0 || again[0]["reset"] != true {
+		t.Fatalf("the restated table %v does not say so", again)
+	}
+}
+
 // TestRecordsStylesAndLinks proves a style and a hyperlink survive the table and
 // the span form, and that a record decodes back into the value it was built
 // from.
