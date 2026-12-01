@@ -1734,16 +1734,28 @@ function paintScreenText(at) {
   if (pre.scrollWidth > pre.clientWidth) pre.scrollLeft = Math.max(0, pre.scrollWidth - fromRight);
 }
 
+// XTERM_LEVELS is the 6x6x6 colour cube of the 256 palette, the same one the
+// terminal builds.
+const XTERM_LEVELS = [0, 95, 135, 175, 215, 255];
+
 // colourOf turns a record's colour into a CSS value. A record names "#rrggbb"
-// or "pN", a palette slot: the renderer owns the palette, so a slot is painted
-// with the page's own colour and a pane follows the page's theme.
+// or "pN", a palette slot: the renderer owns the palette, so slots 0 to 15 are
+// painted with the page's own ANSI colours and a pane follows the page's theme.
+// A slot past 16 is the 256 palette, whose cube and greys are fixed.
 function colourOf(name) {
   if (!name) return "";
-  if (name[0] === "p") {
-    const slot = Number(name.slice(1));
-    return slot >= 0 && slot < 16 ? "var(--ansi-" + slot + ")" : "";
+  if (name[0] !== "p") return name;
+  const slot = Number(name.slice(1));
+  if (!Number.isInteger(slot) || slot < 0 || slot > 255) return "";
+  if (slot < 16) return "var(--ansi-" + slot + ")";
+  if (slot < 232) {
+    const i = slot - 16;
+    return "rgb(" + XTERM_LEVELS[Math.floor(i / 36)] + ","
+      + XTERM_LEVELS[Math.floor(i / 6) % 6] + ","
+      + XTERM_LEVELS[i % 6] + ")";
   }
-  return name;
+  const grey = 8 + 10 * (slot - 232);
+  return "rgb(" + grey + "," + grey + "," + grey + ")";
 }
 
 // rowNode renders one row as a node. A row is a string when the read poll or the
@@ -1893,10 +1905,12 @@ function applyRecord(at, rec) {
       break;
     }
     case "styles":
-      // The pane's style table, which every span index names. It arrives before
-      // the content that uses it, and a full paint is the whole cost of a pane
-      // that changes its palette mid-stream.
-      at.styles = rec.s || [];
+      // The pane's style table, which every span index names. Each record
+      // carries the entries the table gained, in index order, so the table is
+      // appended and never replaced: replacing it drops every colour the pane
+      // registered before the last record. A new subscription restates the
+      // table from index 0, which the snapshot that opens one resets.
+      at.styles = (at.styles || []).concat(rec.s || []);
       scheduleScreen(at, true);
       break;
     case "update":
@@ -1986,6 +2000,12 @@ function openTextStream(at) {
     // pane, and a reader that asked for one pane draws only that one.
     if (frame.pane !== at.id || !frame.record) return;
     applyRecord(at, frame.record);
+  });
+  es.addEventListener("snapshot", () => {
+    // A snapshot opens a subscription. A reconnect restates the style table
+    // from index 0, so the page forgets the one it accumulated and lets the
+    // records that follow build it again.
+    at.styles = [];
   });
   es.addEventListener("exit", () => {
     if (at.recSource !== es) return;

@@ -88,10 +88,13 @@ font.save(path)
 PY
 }
 
-# The text face: Latin, the punctuation prose uses, arrows and box drawing. The
-# grid joins rows to the same glyphs the terminal has, so a stray arrow in a
-# shell's output is not a box.
-subset "U+0020-007E,U+00A0-017F,U+2000-206F,U+2190-21FF,U+2500-259F" dm-mono-text
+# The text face: Latin, the punctuation prose uses, arrows, box drawing, the
+# block and geometric shapes a TUI draws, and braille, which is what a graph in
+# btop or a sparkline in a prompt is made of. Every one of these is exactly one
+# cell wide in this font, so a grid stays a grid. A glyph the face does not
+# carry falls back to a system font at another width, which is how a btop screen
+# came out skewed.
+subset "U+0020-007E,U+00A0-017F,U+2000-206F,U+2190-21FF,U+23FB-23FE,U+2500-25FF,U+2800-28FF" dm-mono-text
 
 # The icon face: the two private use blocks the Nerd Fonts patch fills, which is
 # every glyph a prompt, a TUI or dm's own rail prints.
