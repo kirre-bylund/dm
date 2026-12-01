@@ -590,7 +590,10 @@
   #text {
     margin: 0;
     padding: 8px 10px;
-    font: 13px/1.45 var(--mono);
+    /* 1.2 is the font's own line box: a box drawing glyph spans 1.212 em, so
+       the vertical stroke of one row reaches into the next and a frame closes.
+       Any more leading and every │, ┌ and ┴ is a stub with a gap above it. */
+    font: 13px/1.2 var(--mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
