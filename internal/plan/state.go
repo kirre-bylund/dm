@@ -136,7 +136,7 @@ func randomToken() string {
 	return string(b[:])
 }
 
-// agentName is the agent name for one minion: the minion id truncated to
+// AgentName is the agent name for one minion: the minion id truncated to
 // fit, a hyphen, then the token. Without a token it is the bare id, so a run
 // that started before tokens keeps the agent it already has.
 func agentName(token, minion string) string {

@@ -16,8 +16,8 @@ import (
 )
 
 // A dispatch is five steps: write the brief, submit it to the lane, wait for
-// the lane to Settle, read the report, run the acceptance command. Only the
-// last Step can make a unit done.
+// the lane to settle, read the report, run the acceptance command. Only the
+// last step can make a unit done.
 
 type DispatchOpts struct {
 	PlanPath      string
@@ -31,7 +31,7 @@ type DispatchOpts struct {
 	Out           io.Writer
 	ParentPane    string
 	Backend       string
-	// Deadline bounds a whole fleet sweep. An accept command takes what is left
+	// deadline bounds a whole fleet sweep. An accept command takes what is left
 	// of it rather than its own --accept-timeout, so one slow gate cannot run
 	// the sweep past the timeout it was given.
 	Deadline time.Time
@@ -322,7 +322,7 @@ func dispatchUnit(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Pl
 	}
 	text := fmt.Sprintf("Read %s and do it. Write your report to %s.", absBrief, absReport)
 	if o.DryRun {
-		// The caller records it in the Digest: a line printed here would sit
+		// The caller records it in the digest: a line printed here would sit
 		// outside the plan's block, naming no encounter.
 		return nil
 	}
@@ -379,7 +379,7 @@ func Settle(ctx context.Context, o DispatchOpts, p plan.Plan, st *plan.State, u 
 	if err != nil {
 		if AcceptCutShort(cmdCtx, o) {
 			// The sweep was interrupted or ran out of time, not the gate. The
-			// unit was not judged, so it stays working and the Next sweep
+			// unit was not judged, so it stays working and the next sweep
 			// settles it.
 			return "held"
 		}
@@ -490,7 +490,7 @@ func LastLine(s string) string {
 	return plan.Truncate(line, 120)
 }
 
-// reconcile looks at every working unit and settles the ones whose lane has
+// Reconcile looks at every working unit and settles the ones whose lane has
 // stopped. A lane that is still working is left alone: guessing would settle
 // work that is still running. A lane the multiplexer cannot classify is held
 // until its report exists, then judged by its accept command, because with no
@@ -530,7 +530,7 @@ func Reconcile(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan,
 		if st.PromptIsPending(u.ID) {
 			if _, err := os.Stat(ReportPath(o.PlanPath, u.ID)); err != nil {
 				if err := dispatchUnit(ctx, h, o, p, st, u, m); err != nil {
-					// The state still says unconfirmed, so the Next pass tries
+					// The state still says unconfirmed, so the next pass tries
 					// again. Reporting it keeps the failure visible.
 					fmt.Fprintf(o.Out, "%s: %v\n", u.ID, err)
 				} else if o.DryRun {
@@ -606,7 +606,7 @@ func Reconcile(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan,
 
 // ReadyUnits returns the planned units whose deps have all landed. A failed
 // dep counts: it may be the review that tells the fixer what to do. So does an
-// unproven dep when the dep is provisional, because the Next review judges it.
+// unproven dep when the dep is provisional, because the next review judges it.
 func ReadyUnits(planPath string, p plan.Plan, st *plan.State) []plan.Unit {
 	var out []plan.Unit
 	for _, u := range p.Units {
@@ -650,9 +650,9 @@ func WorkingCount(p plan.Plan, st *plan.State) int {
 	return n
 }
 
-// Step is one pass over one encounter: Settle the lanes that stopped, then
+// Step is one pass over one encounter: settle the lanes that stopped, then
 // dispatch every ready unit into the slots the plan has left. It is the whole
-// of one Next round, and Next and Next --all both loop over it, so the dispatch
+// of one next round, and next and next --all both loop over it, so the dispatch
 // rules have exactly one home.
 //
 // It reports whether the pass changed something. An unreadable fleet is an
@@ -712,7 +712,7 @@ func Step(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan, st *
 	return progressed, nil
 }
 
-// Next drives the encounter until nothing can move: Settle what landed,
+// Next drives the encounter until nothing can move: settle what landed,
 // dispatch what is ready, wait, repeat.
 func Next(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan, st *plan.State) (Digest, error) {
 	var d Digest
@@ -724,7 +724,7 @@ func Next(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan, st *
 	for {
 		if _, err := Step(ctx, h, o, p, st, &d); err != nil {
 			if ctx.Err() != nil {
-				fmt.Fprintln(o.Out, StopLine(ctx, "dungeon Next"))
+				fmt.Fprintln(o.Out, StopLine(ctx, "dungeon next"))
 				break
 			}
 			return d, err
@@ -736,13 +736,13 @@ func Next(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan, st *
 			break
 		}
 		if ctx.Err() != nil || time.Now().After(deadline) {
-			fmt.Fprintln(o.Out, StopLine(ctx, "dungeon Next"))
+			fmt.Fprintln(o.Out, StopLine(ctx, "dungeon next"))
 			break
 		}
 		// The wait watches the context as well as the clock, so an interrupt
 		// stops the loop instead of sleeping out the rest of the interval.
 		if !WaitPoll(ctx, o.Poll) {
-			fmt.Fprintln(o.Out, StopLine(ctx, "dungeon Next"))
+			fmt.Fprintln(o.Out, StopLine(ctx, "dungeon next"))
 			break
 		}
 	}

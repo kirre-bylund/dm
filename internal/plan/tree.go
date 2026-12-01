@@ -313,7 +313,7 @@ func FlattenForest(roots []*forestNode) []TreeLine {
 	return out
 }
 
-// loopChildKind reads the kind and round back out of a generated unit id. The
+// LoopChildKind reads the kind and round back out of a generated unit id. The
 // loop row names the loop, so the suffix carries the rest.
 func LoopChildKind(loopID, unitID string) (string, int, bool) {
 	rest := strings.TrimPrefix(unitID, loopID+"-")

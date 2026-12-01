@@ -139,7 +139,7 @@ func usage(w io.Writer) {
       Keep a file with a unit: a brief, a report, a handoff note. It shows up
       in the detail pane of dungeon view.
 
-  dungeon up     [--all [--only name]] [--no-dispatch] [--split right|dispatch.Down|left|up]
+  dungeon up     [--all [--only name]] [--no-dispatch] [--split right|down|left|up]
       Spawn a workspace, a tab per role and a pane per minion. Panes grow to the
       right by default, because tall and narrow beats short and wide; the plan's
       split: field or --split changes it. A writer gets its own worktree on
@@ -171,7 +171,7 @@ func usage(w io.Writer) {
       one base. --only names the encounters it means.
       A plan edited after dispatch is refused unless --force.
 
-  dungeon dispatch.Down   [--force] [--plan path] [--state path]
+  dungeon down   [--force] [--plan path] [--state path]
       Close the lanes and the encounter tab. A working lane is refused unless
       --force. The plan, the state, the briefs and the reports stay.
 
@@ -532,7 +532,7 @@ func upCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var statePath string
 	o, planPath := dispatchFlags(fs, &statePath)
 	noDispatch := fs.Bool("no-dispatch", false, "spawn the minions and stop")
-	split := fs.String("split", "", "override the plan's split direction: right, dispatch.Down, left, up")
+	split := fs.String("split", "", "override the plan's split direction: right, down, left, up")
 	all := fs.Bool("all", false, "spawn every encounter")
 	only := onlyFlag(fs)
 	rest, err := parseMixed(fs, args)

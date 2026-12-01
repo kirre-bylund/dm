@@ -54,7 +54,7 @@ type Encounter struct {
 	Err  error
 }
 
-// EncounterRoot finds the nearest .dungeon directory, the way DefaultPlan finds
+// EncounterRoot finds the nearest .dungeon directory, the way defaultPlan finds
 // the nearest plan.
 func EncounterRoot() (string, bool) {
 	dir, err := os.Getwd()
@@ -86,7 +86,7 @@ func DiscoverPlans() []Encounter {
 	return discoverPlansFrom(root)
 }
 
-// discoverPlansFrom is DiscoverPlans rooted at one .dungeon directory. The
+// discoverPlansFrom is discoverPlans rooted at one .dungeon directory. The
 // rail uses it for a pane whose cwd is not the rail's cwd.
 func discoverPlansFrom(root string) []Encounter {
 	var out []Encounter

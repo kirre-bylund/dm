@@ -32,14 +32,17 @@ type ViewOptions struct {
 	// Choosing is every encounter under .dungeon when the operator named none:
 	// the view opens a picker instead of guessing.
 	Choosing []plan.Encounter
-	Out      io.Writer
-	ErrOut   io.Writer
+	// Session is the fleet and the focus, handed in by the router.
+	Session Session
+	Out     io.Writer
+	ErrOut  io.Writer
 }
 
 // Run draws the plan view, once or live.
 func Run(ctx context.Context, o ViewOptions) int {
 	if len(o.Choosing) > 1 {
 		pick := newViewModel(o.PlanPath, o.StatePath, o.Interval)
+		pick.session = o.Session
 		pick.backend = o.Backend
 		pick.mode, pick.hideSettled = o.Mode, o.HideSettled
 		pick.width, pick.height = o.Width, o.Height
@@ -54,9 +57,10 @@ func Run(ctx context.Context, o ViewOptions) int {
 
 	m := newViewModel(o.PlanPath, o.StatePath, o.Interval)
 	m.backend = o.Backend
+	m.session = o.Session
 	m.mode, m.hideSettled = o.Mode, o.HideSettled
 	m.width, m.height = o.Width, o.Height
-	m = m.applyRefresh(loadSnapshotFor(o.PlanPath, o.StatePath, o.Backend))
+	m = m.applyRefresh(loadSnapshotFor(o.Session, o.PlanPath, o.StatePath, o.Backend))
 	if o.Detail != "" {
 		for i, id := range m.order {
 			if id != o.Detail {
@@ -99,13 +103,16 @@ type FleetOptionsVM struct {
 	AsJSON   bool
 	Width    int
 	Height   int
-	Out      io.Writer
-	ErrOut   io.Writer
+	// Session is the fleet and the focus, handed in by the router.
+	Session Session
+	Out     io.Writer
+	ErrOut  io.Writer
 }
 
 // RunFleet draws every encounter in one pane.
 func RunFleet(ctx context.Context, o FleetOptionsVM) int {
 	m := newFleetViewModel(o.Interval, o.Backend)
+	m.session = o.Session
 	m.width, m.height = o.Width, o.Height
 	model := plan.BuildFleetModel(ctx, plan.FleetOptions{Cache: m.cache})
 	if o.AsJSON {
@@ -122,7 +129,7 @@ func RunFleet(ctx context.Context, o FleetOptionsVM) int {
 		m.modelAt = time.Now()
 		keep := fleetFirstKey(model, m.expanded)
 		m.rebuildOrder(keep)
-		m.preview, m.previewFor, m.previewHeader, m.previewErr = fleetPreview(ctx, o.Backend, model, keep)
+		m.preview, m.previewFor, m.previewHeader, m.previewErr = fleetPreview(ctx, o.Session, o.Backend, model, keep)
 		fmt.Fprint(o.Out, m.View())
 		return 0
 	}

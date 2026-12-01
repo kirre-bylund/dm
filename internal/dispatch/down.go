@@ -8,11 +8,11 @@ import (
 	"io"
 )
 
-// Down stops the fleet and leaves everything the encounter wrote. Closing a pane
+// down stops the fleet and leaves everything the encounter wrote. Closing a pane
 // kills the lane in it, so a working lane is refused unless the operator says
 // otherwise: stopping work silently is the one thing this tool must not do.
 
-// DownOpts is one Down: what to stop, how hard, and where to say it.
+// DownOpts is one down: what to stop, how hard, and where to say it.
 type DownOpts struct {
 	Plan  plan.Plan
 	State *plan.State

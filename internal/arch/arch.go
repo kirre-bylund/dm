@@ -79,7 +79,7 @@ var Layers = []Layer{
 			"dm/internal/testutil",
 			"dm/internal/ui",
 		},
-		MayImport: []string{"presentation", "services", "domain", "leaf"},
+		MayImport: []string{"presentation", "domain", "leaf"},
 	},
 	{
 		Name: "domain",

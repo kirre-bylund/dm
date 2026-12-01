@@ -78,7 +78,7 @@ func TestSnapshotSectionOrder(t *testing.T) {
 	}
 }
 
-func TestSnapshotPanesComeFromHerdr(t *testing.T) {
+func TestSnapshotPanesComeFromDM(t *testing.T) {
 	p := decodeOK(t, statusPlan)
 	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
 	agents := map[string]plan.Agent{"w1": {Name: "w1", Pane: "w9:p1", Status: "working"}}
@@ -111,7 +111,7 @@ func TestRenderText(t *testing.T) {
 		}
 	}
 	if strings.Contains(out, "ACCEPTED") {
-		t.Fatalf("empty plan.Sections should not print:\n%s", out)
+		t.Fatalf("empty sections should not print:\n%s", out)
 	}
 }
 
@@ -388,7 +388,7 @@ func TestRenderTextLoops(t *testing.T) {
 		}
 	}
 	if strings.Index(out, "LOOPS") < strings.Index(out, "WORKING (1)") {
-		t.Fatalf("the LOOPS block must follow the unit plan.Sections:\n%s", out)
+		t.Fatalf("the LOOPS block must follow the unit sections:\n%s", out)
 	}
 }
 

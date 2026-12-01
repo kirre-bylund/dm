@@ -13,7 +13,7 @@ import (
 )
 
 // FleetModel is the whole fleet as plain data: one row per unit over every
-// encounter DiscoverPlans finds. It renders nothing, starts nothing, and keeps
+// encounter discoverPlans finds. It renders nothing, starts nothing, and keeps
 // no state of its own.
 type FleetModel struct {
 	Encounters []FleetEncounter `json:"encounters"`
@@ -145,7 +145,7 @@ func (c *FleetCache) store(repo string, entry fleetWTCacheEntry) {
 	c.wt[repo] = entry
 }
 
-// BuildFleetModel reads every encounter DiscoverPlans finds and returns one
+// BuildFleetModel reads every encounter discoverPlans finds and returns one
 // snapshot. An unreadable encounter is named in Encounters and contributes no
 // rows; the rest still load.
 func BuildFleetModel(ctx context.Context, opts FleetOptions) FleetModel {

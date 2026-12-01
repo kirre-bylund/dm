@@ -83,7 +83,7 @@ func BranchExists(repo, branch string) bool {
 
 // cutWorktree cuts a worktree at path. Worktrunk does the work when it is
 // installed, so its hooks and ignored-file copies run. The path override pins
-// the lane where WorktreePath put it. Plain git is the fallback, and only when
+// the lane where worktreePath put it. Plain git is the fallback, and only when
 // wt is missing.
 func cutWorktree(repo, base, branch, path string, create bool) error {
 	if _, err := exec.LookPath("wt"); err == nil {

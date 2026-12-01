@@ -250,9 +250,9 @@ func sweepTargets(force bool, only []string, out, stderr io.Writer) (dispatch.Fl
 
 // filterFleet keeps the encounters an operator named and nothing else. A name
 // is the plan's encounter: field, else the directory holding plan.yaml, which is
-// the name the view, the dispatch.Digest and duplicate already use.
+// the name the view, the digest and duplicate already use.
 //
-// It runs after dispatch.LoadFleet and never before: an encounter the operator did not
+// It runs after loadFleet and never before: an encounter the operator did not
 // name must not change whether the sweep runs. Only the encounters in scope are
 // counted afterwards, so an out-of-scope plan that failed to load neither fails
 // the run nor inflates its skipped summary.

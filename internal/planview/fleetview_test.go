@@ -2,6 +2,7 @@ package planview
 
 import (
 	"dm/internal/plan"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,7 +107,12 @@ func TestFleetPreviewFallsBackToTheReportWhenTheLaneIsGone(t *testing.T) {
 		Encounters: []plan.FleetEncounter{{Name: "alpha", Path: filepath.Join(encDir, "plan.yaml")}},
 		Rows:       []plan.FleetRow{{Encounter: "alpha", ID: "A", Pane: "%1"}},
 	}
-	text, key, header, errText := fleetPreview(t.Context(), "no-such-mux", model, fleetRowKey(model.Rows[0]))
+	// The router hands the session in; this one answers the way the fleet's own
+	// backend table does for a name it does not know.
+	session := Session{Open: func(backend string) (Fleet, error) {
+		return nil, fmt.Errorf("unknown mux %q, want dm", backend)
+	}}
+	text, key, header, errText := fleetPreview(t.Context(), session, "no-such-mux", model, fleetRowKey(model.Rows[0]))
 	if text != "report body\n" {
 		t.Fatalf("preview %q, want the report body", text)
 	}
@@ -121,7 +127,7 @@ func TestFleetPreviewFallsBackToTheReportWhenTheLaneIsGone(t *testing.T) {
 	}
 
 	model.Rows[0].Pane = ""
-	text, _, header, errText = fleetPreview(t.Context(), "no-such-mux", model, fleetRowKey(model.Rows[0]))
+	text, _, header, errText = fleetPreview(t.Context(), session, "no-such-mux", model, fleetRowKey(model.Rows[0]))
 	if text != "report body\n" || !strings.Contains(header, "report A") {
 		t.Fatalf("a gone lane should show the report: text %q header %q", text, header)
 	}
@@ -450,7 +456,7 @@ func TestFleetFoldsFailedAndSettledIndependently(t *testing.T) {
 	}
 	items := fleetItems(model, map[string]bool{})
 	if len(items) != 2 || !items[0].summary || !items[1].summary {
-		t.Fatalf("both plan.Sections must fold to one row: %+v", items)
+		t.Fatalf("both sections must fold to one row: %+v", items)
 	}
 	if items[0].fold == items[1].fold {
 		t.Fatalf("two folds of one encounter must not share a key: %q", items[0].fold)

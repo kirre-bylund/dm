@@ -61,7 +61,7 @@ func orNone(list []string) string {
 	return strings.Join(list, " ")
 }
 
-// landable returns the done units that produced code: a staff unit has a
+// Landable returns the done units that produced code: a staff unit has a
 // verdict, not a branch, so there is nothing to merge for it.
 func Landable(p plan.Plan, st *plan.State) []plan.Unit {
 	var out []plan.Unit

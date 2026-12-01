@@ -38,7 +38,7 @@ func LanePane(ctx context.Context, h fleet.Client, encounter, pinned string, roo
 
 // StopPinned exits the agent and leaves the shell. The two interrupts must be
 // separate writes with a gap: sent together, the agent coalesces them and keeps
-// running, which Down would then have to report as a lie.
+// running, which down would then have to report as a lie.
 func StopPinned(ctx context.Context, h fleet.Client, agent string) error {
 	if err := h.SendKeys(ctx, agent, "ctrl+c"); err != nil {
 		return err
@@ -47,7 +47,7 @@ func StopPinned(ctx context.Context, h fleet.Client, agent string) error {
 	return h.SendKeys(ctx, agent, "ctrl+c")
 }
 
-// VerifyDown re-reads the fleet before Down reports. A lane that ignores the
+// VerifyDown re-reads the fleet before down reports. A lane that ignores the
 // interrupt is still running, and counting it as stopped would be the kind of
 // claim this tool refuses everywhere else.
 func VerifyDown(ctx context.Context, h fleet.Client, st *plan.State, stopped, refused []string) ([]string, []string) {

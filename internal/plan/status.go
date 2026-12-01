@@ -338,7 +338,7 @@ func unitReady(planPath string, p Plan, st *State, u Unit) bool {
 	return true
 }
 
-// markPlanDrift compares the plan on disk with the hash recorded at dispatch.
+// MarkPlanDrift compares the plan on disk with the hash recorded at dispatch.
 // A state written before the guard carries no hash, so it cannot drift.
 func MarkPlanDrift(s *Snapshot, planPath string, st State) {
 	if st.PlanHash == "" {

@@ -115,7 +115,7 @@ func TestTwoRunsOfOnePlanGetDifferentNames(t *testing.T) {
 	}
 }
 
-func TestAgentNameTruncatesToTheHerdrLimit(t *testing.T) {
+func TestAgentNameTruncatesToTheDMLimit(t *testing.T) {
 	long := "w" + strings.Repeat("x", 31) // 32, the longest minion id a plan allows
 	name := (plan.State{Token: "7f"}).AgentName(long)
 	if len(name) != 32 {

@@ -17,7 +17,6 @@ func downSetup(t *testing.T, started string) (planPath, statePath, log string) {
 		t.Fatal(err)
 	}
 	planPath, statePath, _ = encounter(t, repo, strings.Replace(twoWorkerPlan, "%REPO%", repo, 1))
-	t.Setenv("HERDR_WORKSPACE_ID", "w9")
 	return planPath, statePath, log
 }
 
@@ -152,7 +151,6 @@ func TestDownInterruptsATokenizedPinnedLane(t *testing.T) {
 		"{id: w1, role: worker, worktree: w1, pane: \"w9:p2\"}", 1)
 	planPath, statePath, _ := encounter(t, repo, p)
 	setToken(t, statePath, "7f")
-	t.Setenv("HERDR_WORKSPACE_ID", "w9")
 
 	code, stdout, stderr := runCLI("down", "--plan", planPath)
 	if code != 0 {

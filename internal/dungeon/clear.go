@@ -239,7 +239,7 @@ func finishedPlan(p plan.Plan, st plan.State, agents map[string]plan.Agent) (ok,
 	}
 	for _, m := range p.Minions {
 		if a, found := agents[st.AgentName(m.ID)]; found {
-			return false, true, fmt.Sprintf("lane %s is still live in %s; run dungeon dispatch.Down first", m.ID, a.Pane)
+			return false, true, fmt.Sprintf("lane %s is still live in %s; run dungeon down first", m.ID, a.Pane)
 		}
 	}
 	return true, false, ""

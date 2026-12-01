@@ -127,7 +127,6 @@ func TestDownInterruptsAPinnedLaneInsteadOfClosingItsPane(t *testing.T) {
 		"  - {id: w1, role: worker, worktree: w1}",
 		"  - {id: w1, role: worker, worktree: w1, pane: \"w9:p2\"}", 1)
 	planPath, _, _ := encounter(t, repo, plan)
-	t.Setenv("HERDR_WORKSPACE_ID", "w9")
 
 	if code, _, stderr := runCLI("down", "--plan", planPath); code != 0 {
 		t.Fatalf("down exit %d: %s", code, stderr)
@@ -372,7 +371,7 @@ units:
 	}
 }
 
-// dispatch.VerifyDown checks the fleet by the derived name. A live tokenized lane is
+// verifyDown checks the fleet by the derived name. A live tokenized lane is
 // still running; another run's bare lane is not this run's lane at all.
 func TestVerifyDownUsesTheDerivedName(t *testing.T) {
 	fakeDM(t, "w1-7f:idle\n")

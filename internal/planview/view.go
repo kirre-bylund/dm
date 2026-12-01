@@ -2,8 +2,6 @@ package planview
 
 import (
 	"context"
-	"dm/internal/dispatch"
-	"dm/internal/fleet"
 	"dm/internal/plan"
 	"fmt"
 	"io"
@@ -67,11 +65,11 @@ func (m viewModel) focusCmd() tea.Cmd {
 		hint = u.Pane
 	}
 	return func() tea.Msg {
-		h, err := fleet.Open(backend)
+		h, err := m.session.open(backend)
 		if err != nil {
 			return focusMsg{err: err}
 		}
-		return focusMsg{err: dispatch.FocusLane(context.Background(), h, agent, hint)}
+		return focusMsg{err: m.session.focus(context.Background(), h, agent, hint)}
 	}
 }
 
@@ -147,6 +145,7 @@ type viewModel struct {
 	readerRendered []string // markdown, rendered once per width, never per frame
 	readerWidth    int
 	backend        string          // the multiplexer --mux forced, or "" for the environment
+	session        Session         // the fleet and the focus, handed in by the router
 	searching      bool            // the reader's search prompt is open
 	query          string          // the live search, kept after enter so n and N work
 	searchTop      int             // readerTop when the search opened, restored on esc
@@ -188,11 +187,11 @@ func tick(d time.Duration) tea.Cmd {
 // loadSnapshot re-reads the plan, the state, and the multiplexer, letting the
 // environment name the backend.
 func loadSnapshot(planPath, statePath string) refreshedMsg {
-	return loadSnapshotFor(planPath, statePath, "")
+	return loadSnapshotFor(Session{}, planPath, statePath, "")
 }
 
 // loadSnapshotFor is loadSnapshot with a backend the operator forced.
-func loadSnapshotFor(planPath, statePath, backend string) refreshedMsg {
+func loadSnapshotFor(session Session, planPath, statePath, backend string) refreshedMsg {
 	p, ok := loadValidPlan(planPath)
 	if !ok {
 		return refreshedMsg{err: fmt.Errorf("no usable plan at %s: run dungeon init or dungeon check", planPath)}
@@ -201,7 +200,7 @@ func loadSnapshotFor(planPath, statePath, backend string) refreshedMsg {
 	if err != nil {
 		return refreshedMsg{err: err}
 	}
-	snap := plan.BuildSnapshot(p, planPath, st, fleet.Agents(context.Background(), backend))
+	snap := plan.BuildSnapshot(p, planPath, st, session.agents(context.Background(), backend))
 	plan.MarkPlanDrift(&snap, planPath, st)
 	return refreshedMsg{plan: p, state: st, snap: snap}
 }
@@ -210,7 +209,7 @@ func loadSnapshotFor(planPath, statePath, backend string) refreshedMsg {
 // call.
 func (m viewModel) refresh() tea.Cmd {
 	planPath, statePath, backend := m.planPath, m.statePath, m.backend
-	return func() tea.Msg { return loadSnapshotFor(planPath, statePath, backend) }
+	return func() tea.Msg { return loadSnapshotFor(m.session, planPath, statePath, backend) }
 }
 
 func (m viewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -1132,7 +1131,7 @@ func orDash(s string) string {
 	return s
 }
 
-// isTerminal reports whether w is a character device, so view can fall back to
+// IsTerminal reports whether w is a character device, so view can fall back to
 // a single frame when output is piped.
 // IsTerminal reports whether w is a terminal, so a piped frame is printed
 // once instead of drawn live.

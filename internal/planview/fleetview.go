@@ -2,7 +2,6 @@ package planview
 
 import (
 	"context"
-	"dm/internal/fleet"
 	"dm/internal/plan"
 	"encoding/base64"
 	"fmt"
@@ -31,7 +30,7 @@ const (
 	fleetSectionSettled
 )
 
-// sections in screen order. WORKING leads because the live lane is what an
+// Sections in screen order. WORKING leads because the live lane is what an
 // operator is watching, and a failed verdict is history: the fix that answered
 // it never rewrites the failed unit, so failures would otherwise own the screen.
 // FAILED and SETTLED fold to one row per encounter.
@@ -94,6 +93,7 @@ type fleetNoticeMsg struct {
 type fleetViewModel struct {
 	interval time.Duration
 	backend  string
+	session  Session
 	cache    *plan.FleetCache
 	run      plan.CommandRunner
 
@@ -160,7 +160,7 @@ func (m fleetViewModel) refresh() tea.Cmd {
 		// The plan pane owns the rows the preview would use, so skip the pane
 		// capture while it is open and pay for it again once the split closes.
 		if m.plan == nil {
-			preview, forKey, header, previewErr = fleetPreview(ctx, backend, model, keep)
+			preview, forKey, header, previewErr = fleetPreview(ctx, m.session, backend, model, keep)
 		}
 		return fleetMsg{
 			model:         model,
@@ -516,7 +516,7 @@ func (m fleetViewModel) jumpCmd(it fleetItem) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		h, err := fleet.Open(backend)
+		h, err := m.session.open(backend)
 		if err != nil {
 			return fleetNoticeMsg{text: "cannot jump", err: err}
 		}
@@ -526,18 +526,16 @@ func (m fleetViewModel) jumpCmd(it fleetItem) tea.Cmd {
 		}
 		for name, agent := range agents {
 			if agent.Pane == row.Pane {
-				if err := h.FocusAgent(ctx, name); err != nil {
+				if err := m.session.focus(ctx, h, name, ""); err != nil {
 					return fleetNoticeMsg{text: "cannot jump", err: err}
 				}
 				return fleetNoticeMsg{text: "focused " + name}
 			}
 		}
-		at, err := h.Pane(ctx, row.Pane)
-		if err != nil {
+		// No agent answers to the pane, so the focus falls back to the pane's
+		// tab: the same call with an empty name and the pane as its hint.
+		if err := m.session.focus(ctx, h, "", row.Pane); err != nil {
 			return fleetNoticeMsg{text: "pane is gone", err: err}
-		}
-		if err := h.FocusTab(ctx, at.Tab); err != nil {
-			return fleetNoticeMsg{text: "cannot jump", err: err}
 		}
 		return fleetNoticeMsg{text: "focused pane " + row.Pane}
 	}
@@ -856,7 +854,7 @@ func fleetFirstKey(model plan.FleetModel, expanded map[string]bool) string {
 
 // fleetPreview reads the selected lane's pane, or its report when the lane is
 // gone. It is called once per refresh tick, never from a key handler.
-func fleetPreview(ctx context.Context, backend string, model plan.FleetModel, key string) (text, forKey, header, errText string) {
+func fleetPreview(ctx context.Context, session Session, backend string, model plan.FleetModel, key string) (text, forKey, header, errText string) {
 	row, ok := fleetRowByKey(model, key)
 	if !ok {
 		return "", "", "", ""
@@ -870,7 +868,7 @@ func fleetPreview(ctx context.Context, backend string, model plan.FleetModel, ke
 		}
 		return "", forKey, "no live lane", "no live lane and no report"
 	}
-	h, err := fleet.Open(backend)
+	h, err := session.open(backend)
 	if err == nil {
 		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		out, readErr := h.Read(readCtx, row.Pane)

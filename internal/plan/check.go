@@ -122,7 +122,7 @@ func Validate(p Plan) []Finding {
 		if Writes(m.Role) && m.Worktree == "" {
 			f = append(f, Finding{
 				ENoWorktree, at + ".worktree",
-				fmt.Sprintf("role %q Writes, so minion %q needs its own worktree", m.Role, m.ID),
+				fmt.Sprintf("role %q writes, so minion %q needs its own worktree", m.Role, m.ID),
 			})
 		}
 		roleOf[m.ID] = m.Role

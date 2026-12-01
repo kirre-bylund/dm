@@ -51,7 +51,8 @@ func downCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	stopped, refused, err := dispatch.Down(ctx, h, dispatch.DownOpts{Plan: p, State: &st, Force: *force, Out: stdout})
+	opts := dispatch.DownOpts{Plan: p, State: &st, Force: *force, Out: stdout}
+	stopped, refused, err := dispatch.Down(ctx, h, opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2

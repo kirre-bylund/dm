@@ -430,7 +430,7 @@ func TestBriefNamesThePairedWorktreeAndDepReports(t *testing.T) {
 	}
 }
 
-// TestBriefTellsALaneToResumeWhenThedispatchArrivesAgain is the duplicate
+// TestBriefTellsALaneToResumeWhenTheDispatchArrivesAgain is the duplicate
 // dispatch guard. The brief is all the lane reads, so it must say that a
 // second arrival is the same unit in the same worktree, and that the report is
 // written once.
@@ -628,7 +628,7 @@ func TestNextSettlesAnUnknownLaneByAccept(t *testing.T) {
 		t.Fatalf("next exit %d: %s", code, stderr)
 	}
 	if !strings.Contains(stdout, "done: A") {
-		t.Fatalf("an unknown lane should dispatch.Settle by accept, got:\n%s", stdout)
+		t.Fatalf("an unknown lane should settle by accept, got:\n%s", stdout)
 	}
 	st, err := plan.LoadState(statePath)
 	if err != nil {
@@ -1178,8 +1178,8 @@ func TestLaneCommitInsidePathsSettlesDone(t *testing.T) {
 }
 
 // The regression this unit exists to prevent: a lane that commits work outside
-// its declared paths leaves git status empty, so the dispatch.Settle check used to see
-// nothing, commit nothing, and dispatch.Settle the unit green. It must block, name the
+// its declared paths leaves git status empty, so the settle check used to see
+// nothing, commit nothing, and settle the unit green. It must block, name the
 // file and carry the plan edit that covers it.
 func TestLaneCommitOutsidePathsBlocks(t *testing.T) {
 	repo := gitRepo(t)

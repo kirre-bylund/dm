@@ -142,7 +142,7 @@ func stateExists(t *testing.T, path string) bool {
 	return err == nil
 }
 
-// dispatch.LoadFleet resolves zero, one and many encounters, and leaves a plan that does
+// loadFleet resolves zero, one and many encounters, and leaves a plan that does
 // not validate out of the sweep while naming it.
 func TestLoadFleetResolvesZeroOneAndMany(t *testing.T) {
 	cases := []struct {
@@ -859,7 +859,7 @@ func TestLandAllRefusesAPreExistingBranch(t *testing.T) {
 	_ = root
 }
 
-// F10: --branch must never be a plan's base. land does not touch the base branch.
+// F10: --branch must never be a plan's base. Land does not touch the base branch.
 func TestLandAllRefusesTheBaseBranch(t *testing.T) {
 	fleetRoot(t, "one", "two")
 	repo, err := gitRepoAt(t)
@@ -992,7 +992,7 @@ units:
 		t.Fatalf("the preview must say what it would settle:\n%s", stdout)
 	}
 	if strings.Contains(stdout, "rejected:") || strings.Contains(stdout, "done:") {
-		t.Fatalf("a preview must not dispatch.Settle:\n%s", stdout)
+		t.Fatalf("a preview must not settle:\n%s", stdout)
 	}
 	after, err := os.ReadFile(statePath)
 	if err != nil {
@@ -1499,7 +1499,7 @@ func TestOnlyReachesTheSameTargetsByBothSpellings(t *testing.T) {
 		only    []string
 		want    []string
 		notWant []string
-		same    bool // the same targets as the first case, so the same dispatch.Digest
+		same    bool // the same targets as the first case, so the same digest
 	}{
 		{name: "repeatable", only: []string{"--only", "one", "--only", "two"}, want: []string{"one", "two"}, notWant: []string{"three"}, same: true},
 		{name: "comma separated", only: []string{"--only", "one,two"}, want: []string{"one", "two"}, notWant: []string{"three"}, same: true},
@@ -1530,11 +1530,11 @@ func TestOnlyReachesTheSameTargetsByBothSpellings(t *testing.T) {
 			if strings.Contains(stdout, "encounters skipped") {
 				t.Fatalf("a plan out of scope must not count as skipped:\n%s", stdout)
 			}
-			// The spellings are one flag, so the same names produce one dispatch.Digest.
+			// The spellings are one flag, so the same names produce one digest.
 			if i == 0 {
 				first = stdout
 			} else if tc.same && stdout != first {
-				t.Fatalf("--only %v dispatch.Digest differs from the repeatable form:\n%s\nwant:\n%s", tc.only, stdout, first)
+				t.Fatalf("--only %v digest differs from the repeatable form:\n%s\nwant:\n%s", tc.only, stdout, first)
 			}
 		})
 	}
@@ -1809,7 +1809,7 @@ func TestUpAllOnlySpawnsTheNamedEncounters(t *testing.T) {
 	}
 }
 
-// next digests only the named encounter, and the dispatch.Digest is the single-plan one.
+// next digests only the named encounter, and the digest is the single-plan one.
 func TestNextAllOnlyDigestsTheNamedEncounters(t *testing.T) {
 	root, repo := fleetRoot(t, "a", "b", "c")
 	if code, _, stderr := runCLI("up", "--all", "--no-dispatch"); code != 0 {
@@ -1828,11 +1828,11 @@ func TestNextAllOnlyDigestsTheNamedEncounters(t *testing.T) {
 	}
 	for _, name := range []string{"a", "b"} {
 		if !strings.Contains(stdout, name+"\n  nothing to do\n") {
-			t.Fatalf("--only a,b must dispatch.Digest %s:\n%s", name, stdout)
+			t.Fatalf("--only a,b must digest %s:\n%s", name, stdout)
 		}
 	}
 	if strings.Contains(stdout, "c\n") {
-		t.Fatalf("--only a,b must not dispatch.Digest c:\n%s", stdout)
+		t.Fatalf("--only a,b must not digest c:\n%s", stdout)
 	}
 	if strings.Contains(stdout, "encounters skipped") {
 		t.Fatalf("a plan out of scope must not count as skipped:\n%s", stdout)

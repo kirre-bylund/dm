@@ -9,6 +9,8 @@ import (
 	"io"
 	"time"
 
+	"dm/internal/dispatch"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"dm/internal/planview"
 )
@@ -59,6 +61,7 @@ func viewCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	return planview.Run(ctx, planview.ViewOptions{
+		Session:  session(),
 		PlanPath: *planPath, StatePath: *statePath, Interval: *interval, Backend: *backend,
 		Once: *once, Width: *width, Height: *height, Mode: *mode, Detail: *detail,
 		HideSettled: *hide, Choosing: found, Out: stdout, ErrOut: stderr,
@@ -84,7 +87,28 @@ func fleetCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 2
 	}
 	return planview.RunFleet(ctx, planview.FleetOptionsVM{
+		Session:  session(),
 		Interval: *interval, Backend: *backend, Once: *once, AsJSON: *asJSON,
 		Width: *width, Height: *height, Out: stdout, ErrOut: stderr,
 	})
+}
+
+// session hands the view the two things it may not reach for itself: the fleet
+// client and the engine's focus. The view names neither package, so a
+// presentation package still imports no service.
+func session() planview.Session {
+	return planview.Session{
+		Open: func(backend string) (planview.Fleet, error) {
+			return fleet.Open(backend)
+		},
+		FocusLane: func(ctx context.Context, f planview.Fleet, agent, hint string) error {
+			// The view was handed a fleet.Client; the engine takes that type, so
+			// the router is the one place that puts it back.
+			h, ok := f.(fleet.Client)
+			if !ok {
+				return fmt.Errorf("dungeon: the view holds a %T, not a fleet client", f)
+			}
+			return dispatch.FocusLane(ctx, h, agent, hint)
+		},
+	}
 }

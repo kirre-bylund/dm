@@ -16,7 +16,7 @@ import (
 )
 
 // A fleet sweep is every encounter discoverPlans finds, driven one after the
-// other through the same Step a single Next runs. The point of this file is
+// other through the same step a single next runs. The point of this file is
 // that there is no second copy of the dispatch rules: a fleet that dispatched
 // by its own rules would be a second scheduler, and the two would drift.
 
@@ -35,7 +35,7 @@ type FleetTarget struct {
 
 func (t *FleetTarget) Encounter() string { return t.Plan.Encounter }
 
-// settled reports whether the encounter has nothing left to do: every unit is
+// Settled reports whether the encounter has nothing left to do: every unit is
 // done or canceled, so none is ready, working or blocked. A settled target
 // spawns no lanes and has no state to save, so up --all leaves it alone instead
 // of waking a fleet of idle agents and rewriting its plan hash.
@@ -151,7 +151,7 @@ func RecordPlanHash(targets []*FleetTarget) error {
 }
 
 // FleetDigest is one block per plan, in discovery order. Each block carries the
-// same lines a single Next prints, so a sweep reads like N encounters rather
+// same lines a single next prints, so a sweep reads like N encounters rather
 // than a new kind of report.
 type FleetDigest struct {
 	Blocks []fleetBlock
@@ -252,7 +252,7 @@ func passTarget(ctx context.Context, h fleet.Client, o DispatchOpts, t *FleetTar
 	return plan.SaveState(t.StatePath, t.State)
 }
 
-// Fleetland is what one land --all did: one result per plan, and the combined
+// FleetLand is what one land --all did: one result per plan, and the combined
 // branch when two or more plans put work on it.
 type FleetLand struct {
 	Plans     []FleetLandPlan
@@ -273,7 +273,7 @@ type FleetLandPlan struct {
 	Result    LandResult
 }
 
-// good reports whether the combined branch may be called proven: it exists, no
+// Good reports whether the combined branch may be called proven: it exists, no
 // conflict stopped it, and every gate passed on it.
 func (r FleetLand) Good() bool {
 	if r.Branch == "" || r.Conflict != "" || len(r.NotLanded) > 0 {
@@ -287,7 +287,7 @@ func (r FleetLand) Good() bool {
 	return true
 }
 
-// failedGates names the units whose accept failed on the combined tree.
+// FailedGates names the units whose accept failed on the combined tree.
 func (r FleetLand) FailedGates() []string {
 	var out []string
 	for _, g := range r.Gate {
@@ -466,7 +466,7 @@ func BranchWorktreePath(repo, branch string) string {
 	return filepath.Join(filepath.Dir(repo), root, strings.ReplaceAll(branch, "/", "-"))
 }
 
-// worktreeOnBranch reports whether path is a worktree sitting on branch.
+// WorktreeOnBranch reports whether path is a worktree sitting on branch.
 func WorktreeOnBranch(path, branch string) bool {
 	if info, err := os.Stat(path); err != nil || !info.IsDir() {
 		return false

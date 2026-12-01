@@ -123,7 +123,7 @@ func TestViewCursorFollowsTheUnitAcrossRefresh(t *testing.T) {
 		t.Fatalf("cursor starts at %d", m.cursor)
 	}
 
-	// Move to the last unit, then let a unit ahead of it dispatch.Settle. The cursor must
+	// Move to the last unit, then let a unit ahead of it settle. The cursor must
 	// stay on the same unit, not the same row.
 	m.cursor = len(m.order) - 1
 	want := m.selectedID()
@@ -285,7 +285,7 @@ func TestPrefixKeysDoNotActWithoutThePrefix(t *testing.T) {
 	}
 	m = press(t, m, " ", "s")
 	if m.mode != "sections" {
-		t.Fatalf("space s should switch to plan.Sections, mode %q", m.mode)
+		t.Fatalf("space s should switch to sections, mode %q", m.mode)
 	}
 
 	m = press(t, m, " ", "z")
@@ -580,7 +580,7 @@ func TestFailedHasAStyle(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatal("the view draws plan.Sections from status.go, which must list failed")
+		t.Fatal("the view draws sections from status.go, which must list failed")
 	}
 }
 

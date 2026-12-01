@@ -372,14 +372,14 @@ func TestPassingReviewPromotesItsFixForLand(t *testing.T) {
 					t.Fatalf("fix-1 note %q, want it to name the review", note)
 				}
 				if !landed["polish-fix-1"] {
-					t.Fatalf("a promoted fix must be dispatch.Landable: %v", landed)
+					t.Fatalf("a promoted fix must be landable: %v", landed)
 				}
 			} else {
 				if got := st.UnitStatus("polish-fix-1"); got != "unproven" {
 					t.Fatalf("fix-1 is %q, a failing review must not promote it", got)
 				}
 				if landed["polish-fix-1"] {
-					t.Fatalf("an unproven fix must not be dispatch.Landable: %v", landed)
+					t.Fatalf("an unproven fix must not be landable: %v", landed)
 				}
 			}
 		})
