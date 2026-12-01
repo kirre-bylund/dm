@@ -508,6 +508,13 @@ func TestQRText(t *testing.T) {
 // fakeRead answers the read action a pane text request sends.
 func fakeRead(t *testing.T, rootDir, session string, lines []string, st wire.Status) {
 	t.Helper()
+	fakeReadModes(t, rootDir, session, lines, st, false)
+}
+
+// fakeReadModes answers the read action with the mode a full-screen program
+// holds, so a test can prove the page is given the grid untouched.
+func fakeReadModes(t *testing.T, rootDir, session string, lines []string, st wire.Status, alt bool) {
+	t.Helper()
 	listenUnix(t, paths.ServerSockAt(rootDir, session), func(c net.Conn) {
 		for {
 			m, err := wire.ReadMsg(c)
@@ -518,7 +525,7 @@ func fakeRead(t *testing.T, rootDir, session string, lines []string, st wire.Sta
 				_ = wire.WriteMsg(c, wire.Msg{Type: "resp", Action: m.Action, ID: m.ID, OK: false, Error: "test: no action " + m.Action})
 				continue
 			}
-			res, _ := json.Marshal(map[string]any{"lines": lines, "status": st})
+			res, _ := json.Marshal(map[string]any{"lines": lines, "status": st, "alt": alt})
 			_ = wire.WriteMsg(c, wire.Msg{Type: "resp", Action: m.Action, ID: m.ID, OK: true, Res: res})
 		}
 	})
@@ -632,6 +639,39 @@ func TestTextReadsThePane(t *testing.T) {
 	}
 	if got.State != "done" || got.Message != "all green" {
 		t.Fatalf("facts %+v", got)
+	}
+}
+
+// TestTextKeepsAnAltScreenUnshaped proves a full-screen program's rows reach the
+// page as the program drew them: every row, and every space in it. Shaping them
+// would drop rows and trailing spaces the grid needs to line up.
+func TestTextKeepsAnAltScreenUnshaped(t *testing.T) {
+	session := "main"
+	dir := root(t, session)
+	rows := []string{"   1 int main(void)", "", "   x = 1;  ", "", ""}
+	fakeReadModes(t, dir, session, rows, wire.Status{State: "idle"}, true)
+	srv := httptest.NewServer(handler(Config{Session: session, Root: dir, Token: "t"}))
+	defer srv.Close()
+
+	res := get(t, srv.URL, "/api/text?pane=w1p1&t=t")
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", res.StatusCode)
+	}
+	var got textReply
+	if err := json.NewDecoder(res.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Alt {
+		t.Fatal("the reply does not say the pane holds the alternate screen")
+	}
+	if len(got.Lines) != len(rows) {
+		t.Fatalf("lines %q, want every row of the grid", got.Lines)
+	}
+	for i := range rows {
+		if got.Lines[i] != rows[i] {
+			t.Fatalf("row %d = %q, want %q: the grid is passed through untouched", i, got.Lines[i], rows[i])
+		}
 	}
 }
 

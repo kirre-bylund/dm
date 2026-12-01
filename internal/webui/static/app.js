@@ -1401,6 +1401,9 @@ async function openPane(id, view) {
     // above it. recs is true when the screen comes from the record stream
     // instead of the read poll: a shell pane has no session to read.
     text: [],
+    // alt is true when the pane's program holds the alternate screen: its rows
+    // are one grid at the pty's width, drawn as they are and never reflowed.
+    alt: false,
     // The box is painted once a frame from these: pending holds the rows that
     // only appended since the last paint, domRows what the box holds, and
     // fullPaint says a row was rewritten so the whole block goes again.
@@ -1690,6 +1693,7 @@ function setPaneState(state, message) {
 function paintText(at, d) {
   if (pane !== at) return;
   at.textRev = d.rev;
+  at.alt = !!d.alt;
   setPaneState(d.state, d.message);
   if (!d.changed) return;
   at.text = d.lines || [];
@@ -1706,13 +1710,19 @@ function paintText(at, d) {
 function paintScreenText(at) {
   const pre = $("text");
   const fromBottom = pre.scrollHeight - pre.scrollTop;
+  // A reader panning across a full-screen program keeps their column: the
+  // block is redrawn every poll, and a jump back to column zero mid-read is
+  // the one thing that makes a wide grid unreadable.
+  const fromRight = pre.scrollWidth - pre.scrollLeft;
   const rows = (at.hist || []).concat(at.text || []);
   pre.textContent = rows.join("\n");
+  pre.classList.toggle("alt", !!at.alt);
   at.domRows = rows.length;
   at.pending = [];
   at.pendingRows = 0;
   at.fullPaint = false;
   if ((at.hist || []).length > 0) pre.scrollTop = Math.max(0, pre.scrollHeight - fromBottom);
+  if (pre.scrollWidth > pre.clientWidth) pre.scrollLeft = Math.max(0, pre.scrollWidth - fromRight);
 }
 
 // loadOlder climbs one step further up the pane's scrollback. A refusal (a pane

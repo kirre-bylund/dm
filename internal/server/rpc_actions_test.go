@@ -954,14 +954,15 @@ func TestKeysUnknownPaneFails(t *testing.T) {
 		wire.Msg{Type: "req", Action: "keys", Target: "ghost", ID: 1}))
 }
 
-// TestReadAction pins the read: the pane's lines and its status ride the
-// reply.
+// TestReadAction pins the read: the pane's lines, its status and the mode a
+// renderer needs ride the reply.
 func TestReadAction(t *testing.T) {
 	t.Parallel()
 	s, cl, conn, _, _ := rpcServer(t, "rpcread")
 	talkPane(t, s.st, "w1p3", wire.Msg{
 		Type: "resp", OK: true, Lines: []string{"hello", "world"},
-		St: &wire.Status{State: "idle"},
+		St:  &wire.Status{State: "idle"},
+		Res: []byte(`{"alt":true}`),
 	})
 
 	m := rpcCall(t, s, cl, conn, wire.Msg{Type: "req", Action: "read", Target: "w1p3", ID: 1})
@@ -971,12 +972,16 @@ func TestReadAction(t *testing.T) {
 	var rep struct {
 		Lines  []string    `json:"lines"`
 		Status wire.Status `json:"status"`
+		Alt    bool        `json:"alt"`
 	}
 	if err := json.Unmarshal(m.Res, &rep); err != nil {
 		t.Fatalf("decode read reply: %v", err)
 	}
 	if len(rep.Lines) != 2 || rep.Lines[0] != "hello" || rep.Status.State != "idle" {
 		t.Fatalf("read reply = %+v, want two lines and an idle status", rep)
+	}
+	if !rep.Alt {
+		t.Fatal("the read reply dropped the alternate screen flag: a reader that reflows the grid corrupts it")
 	}
 }
 

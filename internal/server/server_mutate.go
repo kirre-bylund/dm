@@ -99,27 +99,43 @@ func (s *server) statuses() map[string]wire.Status {
 }
 
 // paneLines reads the pane VT through a short-lived socket connection.
-func (s *server) paneLines(id string) ([]string, wire.Status, error) {
+func (s *server) paneLines(id string) (paneRead, error) {
 	m, err := paneRequest(s.st, id, wire.Msg{Type: "req", Action: "read"})
 	if err != nil {
-		return nil, wire.Status{}, err
+		return paneRead{}, err
 	}
 	if !m.OK {
-		return nil, wire.Status{}, fmt.Errorf("%s", m.Error)
+		return paneRead{}, fmt.Errorf("%s", m.Error)
 	}
-	st := wire.Status{}
+	var out paneRead
 	if m.St != nil {
-		st = *m.St
+		out.Status = *m.St
 	}
-	if m.Lines != nil {
-		return m.Lines, st, nil
-	}
-	// A pane started by the short-lived build that moved rows into Res.
+	out.Lines = m.Lines
+	// The pane answers the mode beside its rows: a reader that reflows a grid
+	// drawn for another width corrupts a full-screen program's layout.
 	var res struct {
 		Lines []string `json:"lines"`
+		Alt   bool     `json:"alt"`
 	}
-	_ = json.Unmarshal(m.Res, &res)
-	return res.Lines, st, nil
+	if len(m.Res) > 0 {
+		_ = json.Unmarshal(m.Res, &res)
+	}
+	out.Alt = res.Alt
+	if out.Lines == nil {
+		// A pane started by the short-lived build that moved rows into Res.
+		out.Lines = res.Lines
+	}
+	return out, nil
+}
+
+// paneRead is the read action's answer, flattened for a caller that draws a
+// pane: the rows it shows, its status, and whether its program holds the
+// alternate screen, which says the rows are the grid at the pty's width.
+type paneRead struct {
+	Lines  []string
+	Status wire.Status
+	Alt    bool
 }
 
 // paneHistory replays the pane's ring into a tall terminal and returns the

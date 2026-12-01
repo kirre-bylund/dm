@@ -575,6 +575,13 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+  /* A program on the alternate screen drew one grid for the pty's width. The
+     rows are shown as they are and the box scrolls sideways, so the layout the
+     program painted is the layout the reader sees. */
+  #text.alt {
+    white-space: pre;
+    overflow-wrap: normal;
+  }
 
   /* The transcript: a turn's ask in a quoted block, its steps in order, the
      unfinished step as a live row, and the turn's own numbers at its foot. */

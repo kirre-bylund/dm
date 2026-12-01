@@ -1702,11 +1702,14 @@ func (p *paneProc) serve(c net.Conn) {
 			st := p.st
 			title := p.scrub.redactText(p.vt.Title())
 			dead := p.dead
+			// The alternate screen tells a reader that these rows are the grid
+			// at the pty's width, not lines it may reflow.
+			alt, _, _ := modeInfo(p.vt.Grid().Modes())
 			p.mu.Unlock()
 			lines := splitLines(text)
 			_ = sc.send(wire.Msg{
 				Type: "resp", ID: m.ID, OK: true, St: &st, Lines: lines,
-				Res: jsonRaw(map[string]any{"title": title, "dead": dead}),
+				Res: jsonRaw(map[string]any{"title": title, "dead": dead, "alt": alt}),
 			})
 		case "screen":
 			p.mu.Lock()

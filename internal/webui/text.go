@@ -24,6 +24,11 @@ type textReply struct {
 	Lines   []string `json:"lines,omitempty"`
 	State   string   `json:"state,omitempty"`
 	Message string   `json:"message,omitempty"`
+	// Alt is true when the pane's program holds the alternate screen. Its rows
+	// are one grid drawn for the pty's width, so the page shows them as they
+	// are: a full-screen program that is reflowed to a phone's width is the
+	// layout the program never drew.
+	Alt bool `json:"alt,omitempty"`
 }
 
 // historyStep is the first scrollback a reader gets, and historyMax the most
@@ -108,19 +113,27 @@ func (h *Handler) text(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "dm web: "+m.Error, http.StatusBadGateway)
 		return
 	}
-	// The read action answers in Res: the screen lines and the status.
+	// The read action answers in Res: the screen lines, the status, and the
+	// modes a renderer needs.
 	var res struct {
 		Lines  []string    `json:"lines"`
 		Status wire.Status `json:"status"`
+		Alt    bool        `json:"alt"`
 	}
 	if err := json.Unmarshal(m.Res, &res); err != nil {
 		http.Error(w, "dm web: read reply: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	out := textReply{Pane: id, State: res.Status.State, Message: res.Status.Message}
+	out := textReply{Pane: id, State: res.Status.State, Message: res.Status.Message, Alt: res.Alt}
 	// A screen of 46 rows is mostly blank at the bottom, and much of the rest is
-	// chrome a phone cannot use: keep what the pane said and drop the rest.
-	out.Lines = shapeText(res.Lines)
+	// chrome a phone cannot use: keep what the pane said and drop the rest. A
+	// program on the alternate screen owns every row and its spaces, so its grid
+	// is passed through untouched.
+	if res.Alt {
+		out.Lines = res.Lines
+	} else {
+		out.Lines = shapeText(res.Lines)
+	}
 	text := strings.Join(out.Lines, "\n")
 	out.Rev = revOf(text)
 	if r.URL.Query().Get("since") == out.Rev {

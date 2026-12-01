@@ -104,12 +104,12 @@ func (s *server) handleReq(cl *client, m wire.Msg) {
 		s.reply(cl, m, s.webRestart(m.WebAddr, m.WebToken), nil)
 
 	case "read":
-		lines, st, err := s.paneLines(m.Target)
+		got, err := s.paneLines(m.Target)
 		if err != nil {
 			s.reply(cl, m, nil, err)
 			return
 		}
-		s.reply(cl, m, map[string]any{"lines": lines, "status": st}, nil)
+		s.reply(cl, m, map[string]any{"lines": got.Lines, "status": got.Status, "alt": got.Alt}, nil)
 
 	case "screen":
 		// One pane's visible screen, on request. A client that previews a pane
