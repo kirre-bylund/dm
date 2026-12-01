@@ -113,6 +113,16 @@ for record in font["name"].names:
         record.string = "dm mono"
     elif record.nameID == 6:
         record.string = "dm-mono"
+# A return arrow the font does not carry. btop draws U+21B5 between its box
+# titles, and a glyph the face lacks falls back to a system font at another
+# advance: that row's border lands three pixels right of the one above it, and
+# a box comes apart. The font has the return symbol U+23CE and the two mean the
+# same thing, so the arrow is mapped onto it: one cell, no fallback.
+cmap = font.getBestCmap()
+if 0x21B5 not in cmap and 0x23CE in cmap:
+    for table in font["cmap"].tables:
+        if table.isUnicode():
+            table.cmap[0x21B5] = cmap[0x23CE]
 if "CFF " in font:
     font["CFF "].cff.fontNames[0] = "dm-mono"
 font.save(path)
