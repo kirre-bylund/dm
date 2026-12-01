@@ -1,6 +1,8 @@
 package dungeon
 
 import (
+	"dm/internal/dispatch"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"os"
 	"path/filepath"
@@ -230,10 +232,10 @@ func TestReviewOutcomeDrivesTheLoop(t *testing.T) {
 			planPath := filepath.Join(dir, ".dungeon", "plan.yaml")
 			p := expanded(t)
 			p.Repo = dir
-			if err := os.MkdirAll(filepath.Dir(reportPath(planPath, "polish-review-1")), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(dispatch.ReportPath(planPath, "polish-review-1")), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(reportPath(planPath, "polish-review-1"), []byte(tc.report), 0o644); err != nil {
+			if err := os.WriteFile(dispatch.ReportPath(planPath, "polish-review-1"), []byte(tc.report), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
@@ -242,8 +244,8 @@ func TestReviewOutcomeDrivesTheLoop(t *testing.T) {
 			}
 			st.SetUnit("polish-review-1", "working", "")
 
-			o := dispatchOpts{planPath: planPath, statePath: filepath.Join(dir, "state.json")}
-			reconcile(t.Context(), newDM(), o, p, st, &digest{})
+			o := dispatch.DispatchOpts{PlanPath: planPath, StatePath: filepath.Join(dir, "state.json")}
+			dispatch.Reconcile(t.Context(), fleet.New(), o, p, st, &dispatch.Digest{})
 
 			if got := st.UnitStatus("polish-review-1"); got != "done" && got != "failed" {
 				t.Fatalf("review-1 is %q, want done or failed: %s", got, st.Units["polish-review-1"].Note)
@@ -255,7 +257,7 @@ func TestReviewOutcomeDrivesTheLoop(t *testing.T) {
 			}
 			// A failed review must reach the fixer: fix-1 is ready.
 			ready := map[string]bool{}
-			for _, u := range readyUnits(planPath, p, st) {
+			for _, u := range dispatch.ReadyUnits(planPath, p, st) {
 				ready[u.ID] = true
 			}
 			if tc.want == "planned" && !ready["polish-fix-1"] {
@@ -280,7 +282,7 @@ func TestProvisionalReadiness(t *testing.T) {
 	st.SetUnit("polish-fix-1", "unproven", "provisional")
 
 	ready := map[string]bool{}
-	for _, u := range readyUnits("", p, st) {
+	for _, u := range dispatch.ReadyUnits("", p, st) {
 		ready[u.ID] = true
 	}
 	if !ready["polish-review-2"] {
@@ -293,7 +295,7 @@ func TestProvisionalReadiness(t *testing.T) {
 			p.Units[i].Provisional = false
 		}
 	}
-	for _, u := range readyUnits("", p, st) {
+	for _, u := range dispatch.ReadyUnits("", p, st) {
 		if u.ID == "polish-review-2" {
 			t.Fatalf("an unproven dep that is not provisional must not release a unit")
 		}

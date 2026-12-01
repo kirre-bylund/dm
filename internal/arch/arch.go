@@ -47,7 +47,9 @@ var Layers = []Layer{
 		Packages: []string{
 			"dm/internal/cli",
 			"dm/internal/client",
+			"dm/internal/dispatch",
 			"dm/internal/dungeon",
+			"dm/internal/fleet",
 			"dm/internal/pane",
 			"dm/internal/proxy",
 			"dm/internal/server",

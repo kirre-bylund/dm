@@ -2,6 +2,8 @@ package dungeon
 
 import (
 	"bytes"
+	"dm/internal/dispatch"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"errors"
 	"fmt"
@@ -140,7 +142,7 @@ func stateExists(t *testing.T, path string) bool {
 	return err == nil
 }
 
-// loadFleet resolves zero, one and many encounters, and leaves a plan that does
+// dispatch.LoadFleet resolves zero, one and many encounters, and leaves a plan that does
 // not validate out of the sweep while naming it.
 func TestLoadFleetResolvesZeroOneAndMany(t *testing.T) {
 	cases := []struct {
@@ -172,10 +174,10 @@ func TestLoadFleetResolvesZeroOneAndMany(t *testing.T) {
 			}
 
 			var buf bytes.Buffer
-			load := loadFleet(false, &buf)
+			load := dispatch.LoadFleet(false, &buf)
 			var got []string
-			for _, target := range load.targets {
-				got = append(got, target.encounter())
+			for _, target := range load.Targets {
+				got = append(got, target.Encounter())
 			}
 			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
 				t.Fatalf("targets %v, want %v", got, tc.want)
@@ -189,8 +191,8 @@ func TestLoadFleetResolvesZeroOneAndMany(t *testing.T) {
 			if !strings.Contains(buf.String(), tc.wantSkipped) {
 				t.Fatalf("skipped line missing %q:\n%s", tc.wantSkipped, buf.String())
 			}
-			if load.skipped != 1 || load.total != 2 {
-				t.Fatalf("load counted %d skipped of %d, want 1 of 2", load.skipped, load.total)
+			if load.Skipped != 1 || load.Total != 2 {
+				t.Fatalf("load counted %d skipped of %d, want 1 of 2", load.Skipped, load.Total)
 			}
 		})
 	}
@@ -202,9 +204,9 @@ func TestLoadingAFleetWritesNoState(t *testing.T) {
 	root, _ := fleetRoot(t, "one", "two")
 
 	var buf bytes.Buffer
-	load := loadFleet(false, &buf)
-	if len(load.targets) != 2 {
-		t.Fatalf("targets %d, want 2: %s", len(load.targets), buf.String())
+	load := dispatch.LoadFleet(false, &buf)
+	if len(load.Targets) != 2 {
+		t.Fatalf("targets %d, want 2: %s", len(load.Targets), buf.String())
 	}
 	for _, name := range []string{"one", "two"} {
 		if stateExists(t, fleetStatePath(root, name)) {
@@ -649,7 +651,7 @@ func TestLandAllCutsACombinedBranch(t *testing.T) {
 			t.Fatalf("output missing %q:\n%s", want, stdout)
 		}
 	}
-	fleet := branchWorktreePath(repo, "fleet/integration")
+	fleet := dispatch.BranchWorktreePath(repo, "fleet/integration")
 	for _, f := range []string{"one.txt", "two.txt"} {
 		if _, err := os.Stat(filepath.Join(fleet, f)); err != nil {
 			t.Fatalf("%s should be on the combined branch: %v", f, err)
@@ -807,10 +809,10 @@ func TestTheBoxKeyCarriesTheEncounter(t *testing.T) {
 		t.Fatal("the fixture plan has no api-timeout")
 	}
 
-	path, err := writeBrief(newDM(), briefInput{
-		opts:   dispatchOpts{planPath: planPath, parentPane: "w9:p9"},
-		plan:   p,
-		minion: m, unit: u, state: &plan.State{},
+	path, err := dispatch.WriteBrief(fleet.New(), dispatch.BriefInput{
+		Opts:   dispatch.DispatchOpts{PlanPath: planPath, ParentPane: "w9:p9"},
+		Plan:   p,
+		Minion: m, Unit: u, State: &plan.State{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -857,7 +859,7 @@ func TestLandAllRefusesAPreExistingBranch(t *testing.T) {
 	_ = root
 }
 
-// F10: --branch must never be a plan's base. Land does not touch the base branch.
+// F10: --branch must never be a plan's base. land does not touch the base branch.
 func TestLandAllRefusesTheBaseBranch(t *testing.T) {
 	fleetRoot(t, "one", "two")
 	repo, err := gitRepoAt(t)
@@ -969,7 +971,7 @@ units:
 		t.Fatalf("first next --all: %s", stderr)
 	}
 	// The lane writes the report a real lane would write.
-	report := reportPath(planPath, "A")
+	report := dispatch.ReportPath(planPath, "A")
 	if err := os.MkdirAll(filepath.Dir(report), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -990,7 +992,7 @@ units:
 		t.Fatalf("the preview must say what it would settle:\n%s", stdout)
 	}
 	if strings.Contains(stdout, "rejected:") || strings.Contains(stdout, "done:") {
-		t.Fatalf("a preview must not settle:\n%s", stdout)
+		t.Fatalf("a preview must not dispatch.Settle:\n%s", stdout)
 	}
 	after, err := os.ReadFile(statePath)
 	if err != nil {
@@ -1497,7 +1499,7 @@ func TestOnlyReachesTheSameTargetsByBothSpellings(t *testing.T) {
 		only    []string
 		want    []string
 		notWant []string
-		same    bool // the same targets as the first case, so the same digest
+		same    bool // the same targets as the first case, so the same dispatch.Digest
 	}{
 		{name: "repeatable", only: []string{"--only", "one", "--only", "two"}, want: []string{"one", "two"}, notWant: []string{"three"}, same: true},
 		{name: "comma separated", only: []string{"--only", "one,two"}, want: []string{"one", "two"}, notWant: []string{"three"}, same: true},
@@ -1528,11 +1530,11 @@ func TestOnlyReachesTheSameTargetsByBothSpellings(t *testing.T) {
 			if strings.Contains(stdout, "encounters skipped") {
 				t.Fatalf("a plan out of scope must not count as skipped:\n%s", stdout)
 			}
-			// The spellings are one flag, so the same names produce one digest.
+			// The spellings are one flag, so the same names produce one dispatch.Digest.
 			if i == 0 {
 				first = stdout
 			} else if tc.same && stdout != first {
-				t.Fatalf("--only %v digest differs from the repeatable form:\n%s\nwant:\n%s", tc.only, stdout, first)
+				t.Fatalf("--only %v dispatch.Digest differs from the repeatable form:\n%s\nwant:\n%s", tc.only, stdout, first)
 			}
 		})
 	}
@@ -1731,7 +1733,7 @@ func TestLandAllOnlyLandsTheNamedEncounters(t *testing.T) {
 	if strings.Contains(stdout, "c: merged") || strings.Contains(stdout, "c/A") {
 		t.Fatalf("c is out of scope and must be neither landed nor gated:\n%s", stdout)
 	}
-	fleet := branchWorktreePath(repo, "fleet/integration")
+	fleet := dispatch.BranchWorktreePath(repo, "fleet/integration")
 	for _, f := range []string{"a.txt", "b.txt"} {
 		if _, err := os.Stat(filepath.Join(fleet, f)); err != nil {
 			t.Fatalf("%s should be on the combined branch: %v", f, err)
@@ -1807,7 +1809,7 @@ func TestUpAllOnlySpawnsTheNamedEncounters(t *testing.T) {
 	}
 }
 
-// next digests only the named encounter, and the digest is the single-plan one.
+// next digests only the named encounter, and the dispatch.Digest is the single-plan one.
 func TestNextAllOnlyDigestsTheNamedEncounters(t *testing.T) {
 	root, repo := fleetRoot(t, "a", "b", "c")
 	if code, _, stderr := runCLI("up", "--all", "--no-dispatch"); code != 0 {
@@ -1826,11 +1828,11 @@ func TestNextAllOnlyDigestsTheNamedEncounters(t *testing.T) {
 	}
 	for _, name := range []string{"a", "b"} {
 		if !strings.Contains(stdout, name+"\n  nothing to do\n") {
-			t.Fatalf("--only a,b must digest %s:\n%s", name, stdout)
+			t.Fatalf("--only a,b must dispatch.Digest %s:\n%s", name, stdout)
 		}
 	}
 	if strings.Contains(stdout, "c\n") {
-		t.Fatalf("--only a,b must not digest c:\n%s", stdout)
+		t.Fatalf("--only a,b must not dispatch.Digest c:\n%s", stdout)
 	}
 	if strings.Contains(stdout, "encounters skipped") {
 		t.Fatalf("a plan out of scope must not count as skipped:\n%s", stdout)

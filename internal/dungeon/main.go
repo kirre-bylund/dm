@@ -2,6 +2,8 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/dispatch"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"encoding/json"
 	"flag"
@@ -136,7 +138,7 @@ func usage(w io.Writer) {
       Keep a file with a unit: a brief, a report, a handoff note. It shows up
       in the detail pane of dungeon view.
 
-  dungeon up     [--all [--only name]] [--no-dispatch] [--split right|down|left|up]
+  dungeon up     [--all [--only name]] [--no-dispatch] [--split right|dispatch.Down|left|up]
       Spawn a workspace, a tab per role and a pane per minion. Panes grow to the
       right by default, because tall and narrow beats short and wide; the plan's
       split: field or --split changes it. A writer gets its own worktree on
@@ -168,7 +170,7 @@ func usage(w io.Writer) {
       one base. --only names the encounters it means.
       A plan edited after dispatch is refused unless --force.
 
-  dungeon down   [--force] [--plan path] [--state path]
+  dungeon dispatch.Down   [--force] [--plan path] [--state path]
       Close the lanes and the encounter tab. A working lane is refused unless
       --force. The plan, the state, the briefs and the reports stay.
 
@@ -336,7 +338,7 @@ func statusCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return 2
 	}
 
-	snap := plan.BuildSnapshot(p, *planPath, st, probeAgents(ctx, *backend))
+	snap := plan.BuildSnapshot(p, *planPath, st, fleet.Agents(ctx, *backend))
 	plan.MarkPlanDrift(&snap, *planPath, st)
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
@@ -408,7 +410,7 @@ func setCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "%s %s (was %s)\n", id, status, before)
 		if status == "working" && u.Minion != "" {
-			if _, live := probeAgents(ctx, *backend)[u.Minion]; !live {
+			if _, live := fleet.Agents(ctx, *backend)[u.Minion]; !live {
 				fmt.Fprintf(stderr, "warning: minion %q has no live agent, so nothing is in that pane\n", u.Minion)
 			}
 		}
@@ -513,14 +515,14 @@ func loadValidPlan(path string, stderr io.Writer) (plan.Plan, int) {
 	return p, 0
 }
 
-func dispatchFlags(fs *flag.FlagSet, statePath *string) (*dispatchOpts, *string) {
-	o := &dispatchOpts{}
+func dispatchFlags(fs *flag.FlagSet, statePath *string) (*dispatch.DispatchOpts, *string) {
+	o := &dispatch.DispatchOpts{}
 	plan := fs.String("plan", "", "path to the plan")
 	fs.StringVar(statePath, "state", "", "path to state.json (default: beside the plan)")
-	fs.DurationVar(&o.timeout, "timeout", 30*time.Minute, "how long next may wait for lanes")
-	fs.DurationVar(&o.acceptTimeout, "accept-timeout", 10*time.Minute, "how long one accept command may run")
-	fs.DurationVar(&o.poll, "poll", 2*time.Second, "how often to look at the lanes")
-	fs.StringVar(&o.backend, "mux", "", "the multiplexer backend; dm is the only one")
+	fs.DurationVar(&o.Timeout, "timeout", 30*time.Minute, "how long next may wait for lanes")
+	fs.DurationVar(&o.AcceptTimeout, "accept-timeout", 10*time.Minute, "how long one accept command may run")
+	fs.DurationVar(&o.Poll, "poll", 2*time.Second, "how often to look at the lanes")
+	fs.StringVar(&o.Backend, "mux", "", "the multiplexer backend; dm is the only one")
 	return o, plan
 }
 
@@ -529,14 +531,14 @@ func upCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var statePath string
 	o, planPath := dispatchFlags(fs, &statePath)
 	noDispatch := fs.Bool("no-dispatch", false, "spawn the minions and stop")
-	split := fs.String("split", "", "override the plan's split direction: right, down, left, up")
+	split := fs.String("split", "", "override the plan's split direction: right, dispatch.Down, left, up")
 	all := fs.Bool("all", false, "spawn every encounter")
 	only := onlyFlag(fs)
 	rest, err := parseMixed(fs, args)
 	if err != nil {
 		return 2
 	}
-	if code := muxGuard(o.backend, stderr); code != 0 {
+	if code := muxGuard(o.Backend, stderr); code != 0 {
 		return code
 	}
 	if code := onlyGuard(only, *all, stderr); code != 0 {
@@ -545,7 +547,7 @@ func upCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(rest) > 0 {
 		*planPath = rest[0]
 	}
-	o.out = stdout
+	o.Out = stdout
 	if *all {
 		return upAllCmd(ctx, upAllInput{
 			opts:       *o,
@@ -585,12 +587,12 @@ func upCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	st.PlanHash = h
 
-	mx, err := openMux(ctx, o.backend)
+	mx, err := fleet.Open(o.Backend)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
-	res, err := spawnMinions(ctx, mx, spawnInput{planPath: *planPath, plan: p, state: &st, split: *split, out: stdout})
+	res, err := dispatch.SpawnMinions(ctx, mx, dispatch.SpawnInput{PlanPath: *planPath, Plan: p, State: &st, Split: *split, Out: stdout})
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
@@ -604,8 +606,8 @@ func upCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	o.planPath, o.statePath, o.out = *planPath, statePath, stdout
-	d, err := next(ctx, mx, *o, p, &st)
+	o.PlanPath, o.StatePath, o.Out = *planPath, statePath, stdout
+	d, err := dispatch.Next(ctx, mx, *o, p, &st)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
@@ -626,7 +628,7 @@ func nextCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return 2
 	}
-	if code := muxGuard(o.backend, stderr); code != 0 {
+	if code := muxGuard(o.Backend, stderr); code != 0 {
 		return code
 	}
 	if code := onlyGuard(only, *all, stderr); code != 0 {
@@ -635,7 +637,7 @@ func nextCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(rest) > 0 {
 		*planPath = rest[0]
 	}
-	o.out, o.dryRun, o.force = stdout, *dryRun, *force
+	o.Out, o.DryRun, o.Force = stdout, *dryRun, *force
 	if *all {
 		return nextAllCmd(ctx, *o, fleetOpts{planPath: *planPath, statePath: statePath, only: only.names, stderr: stderr})
 	}
@@ -659,17 +661,17 @@ func nextCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			statePath, st.Encounter, p.Encounter)
 		return 2
 	}
-	o.planPath, o.statePath, o.out, o.dryRun, o.force = *planPath, statePath, stdout, *dryRun, *force
-	if code := o.guardPlan(&st, stderr); code != 0 {
+	o.PlanPath, o.StatePath, o.Out, o.DryRun, o.Force = *planPath, statePath, stdout, *dryRun, *force
+	if code := o.GuardPlan(&st, stderr); code != 0 {
 		return code
 	}
 
-	h, err := openMux(ctx, o.backend)
+	h, err := fleet.Open(o.Backend)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
-	d, err := next(ctx, h, *o, p, &st)
+	d, err := dispatch.Next(ctx, h, *o, p, &st)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2

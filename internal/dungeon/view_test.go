@@ -123,7 +123,7 @@ func TestViewCursorFollowsTheUnitAcrossRefresh(t *testing.T) {
 		t.Fatalf("cursor starts at %d", m.cursor)
 	}
 
-	// Move to the last unit, then let a unit ahead of it settle. The cursor must
+	// Move to the last unit, then let a unit ahead of it dispatch.Settle. The cursor must
 	// stay on the same unit, not the same row.
 	m.cursor = len(m.order) - 1
 	want := m.selectedID()

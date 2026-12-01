@@ -1,7 +1,8 @@
-package dungeon
+package dispatch
 
 import (
 	"context"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"fmt"
 	"io"
@@ -17,21 +18,21 @@ import (
 // role, one pane per minion. A pinned minion keeps its own pane and is not moved
 // into the workspace.
 
-type spawnResult struct {
+type SpawnResult struct {
 	Spawned []string
 	Already []string
 	Failed  []string
 }
 
-func (r spawnResult) String() string {
+func (r SpawnResult) String() string {
 	return fmt.Sprintf("%d spawned, %d already live, %d failed",
 		len(r.Spawned), len(r.Already), len(r.Failed))
 }
 
-// ensureToken gives the run its own agent names on the first up. The state is
+// EnsureToken gives the run its own agent names on the first up. The state is
 // saved by the caller, so the token survives the spawn and every later command
 // reuses it.
-func ensureToken(ctx context.Context, h dm, st *plan.State, minions []plan.Minion, gen func() string) error {
+func EnsureToken(ctx context.Context, h fleet.Client, st *plan.State, minions []plan.Minion, gen func() string) error {
 	if st.Token != "" {
 		return nil
 	}
@@ -44,7 +45,7 @@ func ensureToken(ctx context.Context, h dm, st *plan.State, minions []plan.Minio
 	// A tokenless state is an in-flight legacy run only when this state records
 	// the pane its bare agent is in. A bare name live anywhere else belongs to
 	// another run, so adopting it would put two encounters on one agent.
-	if legacyRunLive(st, agents, minions) {
+	if LegacyRunLive(st, agents, minions) {
 		return nil
 	}
 	token, err := plan.PickToken(agents, minions, gen)
@@ -55,11 +56,11 @@ func ensureToken(ctx context.Context, h dm, st *plan.State, minions []plan.Minio
 	return nil
 }
 
-// legacyRunLive reports whether a state with no token still owns the bare
+// LegacyRunLive reports whether a state with no token still owns the bare
 // agents it sees. The pane record is the proof: a live bare agent at the pane
 // this state recorded is this run's lane. Any other live bare agent is another
 // run's.
-func legacyRunLive(st *plan.State, agents map[string]plan.Agent, minions []plan.Minion) bool {
+func LegacyRunLive(st *plan.State, agents map[string]plan.Agent, minions []plan.Minion) bool {
 	for _, m := range minions {
 		pane := st.Minions[m.ID].Pane
 		if pane == "" {
@@ -72,20 +73,20 @@ func legacyRunLive(st *plan.State, agents map[string]plan.Agent, minions []plan.
 	return false
 }
 
-// spawnInput is one up: which encounter, what it looks like and where to say
+// SpawnInput is one up: which encounter, what it looks like and where to say
 // what happened.
-type spawnInput struct {
-	planPath string
-	plan     plan.Plan
-	state    *plan.State
-	split    string
-	out      io.Writer
+type SpawnInput struct {
+	PlanPath string
+	Plan     plan.Plan
+	State    *plan.State
+	Split    string
+	Out      io.Writer
 }
 
-func spawnMinions(ctx context.Context, h dm, in spawnInput) (spawnResult, error) {
-	var res spawnResult
-	planPath, p, st := in.planPath, in.plan, in.state
-	if err := ensureToken(ctx, h, st, p.Minions, plan.NewToken); err != nil {
+func SpawnMinions(ctx context.Context, h fleet.Client, in SpawnInput) (SpawnResult, error) {
+	var res SpawnResult
+	planPath, p, st := in.PlanPath, in.Plan, in.State
+	if err := EnsureToken(ctx, h, st, p.Minions, plan.NewToken); err != nil {
 		return res, err
 	}
 	agents, err := h.Agents(ctx)
@@ -97,36 +98,36 @@ func spawnMinions(ctx context.Context, h dm, in spawnInput) (spawnResult, error)
 		return res, fmt.Errorf("repo %s is not readable", p.Repo)
 	}
 	dir := plan.EncounterDir(planPath)
-	_, counts := countRoles(p.Minions)
+	_, counts := CountRoles(p.Minions)
 	// Tall and narrow beats short and wide, so panes grow sideways unless the
 	// plan says otherwise.
 	direction := p.Split
 	if direction == "" {
 		direction = "right"
 	}
-	if in.split != "" {
-		direction = in.split
+	if in.Split != "" {
+		direction = in.Split
 	}
 
-	ws := findWorkspace(ctx, h, p.Encounter)
-	tabs := map[string]*tabFor{}
+	ws := FindWorkspace(ctx, h, p.Encounter)
+	tabs := map[string]*TabFor{}
 
 	// tab returns the tab a role runs in, creating the workspace and the tab on
 	// first use. The root pane takes the first minion's cwd, so a reviewer's tab
 	// opens where the reviewer must read. A resumed encounter reuses the
 	// workspace it finds.
-	tab := func(m plan.Minion, cwd string) (*tabFor, error) {
+	tab := func(m plan.Minion, cwd string) (*TabFor, error) {
 		if t, ok := tabs[m.Role]; ok {
 			return t, nil
 		}
-		label := roleLabel(m.Role, counts[m.Role])
-		t := &tabFor{total: counts[m.Role]}
+		label := RoleLabel(m.Role, counts[m.Role])
+		t := &TabFor{total: counts[m.Role]}
 		if ws == "" {
 			id, tabID, root, err := h.CreateWorkspace(ctx, p.Encounter, label, cwd)
 			if err != nil {
 				return nil, err
 			}
-			if err := tagProject(ctx, h, id, p); err != nil {
+			if err := TagProject(ctx, h, id, p); err != nil {
 				return nil, err
 			}
 			ws, t.tab, t.root = id, tabID, root
@@ -167,44 +168,44 @@ func spawnMinions(ctx context.Context, h dm, in spawnInput) (spawnResult, error)
 			lane, err := plan.EnsureWorktree(p.Repo, p.Base, p.Encounter, owner, cwd)
 			if err != nil {
 				res.Failed = append(res.Failed, m.ID)
-				fmt.Fprintf(in.out, "%s: %v\n", m.ID, err)
+				fmt.Fprintf(in.Out, "%s: %v\n", m.ID, err)
 				continue
 			}
 			st.SetLane(owner, lane)
 			if lane.Resumed {
-				fmt.Fprintf(in.out, "%s: resumed %s at %s, ahead of %s: %d, uncommitted files: %d, %s\n",
+				fmt.Fprintf(in.Out, "%s: resumed %s at %s, ahead of %s: %d, uncommitted files: %d, %s\n",
 					owner, lane.Branch, lane.Head, p.Base, lane.Ahead, lane.Dirty, lane.Path)
 			}
 			if lane.Recreated {
-				fmt.Fprintf(in.out, "%s: recreated %s from %s, old branch had no unique commits, %s\n",
+				fmt.Fprintf(in.Out, "%s: recreated %s from %s, old branch had no unique commits, %s\n",
 					owner, lane.Branch, p.Base, lane.Path)
 			}
 		}
 
 		var pane string
-		if m.Pane != "" && paneExists(ctx, h, m.Pane) {
+		if m.Pane != "" && PaneExists(ctx, h, m.Pane) {
 			pane = m.Pane // the operator's pane wins over the layout
 		} else {
 			t, err := tab(m, cwd)
 			if err != nil {
 				return res, err
 			}
-			pane, err = t.next(ctx, h, cwd, direction)
+			pane, err = t.Next(ctx, h, cwd, direction)
 			if err != nil {
 				return res, err
 			}
 		}
 		if m.Pane != "" && pane != m.Pane {
-			fmt.Fprintf(in.out, "%s: pane %s is gone, using %s\n", m.ID, m.Pane, pane)
+			fmt.Fprintf(in.Out, "%s: pane %s is gone, using %s\n", m.ID, m.Pane, pane)
 		}
 
 		sessionDir := filepath.Join(dir, "sessions", m.ID)
 		if err := os.MkdirAll(sessionDir, 0o755); err != nil {
 			return res, err
 		}
-		if err := h.StartAgent(ctx, name, pane, laneArgs(m.Role, m.Tools, sessionDir)); err != nil {
+		if err := h.StartAgent(ctx, name, pane, LaneArgs(m.Role, m.Tools, sessionDir)); err != nil {
 			res.Failed = append(res.Failed, m.ID)
-			fmt.Fprintf(in.out, "%s: %v\n", m.ID, err)
+			fmt.Fprintf(in.Out, "%s: %v\n", m.ID, err)
 			continue
 		}
 		st.SetMinion(m.ID, "spawned", "")
@@ -214,10 +215,10 @@ func spawnMinions(ctx context.Context, h dm, in spawnInput) (spawnResult, error)
 	return res, nil
 }
 
-// laneArgs is the pi command line for a role: no skills, no MCP, a session
+// LaneArgs is the pi command line for a role: no skills, no MCP, a session
 // directory inside the encounter, and a tool allowlist. A minion's own tools
 // list replaces the role default; an empty one keeps the default.
-func laneArgs(role, tools, sessionDir string) []string {
+func LaneArgs(role, tools, sessionDir string) []string {
 	if tools == "" {
 		tools = "read,bash,edit,write"
 		if !plan.Writes(role) {

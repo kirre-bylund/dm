@@ -2,6 +2,8 @@ package dungeon
 
 import (
 	"bytes"
+	"dm/internal/dispatch"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"errors"
 	"os"
@@ -341,7 +343,7 @@ func TestPassingReviewPromotesItsFixForLand(t *testing.T) {
 			planPath := filepath.Join(dir, ".dungeon", "plan.yaml")
 			p := expanded(t)
 			p.Repo = dir
-			report := reportPath(planPath, "polish-review-2")
+			report := dispatch.ReportPath(planPath, "polish-review-2")
 			if err := os.MkdirAll(filepath.Dir(report), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -355,11 +357,11 @@ func TestPassingReviewPromotesItsFixForLand(t *testing.T) {
 			st.SetUnit("polish-fix-1", "unproven", "")
 			st.SetUnit("polish-review-2", "working", "")
 
-			o := dispatchOpts{planPath: planPath, statePath: filepath.Join(dir, "state.json")}
-			reconcile(t.Context(), newDM(), o, p, st, &digest{})
+			o := dispatch.DispatchOpts{PlanPath: planPath, StatePath: filepath.Join(dir, "state.json")}
+			dispatch.Reconcile(t.Context(), fleet.New(), o, p, st, &dispatch.Digest{})
 
 			landed := map[string]bool{}
-			for _, u := range landable(p, st) {
+			for _, u := range dispatch.Landable(p, st) {
 				landed[u.ID] = true
 			}
 			if tc.promoted {
@@ -370,14 +372,14 @@ func TestPassingReviewPromotesItsFixForLand(t *testing.T) {
 					t.Fatalf("fix-1 note %q, want it to name the review", note)
 				}
 				if !landed["polish-fix-1"] {
-					t.Fatalf("a promoted fix must be landable: %v", landed)
+					t.Fatalf("a promoted fix must be dispatch.Landable: %v", landed)
 				}
 			} else {
 				if got := st.UnitStatus("polish-fix-1"); got != "unproven" {
 					t.Fatalf("fix-1 is %q, a failing review must not promote it", got)
 				}
 				if landed["polish-fix-1"] {
-					t.Fatalf("an unproven fix must not be landable: %v", landed)
+					t.Fatalf("an unproven fix must not be dispatch.Landable: %v", landed)
 				}
 			}
 		})

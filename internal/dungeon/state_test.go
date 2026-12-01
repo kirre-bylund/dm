@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/dispatch"
 	"dm/internal/plan"
 	"os"
 	"path/filepath"
@@ -180,17 +181,17 @@ func TestLegacyRunLiveNeedsItsOwnPaneRecord(t *testing.T) {
 	agents := map[string]plan.Agent{"w1": {Name: "w1", Pane: "w9:p2"}}
 
 	st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
-	if legacyRunLive(st, agents, minions) {
+	if dispatch.LegacyRunLive(st, agents, minions) {
 		t.Fatal("a state with no pane record must not adopt a live bare lane")
 	}
 
 	st.PinPane("w1", "w9:p9")
-	if legacyRunLive(st, agents, minions) {
+	if dispatch.LegacyRunLive(st, agents, minions) {
 		t.Fatal("a live bare lane in another pane is another run's")
 	}
 
 	st.PinPane("w1", "w9:p2")
-	if !legacyRunLive(st, agents, minions) {
+	if !dispatch.LegacyRunLive(st, agents, minions) {
 		t.Fatal("a live bare lane at the recorded pane is this run's")
 	}
 }

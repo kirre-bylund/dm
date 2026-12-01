@@ -1,6 +1,8 @@
 package dungeon
 
 import (
+	"dm/internal/dispatch"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"os"
 	"path/filepath"
@@ -56,8 +58,8 @@ func TestTwoMinionsCannotShareAPane(t *testing.T) {
 
 func TestFocusUsesTheAgentThenThePaneHint(t *testing.T) {
 	log := fakeDM(t, "w1:idle\n")
-	h := newDM()
-	if err := focusLane(t.Context(), h, "w1", "w1P:p9"); err != nil {
+	h := fleet.New()
+	if err := dispatch.FocusLane(t.Context(), h, "w1", "w1P:p9"); err != nil {
 		t.Fatalf("focus: %v", err)
 	}
 	calls, _ := os.ReadFile(log)
@@ -67,7 +69,7 @@ func TestFocusUsesTheAgentThenThePaneHint(t *testing.T) {
 
 	// No live agent: the hint's tab is the best available move.
 	log2 := fakeDM(t, "")
-	if err := focusLane(t.Context(), h, "w1", "w1P:p9"); err != nil {
+	if err := dispatch.FocusLane(t.Context(), h, "w1", "w1P:p9"); err != nil {
 		t.Fatalf("focus with a hint: %v", err)
 	}
 	calls, _ = os.ReadFile(log2)
@@ -75,7 +77,7 @@ func TestFocusUsesTheAgentThenThePaneHint(t *testing.T) {
 		t.Fatalf("with no agent the pane's tab should be focused:\n%s", calls)
 	}
 
-	if err := focusLane(t.Context(), h, "w1", ""); err == nil {
+	if err := dispatch.FocusLane(t.Context(), h, "w1", ""); err == nil {
 		t.Fatal("with no agent and no hint, focus must fail rather than guess")
 	}
 }
@@ -370,12 +372,12 @@ units:
 	}
 }
 
-// verifyDown checks the fleet by the derived name. A live tokenized lane is
+// dispatch.VerifyDown checks the fleet by the derived name. A live tokenized lane is
 // still running; another run's bare lane is not this run's lane at all.
 func TestVerifyDownUsesTheDerivedName(t *testing.T) {
 	fakeDM(t, "w1-7f:idle\n")
 	st := &plan.State{Token: "7f", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
-	done, refused := verifyDown(t.Context(), newDM(), st, []string{"w1"}, nil)
+	done, refused := dispatch.VerifyDown(t.Context(), fleet.New(), st, []string{"w1"}, nil)
 	if len(done) != 0 || len(refused) != 1 {
 		t.Fatalf("done %v refused %v, want the live tokenized lane refused", done, refused)
 	}
@@ -385,7 +387,7 @@ func TestVerifyDownUsesTheDerivedName(t *testing.T) {
 
 	fakeDM(t, "w1:idle\n")
 	st = &plan.State{Token: "7f", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
-	done, refused = verifyDown(t.Context(), newDM(), st, []string{"w1"}, nil)
+	done, refused = dispatch.VerifyDown(t.Context(), fleet.New(), st, []string{"w1"}, nil)
 	if len(done) != 1 || len(refused) != 0 {
 		t.Fatalf("done %v refused %v, want another run's bare lane ignored", done, refused)
 	}

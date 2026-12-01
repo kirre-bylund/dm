@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"encoding/base64"
 	"encoding/json"
@@ -517,7 +518,7 @@ func (m fleetViewModel) jumpCmd(it fleetItem) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		h, err := openMux(ctx, backend)
+		h, err := fleet.Open(backend)
 		if err != nil {
 			return fleetNoticeMsg{text: "cannot jump", err: err}
 		}
@@ -871,7 +872,7 @@ func fleetPreview(ctx context.Context, backend string, model plan.FleetModel, ke
 		}
 		return "", forKey, "no live lane", "no live lane and no report"
 	}
-	h, err := openMux(ctx, backend)
+	h, err := fleet.Open(backend)
 	if err == nil {
 		readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		out, readErr := h.Read(readCtx, row.Pane)

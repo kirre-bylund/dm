@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"bytes"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"encoding/json"
 	"fmt"
@@ -249,25 +250,25 @@ func TestStateEncounterMismatch(t *testing.T) {
 	}
 }
 
-// openMux is the one place a backend is chosen. dm is the only backend, so a
+// fleet.Open is the one place a backend is chosen. dm is the only backend, so a
 // name that quit dungeon is refused in one line and an unknown name says what
 // the flag wants.
 func TestOpenMuxSelectsTheBackend(t *testing.T) {
 	t.Setenv("DM_SESSION", "")
 
-	if _, err := openMux(t.Context(), "dm"); err != nil {
+	if _, err := fleet.Open("dm"); err != nil {
 		t.Fatalf("--mux dm: %v", err)
 	}
-	if _, err := openMux(t.Context(), ""); err != nil {
+	if _, err := fleet.Open(""); err != nil {
 		t.Fatalf("no --mux: %v", err)
 	}
 	for _, retired := range []string{"herdr", "tmux"} {
-		_, err := openMux(t.Context(), retired)
+		_, err := fleet.Open(retired)
 		if err == nil || !strings.Contains(err.Error(), "retired") {
 			t.Fatalf("--mux %s: %v, want a retirement refusal", retired, err)
 		}
 	}
-	if _, err := openMux(t.Context(), "screen"); err == nil || !strings.Contains(err.Error(), "unknown mux") {
+	if _, err := fleet.Open("screen"); err == nil || !strings.Contains(err.Error(), "unknown mux") {
 		t.Fatalf("unknown backend: %v", err)
 	}
 
@@ -321,7 +322,7 @@ func TestParseDMStateRefusesToGuess(t *testing.T) {
 		"":        plan.AgentUnknown,
 	}
 	for in, want := range cases {
-		if got := parseDMState(in); got != want {
+		if got := fleet.ParseState(in); got != want {
 			t.Fatalf("parseDMState(%q) = %q, want %q", in, got, want)
 		}
 	}
@@ -331,7 +332,7 @@ func TestParseDMStateRefusesToGuess(t *testing.T) {
 // it carries.
 func TestPingCommandQuotesForTheShell(t *testing.T) {
 	message := "cost $5, `id`, a 'quote' and\na newline"
-	line := newDM().PingCommand("w9:p1", message)
+	line := fleet.New().PingCommand("w9:p1", message)
 	const prefix = "dm write-to w9:p1 --msg "
 	if !strings.HasPrefix(line, prefix) {
 		t.Fatalf("PingCommand = %q, want the dm write-to prefix", line)

@@ -2,6 +2,8 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/dispatch"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"os"
 	"strings"
@@ -38,7 +40,7 @@ func callLog(t *testing.T, path string) string {
 
 func TestDMAgentsReadsNamedPanesOnly(t *testing.T) {
 	fixedDM(t)
-	d := newDM()
+	d := fleet.New()
 	agents, err := d.Agents(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +56,7 @@ func TestDMAgentsReadsNamedPanesOnly(t *testing.T) {
 
 func TestDMSplitSendsRatioAndKeepsFocus(t *testing.T) {
 	_, log := fixedDM(t)
-	d := newDM()
+	d := fleet.New()
 	id, err := d.SplitPane(t.Context(), "p9abc", "right", "/src", 0.25)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +74,7 @@ func TestDMSplitSendsRatioAndKeepsFocus(t *testing.T) {
 
 func TestDMCreateWorkspaceAndTab(t *testing.T) {
 	_, log := fixedDM(t)
-	d := newDM()
+	d := fleet.New()
 	ws, tab, root, err := d.CreateWorkspace(t.Context(), "enc", "worker", "/src")
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +100,7 @@ func TestDMCreateWorkspaceAndTab(t *testing.T) {
 
 func TestDMPaneAndRead(t *testing.T) {
 	fixedDM(t)
-	d := newDM()
+	d := fleet.New()
 	p, err := d.Pane(t.Context(), "p9abc")
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +116,7 @@ func TestDMPaneAndRead(t *testing.T) {
 
 func TestDMStartAgentRecordsNameThenRuns(t *testing.T) {
 	_, log := fixedDM(t)
-	d := newDM()
+	d := fleet.New()
 	err := d.StartAgent(t.Context(), "w1", "p9abc", []string{"--no-mcp", "--session-dir", "/tmp/s"})
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +141,7 @@ func TestDMStartAgentWaitsForTheReadyStatus(t *testing.T) {
 		canned{res: map[string]any{"state": "unknown"}},
 		canned{res: map[string]any{"state": "idle"}},
 	)
-	if err := newDM().StartAgent(t.Context(), "w1", "p9abc", nil); err != nil {
+	if err := fleet.New().StartAgent(t.Context(), "w1", "p9abc", nil); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	statuses := 0
@@ -155,7 +157,7 @@ func TestDMStartAgentWaitsForTheReadyStatus(t *testing.T) {
 
 func TestDMPingCommandQuotes(t *testing.T) {
 	t.Setenv("DM_SESSION", "main")
-	d := newDM()
+	d := fleet.New()
 	got := d.PingCommand("p9abc", "it's $HOME `x`")
 	want := `dm write-to p9abc --msg 'it'\''s $HOME ` + "`x`" + `' --enter -s main`
 	if got != want {
@@ -165,7 +167,7 @@ func TestDMPingCommandQuotes(t *testing.T) {
 
 func TestDMBoxPingQuotes(t *testing.T) {
 	t.Setenv("DM_SESSION", "main")
-	d := newDM()
+	d := fleet.New()
 	got := d.BoxPing("lane/w1", "it's $HOME `x`")
 	want := `dm msg post --key lane/w1 --state done --msg 'it'\''s $HOME ` + "`x`" + `' -s main`
 	if got != want {
@@ -175,7 +177,7 @@ func TestDMBoxPingQuotes(t *testing.T) {
 
 func TestDMSendKeysSendsEachKey(t *testing.T) {
 	_, log := fixedDM(t)
-	d := newDM()
+	d := fleet.New()
 	if err := d.SendKeys(t.Context(), "w1", "a", "\x1b"); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +192,7 @@ func TestParseDMState(t *testing.T) {
 		"working": plan.AgentWorking, "idle": plan.AgentIdle, "blocked": plan.AgentBlocked,
 		"done": plan.AgentDone, "error": plan.AgentUnknown, "": plan.AgentUnknown, "?": plan.AgentUnknown,
 	} {
-		if got := parseDMState(in); got != want {
+		if got := fleet.ParseState(in); got != want {
 			t.Fatalf("%q -> %q, want %q", in, got, want)
 		}
 	}
@@ -198,7 +200,7 @@ func TestParseDMState(t *testing.T) {
 
 func TestDMCloseIsIdempotent(t *testing.T) {
 	fixedDM(t)
-	d := newDM()
+	d := fleet.New()
 	if err := d.ClosePane(t.Context(), "gone1"); err != nil {
 		t.Fatalf("closing a gone pane: %v", err)
 	}
@@ -212,7 +214,7 @@ func TestDMCloseIsIdempotent(t *testing.T) {
 
 func TestDMWorkspaces(t *testing.T) {
 	fixedDM(t)
-	d := newDM()
+	d := fleet.New()
 	ws := d.Workspaces(context.Background())
 	if len(ws) != 1 || ws[0].ID != "s1" || ws[0].Label != "enc" {
 		t.Fatalf("workspaces = %+v", ws)
@@ -221,7 +223,7 @@ func TestDMWorkspaces(t *testing.T) {
 
 func TestDMSetProjectSendsTheAction(t *testing.T) {
 	_, log := fixedDM(t)
-	d := newDM()
+	d := fleet.New()
 	if err := d.SetProject(t.Context(), "sNEW", "gitops"); err != nil {
 		t.Fatal(err)
 	}
@@ -234,13 +236,13 @@ func TestDMSetProjectSendsTheAction(t *testing.T) {
 }
 
 func TestProjectNameDefaultsToTheRepoFolder(t *testing.T) {
-	if got := projectName(plan.Plan{Repo: "/home/b/Code/LootLocker/gitops-cluster"}); got != "gitops-cluster" {
+	if got := dispatch.ProjectName(plan.Plan{Repo: "/home/b/Code/LootLocker/gitops-cluster"}); got != "gitops-cluster" {
 		t.Fatalf("project = %q, want the repo folder name", got)
 	}
-	if got := projectName(plan.Plan{Repo: "/home/b/Code/LootLocker/gitops-cluster", Project: "gitops"}); got != "gitops" {
+	if got := dispatch.ProjectName(plan.Plan{Repo: "/home/b/Code/LootLocker/gitops-cluster", Project: "gitops"}); got != "gitops" {
 		t.Fatalf("project = %q, want the plan's project", got)
 	}
-	if got := projectName(plan.Plan{Repo: "/"}); got != "" {
+	if got := dispatch.ProjectName(plan.Plan{Repo: "/"}); got != "" {
 		t.Fatalf("project = %q, want empty for a root repo", got)
 	}
 }
@@ -274,7 +276,7 @@ func TestUpTagsTheEncounterWorkspace(t *testing.T) {
 // parent watches, not under the agent name.
 func TestDMMarkReadyToReapPostsUnderTheLaneKey(t *testing.T) {
 	_, log := fixedDM(t)
-	if err := newDM().MarkReadyToReap(t.Context(), laneBoxKey("enc", "w1")); err != nil {
+	if err := fleet.New().MarkReadyToReap(t.Context(), dispatch.LaneBoxKey("enc", "w1")); err != nil {
 		t.Fatal(err)
 	}
 	line := callLog(t, log)

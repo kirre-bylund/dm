@@ -1,7 +1,8 @@
-package dungeon
+package dispatch
 
 import (
 	"context"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"errors"
 	"time"
@@ -14,15 +15,15 @@ import (
 
 var errNoPane = errors.New("no live agent and no known pane for this minion")
 
-func paneExists(ctx context.Context, h dm, pane string) bool {
+func PaneExists(ctx context.Context, h fleet.Client, pane string) bool {
 	_, err := h.Pane(ctx, pane)
 	return err == nil
 }
 
-// lanePane returns the pane a minion should run in. It creates the encounter tab
+// LanePane returns the pane a minion should run in. It creates the encounter tab
 // once, on the first minion that needs one, and records it through root.
-func lanePane(ctx context.Context, h dm, encounter, pinned string, root *string, cwd string, ratio float64) (string, error) {
-	if pinned != "" && paneExists(ctx, h, pinned) {
+func LanePane(ctx context.Context, h fleet.Client, encounter, pinned string, root *string, cwd string, ratio float64) (string, error) {
+	if pinned != "" && PaneExists(ctx, h, pinned) {
 		return pinned, nil
 	}
 	if *root == "" {
@@ -35,10 +36,10 @@ func lanePane(ctx context.Context, h dm, encounter, pinned string, root *string,
 	return h.SplitPane(ctx, *root, "down", cwd, ratio)
 }
 
-// stopPinned exits the agent and leaves the shell. The two interrupts must be
+// StopPinned exits the agent and leaves the shell. The two interrupts must be
 // separate writes with a gap: sent together, the agent coalesces them and keeps
-// running, which down would then have to report as a lie.
-func stopPinned(ctx context.Context, h dm, agent string) error {
+// running, which Down would then have to report as a lie.
+func StopPinned(ctx context.Context, h fleet.Client, agent string) error {
 	if err := h.SendKeys(ctx, agent, "ctrl+c"); err != nil {
 		return err
 	}
@@ -46,10 +47,10 @@ func stopPinned(ctx context.Context, h dm, agent string) error {
 	return h.SendKeys(ctx, agent, "ctrl+c")
 }
 
-// verifyDown re-reads the fleet before down reports. A lane that ignores the
+// VerifyDown re-reads the fleet before Down reports. A lane that ignores the
 // interrupt is still running, and counting it as stopped would be the kind of
 // claim this tool refuses everywhere else.
-func verifyDown(ctx context.Context, h dm, st *plan.State, stopped, refused []string) ([]string, []string) {
+func VerifyDown(ctx context.Context, h fleet.Client, st *plan.State, stopped, refused []string) ([]string, []string) {
 	time.Sleep(500 * time.Millisecond)
 	after, err := h.Agents(ctx)
 	if err != nil {
@@ -73,10 +74,10 @@ func verifyDown(ctx context.Context, h dm, st *plan.State, stopped, refused []st
 	return done, refused
 }
 
-// focusLane jumps the operator to a lane. A live agent is the exact answer: the
+// FocusLane jumps the operator to a lane. A live agent is the exact answer: the
 // multiplexer focuses the pane hosting it. With no live agent, the pane hint
 // recorded at spawn is all there is, and the best move is to focus its tab.
-func focusLane(ctx context.Context, h dm, agent, hint string) error {
+func FocusLane(ctx context.Context, h fleet.Client, agent, hint string) error {
 	if err := h.FocusAgent(ctx, agent); err == nil {
 		return nil
 	}
@@ -93,12 +94,12 @@ func focusLane(ctx context.Context, h dm, agent, hint string) error {
 	return h.FocusTab(ctx, info.Tab)
 }
 
-// stopLane ends a lane. A pane the operator pinned is theirs, so the agent is
+// StopLane ends a lane. A pane the operator pinned is theirs, so the agent is
 // interrupted twice and its shell survives: one ctrl+c interrupts a turn, two
 // exits the agent. A pane dungeon created is dungeon's to close.
-func stopLane(ctx context.Context, h dm, agent, pane string, pinned bool) error {
+func StopLane(ctx context.Context, h fleet.Client, agent, pane string, pinned bool) error {
 	if pinned {
-		return stopPinned(ctx, h, agent)
+		return StopPinned(ctx, h, agent)
 	}
 	return h.ClosePane(ctx, pane)
 }

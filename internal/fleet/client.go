@@ -1,4 +1,4 @@
-package dungeon
+package fleet
 
 import (
 	"context"
@@ -13,28 +13,28 @@ import (
 	"dm/internal/wire"
 )
 
-// dmAgent is one pane as dm's list-panes reports it: the agent name recorded on
+// paneStatus is one pane as dm's list-panes reports it: the agent name recorded on
 // the pane, the pane it lives in, and the status the pane's program reports.
-type dmAgent struct {
+type paneStatus struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Status string `json:"status"`
 }
 
-// dm is the dm backend: the only file that speaks dm's socket. dm is a durable
-// multiplexer, so its panes carry the agent name in state.json and its OSC 7501
-// status is real, not inferred.
-type dm struct {
+// Client is the dm backend: the only type that speaks dm's socket. dm is a
+// durable multiplexer, so its panes carry the agent name in state.json and its
+// OSC 7501 status is real, not inferred.
+type Client struct {
 	session string
 }
 
-func newDM() dm {
-	return dm{session: os.Getenv("DM_SESSION")}
+func New() Client {
+	return Client{session: os.Getenv("DM_SESSION")}
 }
 
 // sessionName is the session this backend addresses: DM_SESSION, else main,
 // which is what dm's own command line falls back to.
-func (d dm) sessionName() string {
+func (d Client) sessionName() string {
 	if d.session != "" {
 		return d.session
 	}
@@ -48,7 +48,7 @@ func (d dm) sessionName() string {
 // It dials per call: a call is one unit of work, and a fresh connection per
 // action is what the old subprocess bought. The deadline covers the read, so a
 // server that answers nothing fails in the same minute the subprocess did.
-func (d dm) call(ctx context.Context, m wire.Msg, out any) error {
+func (d Client) call(ctx context.Context, m wire.Msg, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	conn, err := transport.Dial(d.sessionName())
@@ -98,9 +98,9 @@ func (d dm) call(ctx context.Context, m wire.Msg, out any) error {
 // name in state.json, so a restarted dungeon still finds a live fleet. It uses
 // list-panes, not the visible snapshot: a lane in a background workspace is
 // still live.
-func (d dm) Agents(ctx context.Context) (map[string]plan.Agent, error) {
+func (d Client) Agents(ctx context.Context) (map[string]plan.Agent, error) {
 	var payload struct {
-		Panes []dmAgent `json:"panes"`
+		Panes []paneStatus `json:"panes"`
 	}
 	if err := d.call(ctx, wire.Msg{Action: "list-panes"}, &payload); err != nil {
 		return nil, err
@@ -110,14 +110,14 @@ func (d dm) Agents(ctx context.Context) (map[string]plan.Agent, error) {
 		if p.Name == "" {
 			continue
 		}
-		agents[p.Name] = plan.Agent{Name: p.Name, Pane: p.ID, Status: parseDMState(p.Status)}
+		agents[p.Name] = plan.Agent{Name: p.Name, Pane: p.ID, Status: ParseState(p.Status)}
 	}
 	return agents, nil
 }
 
-// parseDMState maps dm's OSC 7501 states onto the boundary. error and the
+// ParseState maps dm's OSC 7501 states onto the boundary. error and the
 // transient "?" an old daemon reported are not a state dungeon may guess at.
-func parseDMState(s string) plan.AgentState {
+func ParseState(s string) plan.AgentState {
 	switch plan.AgentState(s) {
 	case plan.AgentWorking:
 		return plan.AgentWorking
@@ -131,11 +131,11 @@ func parseDMState(s string) plan.AgentState {
 	return plan.AgentUnknown
 }
 
-func (d dm) SelfPane(ctx context.Context) string {
+func (d Client) SelfPane(ctx context.Context) string {
 	return os.Getenv("DM_PANE")
 }
 
-func (d dm) Workspaces(ctx context.Context) []workspace {
+func (d Client) Workspaces(ctx context.Context) []Workspace {
 	// The action answers a bare array.
 	var list []struct {
 		ID   string `json:"id"`
@@ -144,14 +144,14 @@ func (d dm) Workspaces(ctx context.Context) []workspace {
 	if err := d.call(ctx, wire.Msg{Action: "list-workspaces"}, &list); err != nil {
 		return nil
 	}
-	out := make([]workspace, 0, len(list))
+	out := make([]Workspace, 0, len(list))
 	for _, ws := range list {
-		out = append(out, workspace{ID: ws.ID, Label: ws.Name})
+		out = append(out, Workspace{ID: ws.ID, Label: ws.Name})
 	}
 	return out
 }
 
-func (d dm) CreateWorkspace(ctx context.Context, label, tabLabel, cwd string) (wsID, tabID, rootPane string, err error) {
+func (d Client) CreateWorkspace(ctx context.Context, label, tabLabel, cwd string) (wsID, tabID, rootPane string, err error) {
 	var res struct {
 		Workspace string `json:"workspace"`
 		Window    string `json:"window"`
@@ -166,11 +166,11 @@ func (d dm) CreateWorkspace(ctx context.Context, label, tabLabel, cwd string) (w
 
 // SetProject puts a workspace in a project group. dm keeps the workspace, its
 // tabs and its panes, and moves the row into that group's block.
-func (d dm) SetProject(ctx context.Context, ws, project string) error {
+func (d Client) SetProject(ctx context.Context, ws, project string) error {
 	return d.call(ctx, wire.Msg{Action: "set-project", Target: ws, Name: project}, nil)
 }
 
-func (d dm) CreateTab(ctx context.Context, ws, label, cwd string) (tabID, rootPane string, err error) {
+func (d Client) CreateTab(ctx context.Context, ws, label, cwd string) (tabID, rootPane string, err error) {
 	var res struct {
 		Window string `json:"window"`
 		Pane   string `json:"pane"`
@@ -181,7 +181,7 @@ func (d dm) CreateTab(ctx context.Context, ws, label, cwd string) (tabID, rootPa
 	return res.Window, res.Pane, err
 }
 
-func (d dm) SplitPane(ctx context.Context, target, direction, cwd string, ratio float64) (string, error) {
+func (d Client) SplitPane(ctx context.Context, target, direction, cwd string, ratio float64) (string, error) {
 	var res struct {
 		Pane string `json:"pane"`
 	}
@@ -198,7 +198,7 @@ func (d dm) SplitPane(ctx context.Context, target, direction, cwd string, ratio 
 	return res.Pane, nil
 }
 
-func (d dm) Pane(ctx context.Context, id string) (pane, error) {
+func (d Client) Pane(ctx context.Context, id string) (Pane, error) {
 	var res struct {
 		ID        string `json:"id"`
 		Workspace string `json:"workspace"`
@@ -206,15 +206,15 @@ func (d dm) Pane(ctx context.Context, id string) (pane, error) {
 	}
 	err := d.call(ctx, wire.Msg{Action: "pane", Target: id}, &res)
 	if err != nil {
-		return pane{}, err
+		return Pane{}, err
 	}
 	if res.ID == "" {
 		res.ID = id
 	}
-	return pane{ID: res.ID, Tab: res.Window, Workspace: res.Workspace}, nil
+	return Pane{ID: res.ID, Tab: res.Window, Workspace: res.Workspace}, nil
 }
 
-func (d dm) Read(ctx context.Context, id string) (string, error) {
+func (d Client) Read(ctx context.Context, id string) (string, error) {
 	var res struct {
 		Lines []string `json:"lines"`
 	}
@@ -227,7 +227,7 @@ func (d dm) Read(ctx context.Context, id string) (string, error) {
 // StartAgent records the agent name in dm, then runs the command line in the
 // pane. It waits until the pane reports a status, which is the signal that the
 // program is up and the feature query was answered.
-func (d dm) StartAgent(ctx context.Context, name, pane string, args []string) error {
+func (d Client) StartAgent(ctx context.Context, name, pane string, args []string) error {
 	if err := d.call(ctx, wire.Msg{Action: "set-pane-name", Target: pane, Name: name}, nil); err != nil {
 		return err
 	}
@@ -267,7 +267,7 @@ func (d dm) StartAgent(ctx context.Context, name, pane string, args []string) er
 	}
 }
 
-func (d dm) Prompt(ctx context.Context, name, text string) error {
+func (d Client) Prompt(ctx context.Context, name, text string) error {
 	p, err := d.agentPane(ctx, name)
 	if err != nil {
 		return err
@@ -275,7 +275,7 @@ func (d dm) Prompt(ctx context.Context, name, text string) error {
 	return d.call(ctx, wire.Msg{Action: "write-to", Target: p, Msg: text, Enter: true}, nil)
 }
 
-func (d dm) SendKeys(ctx context.Context, name string, keys ...string) error {
+func (d Client) SendKeys(ctx context.Context, name string, keys ...string) error {
 	p, err := d.agentPane(ctx, name)
 	if err != nil {
 		return err
@@ -290,7 +290,7 @@ func (d dm) SendKeys(ctx context.Context, name string, keys ...string) error {
 
 // PingCommand is the line a lane runs in its own shell. dm's own quoting is not
 // exposed, so this file owns it.
-func (d dm) PingCommand(pane, message string) string {
+func (d Client) PingCommand(pane, message string) string {
 	// The line is typed and then Enter is sent; a typed but unsubmitted line
 	// does not wake an agent reading its own input.
 	args := []string{"dm", "write-to", pane, "--msg", shellQuote(message), "--enter"}
@@ -303,7 +303,7 @@ func (d dm) PingCommand(pane, message string) string {
 // BoxPing is the line a lane runs to post its finish to the session box. The
 // parent reads the box; no pane is typed into. The key names the lane, so the
 // parent can filter with --prefix lane/ and map the entry back to a minion.
-func (d dm) BoxPing(key, message string) string {
+func (d Client) BoxPing(key, message string) string {
 	args := []string{"dm", "msg", "post", "--key", key, "--state", "done", "--msg", shellQuote(message)}
 	if d.session != "" {
 		args = append(args, "-s", d.session)
@@ -311,7 +311,7 @@ func (d dm) BoxPing(key, message string) string {
 	return strings.Join(args, " ")
 }
 
-func (d dm) FocusAgent(ctx context.Context, name string) error {
+func (d Client) FocusAgent(ctx context.Context, name string) error {
 	p, err := d.agentPane(ctx, name)
 	if err != nil {
 		return err
@@ -319,22 +319,22 @@ func (d dm) FocusAgent(ctx context.Context, name string) error {
 	return d.call(ctx, wire.Msg{Action: "focus", Target: p}, nil)
 }
 
-func (d dm) FocusTab(ctx context.Context, tab string) error {
+func (d Client) FocusTab(ctx context.Context, tab string) error {
 	return d.call(ctx, wire.Msg{Action: "focus-window", Target: tab}, nil)
 }
 
-func (d dm) ClosePane(ctx context.Context, pane string) error {
+func (d Client) ClosePane(ctx context.Context, pane string) error {
 	return ignoreGone(d.call(ctx, wire.Msg{Action: "close-pane", Target: pane}, nil), "no pane")
 }
 
-func (d dm) CloseWorkspace(ctx context.Context, ws string) error {
+func (d Client) CloseWorkspace(ctx context.Context, ws string) error {
 	return ignoreGone(d.call(ctx, wire.Msg{Action: "close-workspace", Target: ws}, nil), "no workspace")
 }
 
 // MarkReadyToReap posts a done message under the lane's box key, so a parent
 // watching the lane/ prefix sees a lane it no longer needs, and the
 // multiplexer can reap the pane.
-func (d dm) MarkReadyToReap(ctx context.Context, key string) error {
+func (d Client) MarkReadyToReap(ctx context.Context, key string) error {
 	res, err := json.Marshal(map[string]string{
 		"key":   key,
 		"state": "done",
@@ -358,7 +358,7 @@ func ignoreGone(err error, marker string) error {
 
 // agentPane resolves the agent name through dm, never through a local map, so
 // a restarted dungeon addresses the pane that exists now.
-func (d dm) agentPane(ctx context.Context, name string) (string, error) {
+func (d Client) agentPane(ctx context.Context, name string) (string, error) {
 	agents, err := d.Agents(ctx)
 	if err != nil {
 		return "", err

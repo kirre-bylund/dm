@@ -1,6 +1,7 @@
 package dungeon
 
 import (
+	"dm/internal/dispatch"
 	"dm/internal/plan"
 	"encoding/json"
 	"os"
@@ -64,7 +65,7 @@ func TestNextRefusesAPlanEditedAfterDispatch(t *testing.T) {
 	if !strings.Contains(stderr, "plan changed since dispatch") || !strings.Contains(stderr, "--force") {
 		t.Fatalf("refusal should name the drift and the way out:\n%s", stderr)
 	}
-	if _, err := os.Stat(briefPath(planPath, "A")); !os.IsNotExist(err) {
+	if _, err := os.Stat(dispatch.BriefPath(planPath, "A")); !os.IsNotExist(err) {
 		t.Fatalf("a refused plan must not write a brief: %v", err)
 	}
 	st, _ := plan.LoadState(statePath)

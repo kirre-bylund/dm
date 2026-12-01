@@ -2,6 +2,8 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/dispatch"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"encoding/json"
 	"fmt"
@@ -187,7 +189,7 @@ func TestNextDispatchesAndSettlesOnTheAcceptCommand(t *testing.T) {
 		t.Fatalf("receipt %q", st.Units["A"].Note)
 	}
 
-	brief, err := os.ReadFile(briefPath(planPath, "A"))
+	brief, err := os.ReadFile(dispatch.BriefPath(planPath, "A"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +308,7 @@ func TestNextRespectsConcurrency(t *testing.T) {
 func TestBriefHasNoPingWithoutAParentPane(t *testing.T) {
 	m := plan.Minion{ID: "w1", Role: plan.RoleWorker}
 	u := plan.Unit{ID: "A", Goal: "Do it.", Paths: []string{"src/**"}}
-	text := briefText(briefData{minion: m, unit: u, dir: "/repo", report: "/enc/reports/A.md"})
+	text := dispatch.BriefText(dispatch.BriefData{Minion: m, Unit: u, Dir: "/repo", Report: "/enc/reports/A.md"})
 	if strings.Contains(text, "Notify the parent") {
 		t.Fatalf("no parent pane means no ping:\n%s", text)
 	}
@@ -315,13 +317,13 @@ func TestBriefHasNoPingWithoutAParentPane(t *testing.T) {
 func TestBriefNamesTheBoxWhenTheBackendPosts(t *testing.T) {
 	m := plan.Minion{ID: "w1", Role: plan.RoleWorker}
 	u := plan.Unit{ID: "A", Goal: "Do it.", Paths: []string{"src/**"}}
-	text := briefText(briefData{
-		minion:   m,
-		unit:     u,
-		dir:      "/repo",
-		report:   "/enc/reports/A.md",
-		ping:     "dm msg post --key lane/w1 --state done --msg done",
-		pingNote: "The parent reads the session box. Do not wait for a reply.",
+	text := dispatch.BriefText(dispatch.BriefData{
+		Minion:   m,
+		Unit:     u,
+		Dir:      "/repo",
+		Report:   "/enc/reports/A.md",
+		Ping:     "dm msg post --key lane/w1 --state done --msg done",
+		PingNote: "The parent reads the session box. Do not wait for a reply.",
 	})
 	if !strings.Contains(text, "Notify the parent") {
 		t.Fatalf("brief has no notify section:\n%s", text)
@@ -360,13 +362,13 @@ func TestBriefLeadsWithAReusedBranch(t *testing.T) {
 			u = x
 		}
 	}
-	text := briefText(briefData{
-		minion: m,
-		unit:   u,
-		dir:    "/lane",
-		report: "/enc/reports/api-timeout.md",
-		base:   p.Base,
-		lane: plan.MinionState{
+	text := dispatch.BriefText(dispatch.BriefData{
+		Minion: m,
+		Unit:   u,
+		Dir:    "/lane",
+		Report: "/enc/reports/api-timeout.md",
+		Base:   p.Base,
+		Lane: plan.MinionState{
 			Branch: "enc/w1", Head: "1a2b3c4", Subject: "Fix auth",
 			Ahead: 3, Dirty: 2, Resumed: true,
 		},
@@ -401,8 +403,8 @@ func TestBriefNamesThePairedWorktreeAndDepReports(t *testing.T) {
 		}
 	}
 
-	path, err := writeBrief(newDM(), briefInput{
-		opts: dispatchOpts{planPath: planPath}, plan: p, minion: m, unit: u, state: &plan.State{},
+	path, err := dispatch.WriteBrief(fleet.New(), dispatch.BriefInput{
+		Opts: dispatch.DispatchOpts{PlanPath: planPath}, Plan: p, Minion: m, Unit: u, State: &plan.State{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -416,7 +418,7 @@ func TestBriefNamesThePairedWorktreeAndDepReports(t *testing.T) {
 	if want := "worktree: " + plan.WorktreePath(p.Repo, p.Encounter, "w1"); !strings.Contains(text, want) {
 		t.Fatalf("brief missing %q:\n%s", want, text)
 	}
-	depReport, err := filepath.Abs(reportPath(planPath, "api-timeout"))
+	depReport, err := filepath.Abs(dispatch.ReportPath(planPath, "api-timeout"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +430,7 @@ func TestBriefNamesThePairedWorktreeAndDepReports(t *testing.T) {
 	}
 }
 
-// TestBriefTellsALaneToResumeWhenTheDispatchArrivesAgain is the duplicate
+// TestBriefTellsALaneToResumeWhenThedispatchArrivesAgain is the duplicate
 // dispatch guard. The brief is all the lane reads, so it must say that a
 // second arrival is the same unit in the same worktree, and that the report is
 // written once.
@@ -441,11 +443,11 @@ func TestBriefTellsALaneToResumeWhenTheDispatchArrivesAgain(t *testing.T) {
 			u = x
 		}
 	}
-	text := briefText(briefData{
-		minion: m,
-		unit:   u,
-		dir:    "/lane",
-		report: "/enc/reports/api-timeout.md",
+	text := dispatch.BriefText(dispatch.BriefData{
+		Minion: m,
+		Unit:   u,
+		Dir:    "/lane",
+		Report: "/enc/reports/api-timeout.md",
 	})
 
 	again := strings.Index(text, "## If this dispatch arrives again")
@@ -495,7 +497,7 @@ func TestOfMustNameAWriter(t *testing.T) {
 // verdictCase builds a reviewer unit and, when report is not empty, writes that
 // report. The paired worktree exists so a no-verdict unit can still run its
 // accept command there.
-func verdictCase(t *testing.T, verdict, report string) (dispatchOpts, plan.Plan, *plan.State, plan.Unit, plan.Minion) {
+func verdictCase(t *testing.T, verdict, report string) (dispatch.DispatchOpts, plan.Plan, *plan.State, plan.Unit, plan.Minion) {
 	t.Helper()
 	dir := t.TempDir()
 	planPath := filepath.Join(dir, ".dungeon", "plan.yaml")
@@ -515,7 +517,7 @@ func verdictCase(t *testing.T, verdict, report string) (dispatchOpts, plan.Plan,
 		t.Fatal(err)
 	}
 	if report != "" {
-		path := reportPath(planPath, u.ID)
+		path := dispatch.ReportPath(planPath, u.ID)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -524,14 +526,14 @@ func verdictCase(t *testing.T, verdict, report string) (dispatchOpts, plan.Plan,
 		}
 	}
 	st := &plan.State{Encounter: "enc", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
-	o := dispatchOpts{planPath: planPath, acceptTimeout: time.Minute}
+	o := dispatch.DispatchOpts{PlanPath: planPath, AcceptTimeout: time.Minute}
 	return o, p, st, u, m
 }
 
 func TestVerdictPassMarksDone(t *testing.T) {
 	o, p, st, u, m := verdictCase(t, "Merge verdict: PASS",
 		"# Report\n\n  Merge verdict: PASS  \n\nDone.\n")
-	if got := settle(t.Context(), o, p, st, u, m); got != "done" {
+	if got := dispatch.Settle(t.Context(), o, p, st, u, m); got != "done" {
 		t.Fatalf("settle %q, want done: %s", got, st.Units[u.ID].Note)
 	}
 	if want := "verdict: Merge verdict: PASS"; st.Units[u.ID].Note != want {
@@ -542,7 +544,7 @@ func TestVerdictPassMarksDone(t *testing.T) {
 func TestVerdictFailIsFailedAndNamesWhatItSaw(t *testing.T) {
 	o, p, st, u, m := verdictCase(t, "Merge verdict: PASS",
 		"Merge verdict: FAIL\nthen some detail\n")
-	if got := settle(t.Context(), o, p, st, u, m); got != "failed" {
+	if got := dispatch.Settle(t.Context(), o, p, st, u, m); got != "failed" {
 		t.Fatalf("settle %q, want failed", got)
 	}
 	note := st.Units[u.ID].Note
@@ -555,7 +557,7 @@ func TestVerdictFailIsFailedAndNamesWhatItSaw(t *testing.T) {
 
 func TestVerdictFailWithNoVerdictLineSaysNone(t *testing.T) {
 	o, p, st, u, m := verdictCase(t, "Merge verdict: PASS", "# Report\n\nNothing shipped.\n")
-	if got := settle(t.Context(), o, p, st, u, m); got != "failed" {
+	if got := dispatch.Settle(t.Context(), o, p, st, u, m); got != "failed" {
 		t.Fatalf("settle %q, want failed", got)
 	}
 	note := st.Units[u.ID].Note
@@ -566,7 +568,7 @@ func TestVerdictFailWithNoVerdictLineSaysNone(t *testing.T) {
 
 func TestVerdictMissingReportBlocks(t *testing.T) {
 	o, p, st, u, m := verdictCase(t, "Merge verdict: PASS", "")
-	if got := settle(t.Context(), o, p, st, u, m); got != "blocked" {
+	if got := dispatch.Settle(t.Context(), o, p, st, u, m); got != "blocked" {
 		t.Fatalf("settle %q, want blocked", got)
 	}
 	if !strings.Contains(st.Units[u.ID].Note, "no report") {
@@ -576,7 +578,7 @@ func TestVerdictMissingReportBlocks(t *testing.T) {
 
 func TestNoVerdictStillRunsTheAcceptCommand(t *testing.T) {
 	o, p, st, u, m := verdictCase(t, "", "did it\n")
-	if got := settle(t.Context(), o, p, st, u, m); got != "done" {
+	if got := dispatch.Settle(t.Context(), o, p, st, u, m); got != "done" {
 		t.Fatalf("settle %q, want done: %s", got, st.Units[u.ID].Note)
 	}
 	if !strings.Contains(st.Units[u.ID].Note, "accept: true ok") {
@@ -589,7 +591,7 @@ func TestNoVerdictStillRunsTheAcceptCommand(t *testing.T) {
 func TestBriefAsksTheLaneToVerifyBeforeSettling(t *testing.T) {
 	u := plan.Unit{ID: "A", Goal: "Change it.", Accept: "go test ./..."}
 	m := plan.Minion{ID: "a1", Role: plan.RoleWorker}
-	text := briefText(briefData{minion: m, unit: u, dir: "/repo", report: "/enc/reports/A.md"})
+	text := dispatch.BriefText(dispatch.BriefData{Minion: m, Unit: u, Dir: "/repo", Report: "/enc/reports/A.md"})
 	for _, want := range []string{"## Before you settle", "write \"unverified\" in the report"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("brief should carry %q:\n%s", want, text)
@@ -600,7 +602,7 @@ func TestBriefAsksTheLaneToVerifyBeforeSettling(t *testing.T) {
 func TestBriefStatesTheVerdictInsteadOfAccept(t *testing.T) {
 	u := plan.Unit{ID: "R", Goal: "Review it.", Verdict: "Merge verdict: PASS", Accept: "should not appear"}
 	m := plan.Minion{ID: "r1", Role: plan.RoleReviewer}
-	text := briefText(briefData{minion: m, unit: u, dir: "/repo", report: "/enc/reports/R.md"})
+	text := dispatch.BriefText(dispatch.BriefData{Minion: m, Unit: u, Dir: "/repo", Report: "/enc/reports/R.md"})
 	if !strings.Contains(text, "verdict: Merge verdict: PASS") {
 		t.Fatalf("brief should state the verdict line:\n%s", text)
 	}
@@ -626,7 +628,7 @@ func TestNextSettlesAnUnknownLaneByAccept(t *testing.T) {
 		t.Fatalf("next exit %d: %s", code, stderr)
 	}
 	if !strings.Contains(stdout, "done: A") {
-		t.Fatalf("an unknown lane should settle by accept, got:\n%s", stdout)
+		t.Fatalf("an unknown lane should dispatch.Settle by accept, got:\n%s", stdout)
 	}
 	st, err := plan.LoadState(statePath)
 	if err != nil {
@@ -665,7 +667,7 @@ func TestNextLeavesAnUnknownLaneUntilItsReportLands(t *testing.T) {
 	}
 
 	// The report lands: the accept command is the judge now.
-	report := reportPath(planPath, "A")
+	report := dispatch.ReportPath(planPath, "A")
 	if err := os.MkdirAll(filepath.Dir(report), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -783,8 +785,8 @@ func TestAChangeOutsideThePathsStillBlocks(t *testing.T) {
 }
 
 // reconcileFixture builds one working unit beside a fake dm. The plan is
-// built in memory: reconcile and dispatchUnit read the plan value, not the file.
-func reconcileFixture(t *testing.T, started string) (plan.Plan, dispatchOpts, *plan.State, string) {
+// built in memory: dispatch.reconcile and dispatchUnit read the plan value, not the file.
+func reconcileFixture(t *testing.T, started string) (plan.Plan, dispatch.DispatchOpts, *plan.State, string) {
 	t.Helper()
 	logPath := fakeDM(t, started)
 	dir := t.TempDir()
@@ -806,16 +808,16 @@ func reconcileFixture(t *testing.T, started string) (plan.Plan, dispatchOpts, *p
 		}},
 	}
 	st := &plan.State{Encounter: "enc", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
-	if err := st.SetUnit("A", "working", "brief "+briefPath(planPath, "A")); err != nil {
+	if err := st.SetUnit("A", "working", "brief "+dispatch.BriefPath(planPath, "A")); err != nil {
 		t.Fatal(err)
 	}
-	o := dispatchOpts{
-		planPath:      planPath,
-		statePath:     plan.StatePath(planPath),
-		timeout:       time.Second,
-		acceptTimeout: time.Second,
-		poll:          time.Millisecond,
-		out:           io.Discard,
+	o := dispatch.DispatchOpts{
+		PlanPath:      planPath,
+		StatePath:     plan.StatePath(planPath),
+		Timeout:       time.Second,
+		AcceptTimeout: time.Second,
+		Poll:          time.Millisecond,
+		Out:           io.Discard,
 	}
 	return p, o, st, logPath
 }
@@ -837,8 +839,8 @@ func TestReconcileRepromptsAnUnconfirmedWorkingUnit(t *testing.T) {
 	p, o, st, logPath := reconcileFixture(t, "w1:working\n")
 	st.SetPromptPending("A", true)
 
-	d := &digest{}
-	if !reconcile(t.Context(), newDM(), o, p, st, d) {
+	d := &dispatch.Digest{}
+	if !dispatch.Reconcile(t.Context(), fleet.New(), o, p, st, d) {
 		t.Fatal("a re-prompt is progress")
 	}
 	if st.PromptIsPending("A") {
@@ -851,7 +853,7 @@ func TestReconcileRepromptsAnUnconfirmedWorkingUnit(t *testing.T) {
 		t.Fatalf("digest dispatched %v, want [A]", d.Dispatched)
 	}
 
-	reconcile(t.Context(), newDM(), o, p, st, &digest{})
+	dispatch.Reconcile(t.Context(), fleet.New(), o, p, st, &dispatch.Digest{})
 	if got := promptCalls(t, logPath); got != 1 {
 		t.Fatalf("a confirmed unit was prompted again: %d calls", got)
 	}
@@ -862,7 +864,7 @@ func TestReconcileLeavesAConfirmedWorkingUnitAlone(t *testing.T) {
 	p, o, st, logPath := reconcileFixture(t, "w1:working\n")
 	st.SetPromptPending("A", false)
 
-	reconcile(t.Context(), newDM(), o, p, st, &digest{})
+	dispatch.Reconcile(t.Context(), fleet.New(), o, p, st, &dispatch.Digest{})
 
 	if got := promptCalls(t, logPath); got != 0 {
 		t.Fatalf("a confirmed unit was prompted %d times", got)
@@ -877,14 +879,14 @@ func TestReconcileLeavesAConfirmedWorkingUnitAlone(t *testing.T) {
 func TestReconcileDoesNotRepromptALaneThatReported(t *testing.T) {
 	p, o, st, logPath := reconcileFixture(t, "w1:working\n")
 	st.SetPromptPending("A", true)
-	if err := os.MkdirAll(filepath.Dir(reportPath(o.planPath, "A")), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dispatch.ReportPath(o.PlanPath, "A")), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(reportPath(o.planPath, "A"), []byte("done\n"), 0o644); err != nil {
+	if err := os.WriteFile(dispatch.ReportPath(o.PlanPath, "A"), []byte("done\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	reconcile(t.Context(), newDM(), o, p, st, &digest{})
+	dispatch.Reconcile(t.Context(), fleet.New(), o, p, st, &dispatch.Digest{})
 
 	if got := promptCalls(t, logPath); got != 0 {
 		t.Fatalf("a lane with a report was prompted %d times", got)
@@ -904,10 +906,10 @@ func TestReconcileLeavesALegacyWorkingStateUntouched(t *testing.T) {
   "minions": {}
 }
 `
-	if err := os.WriteFile(o.statePath, []byte(legacy), 0o644); err != nil {
+	if err := os.WriteFile(o.StatePath, []byte(legacy), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := plan.LoadState(o.statePath)
+	st, err := plan.LoadState(o.StatePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -915,12 +917,12 @@ func TestReconcileLeavesALegacyWorkingStateUntouched(t *testing.T) {
 		t.Fatal("a state without the field must read as confirmed")
 	}
 
-	reconcile(t.Context(), newDM(), o, p, &st, &digest{})
+	dispatch.Reconcile(t.Context(), fleet.New(), o, p, &st, &dispatch.Digest{})
 
 	if got := promptCalls(t, logPath); got != 0 {
 		t.Fatalf("a legacy working unit was prompted %d times", got)
 	}
-	after, err := os.ReadFile(o.statePath)
+	after, err := os.ReadFile(o.StatePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -939,7 +941,7 @@ func TestPlanFixesNameThePlanEdit(t *testing.T) {
 	st.Units["A2"] = plan.UnitState{Status: "blocked", Note: "changed files outside your paths: b/other.go"}
 	st.Units["A3"] = plan.UnitState{Status: "blocked", Note: "lane is waiting on you in w9p1"}
 
-	fixes := planFixes(p, st, digest{Unproven: []string{"polish-fix-1", "A"}, Blocked: []string{"A2", "A3"}})
+	fixes := dispatch.PlanFixes(p, st, dispatch.Digest{Unproven: []string{"polish-fix-1", "A"}, Blocked: []string{"A2", "A3"}})
 	if len(fixes) != 2 {
 		t.Fatalf("plan fixes %v", fixes)
 	}
@@ -958,7 +960,7 @@ func TestReconcileMarksTheLaneReadyToReapUnderItsKey(t *testing.T) {
 	if err := os.MkdirAll(plan.LanePath(p, "w1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	report := reportPath(o.planPath, "A")
+	report := dispatch.ReportPath(o.PlanPath, "A")
 	if err := os.MkdirAll(filepath.Dir(report), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -966,7 +968,7 @@ func TestReconcileMarksTheLaneReadyToReapUnderItsKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reconcile(t.Context(), newDM(), o, p, st, &digest{})
+	dispatch.Reconcile(t.Context(), fleet.New(), o, p, st, &dispatch.Digest{})
 	if got := st.UnitStatus("A"); got != "done" {
 		t.Fatalf("unit %q, want done: %s", got, st.Units["A"].Note)
 	}
@@ -977,7 +979,7 @@ func TestReconcileMarksTheLaneReadyToReapUnderItsKey(t *testing.T) {
 	if !strings.Contains(string(calls), `"action":"msg-post"`) {
 		t.Fatalf("no reap notice was posted:\n%s", calls)
 	}
-	if want := laneBoxKey(p.Encounter, "w1"); !strings.Contains(string(calls), want) {
+	if want := dispatch.LaneBoxKey(p.Encounter, "w1"); !strings.Contains(string(calls), want) {
 		t.Fatalf("reap notice key %q missing from:\n%s", want, calls)
 	}
 }
@@ -1059,7 +1061,7 @@ func TestAnInterruptedAcceptKillsOnlyTheGateGroup(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		_, err := acceptCommand(ctx, dir, script)
+		_, err := dispatch.AcceptCommand(ctx, dir, script)
 		done <- err
 	}()
 
@@ -1176,8 +1178,8 @@ func TestLaneCommitInsidePathsSettlesDone(t *testing.T) {
 }
 
 // The regression this unit exists to prevent: a lane that commits work outside
-// its declared paths leaves git status empty, so the settle check used to see
-// nothing, commit nothing, and settle the unit green. It must block, name the
+// its declared paths leaves git status empty, so the dispatch.Settle check used to see
+// nothing, commit nothing, and dispatch.Settle the unit green. It must block, name the
 // file and carry the plan edit that covers it.
 func TestLaneCommitOutsidePathsBlocks(t *testing.T) {
 	repo := gitRepo(t)
@@ -1313,7 +1315,7 @@ func TestStateWithNoRecordedHeadBehavesAsBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	commitAll(t, wt, "lane wanders")
-	report := reportPath(planPath, "A")
+	report := dispatch.ReportPath(planPath, "A")
 	if err := os.MkdirAll(filepath.Dir(report), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1324,7 +1326,7 @@ func TestStateWithNoRecordedHeadBehavesAsBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetUnit("A", "working", "brief "+briefPath(planPath, "A")); err != nil {
+	if err := st.SetUnit("A", "working", "brief "+dispatch.BriefPath(planPath, "A")); err != nil {
 		t.Fatal(err)
 	}
 	if got := recordedLaneHead(t, statePath, "A"); got != "" {
@@ -1559,7 +1561,7 @@ func TestAGitErrorBlocksAndNamesIt(t *testing.T) {
 	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
 		t.Fatalf("up: %s", stderr)
 	}
-	report := reportPath(planPath, "A")
+	report := dispatch.ReportPath(planPath, "A")
 	if err := os.MkdirAll(filepath.Dir(report), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1571,7 +1573,7 @@ func TestAGitErrorBlocksAndNamesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	const unreadable = "0123456789012345678901234567890123456789"
-	if err := st.SetUnit("A", "working", "brief "+briefPath(planPath, "A")); err != nil {
+	if err := st.SetUnit("A", "working", "brief "+dispatch.BriefPath(planPath, "A")); err != nil {
 		t.Fatal(err)
 	}
 	st.RecordLaneHead("A", unreadable)

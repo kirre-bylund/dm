@@ -1,7 +1,8 @@
-package dungeon
+package dispatch
 
 import (
 	"context"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"path/filepath"
 )
@@ -12,9 +13,9 @@ import (
 // in dm.go are the only implementation; this file holds the layout rules above
 // it.
 
-// projectName is the rail group the encounter workspace joins: the plan's
+// ProjectName is the rail group the encounter workspace joins: the plan's
 // project, or the repo folder name when the plan names none.
-func projectName(p plan.Plan) string {
+func ProjectName(p plan.Plan) string {
 	if p.Project != "" {
 		return p.Project
 	}
@@ -25,18 +26,18 @@ func projectName(p plan.Plan) string {
 	return name
 }
 
-// tagProject puts a freshly created encounter workspace in its project group.
+// TagProject puts a freshly created encounter workspace in its project group.
 // A plan that names no project leaves the workspace untagged.
-func tagProject(ctx context.Context, h dm, ws string, p plan.Plan) error {
-	name := projectName(p)
+func TagProject(ctx context.Context, h fleet.Client, ws string, p plan.Plan) error {
+	name := ProjectName(p)
 	if name == "" {
 		return nil
 	}
 	return h.SetProject(ctx, ws, name)
 }
 
-// findWorkspace is the encounter's workspace, if it is still open.
-func findWorkspace(ctx context.Context, h dm, label string) string {
+// FindWorkspace is the encounter's workspace, if it is still open.
+func FindWorkspace(ctx context.Context, h fleet.Client, label string) string {
 	for _, ws := range h.Workspaces(ctx) {
 		if ws.Label == label {
 			return ws.ID
@@ -45,11 +46,11 @@ func findWorkspace(ctx context.Context, h dm, label string) string {
 	return ""
 }
 
-// closeEncounter closes the workspace up created, unless a pane the operator
+// CloseEncounter closes the workspace up created, unless a pane the operator
 // pinned lives inside it. A pinned pane belongs to the operator, so the
 // workspace stays and they close it when they are done.
-func closeEncounter(ctx context.Context, h dm, p plan.Plan) {
-	ws := findWorkspace(ctx, h, p.Encounter)
+func CloseEncounter(ctx context.Context, h fleet.Client, p plan.Plan) {
+	ws := FindWorkspace(ctx, h, p.Encounter)
 	if ws == "" {
 		return
 	}
@@ -64,16 +65,16 @@ func closeEncounter(ctx context.Context, h dm, p plan.Plan) {
 	h.CloseWorkspace(ctx, ws)
 }
 
-// tabFor is one role's tab: its root pane, and how many of its minions are
+// TabFor is one role's tab: its root pane, and how many of its minions are
 // already placed. Splits always come off the root, so the panes stay equal.
-type tabFor struct {
+type TabFor struct {
 	tab   string
 	root  string
 	total int
 	used  int
 }
 
-func (t *tabFor) next(ctx context.Context, h dm, cwd, direction string) (string, error) {
+func (t *TabFor) Next(ctx context.Context, h fleet.Client, cwd, direction string) (string, error) {
 	if t.used == 0 {
 		t.used++
 		return t.root, nil
@@ -91,17 +92,17 @@ func (t *tabFor) next(ctx context.Context, h dm, cwd, direction string) (string,
 	return pane, nil
 }
 
-// roleLabel is the tab name for a role: singular for one minion, plural for
+// RoleLabel is the tab name for a role: singular for one minion, plural for
 // more, so a glance at the tabs says how many lanes are in each.
-func roleLabel(role string, n int) string {
+func RoleLabel(role string, n int) string {
 	if n <= 1 {
 		return role
 	}
 	return role + "s"
 }
 
-// countRoles returns the number of minions per role, in first appearance order.
-func countRoles(minions []plan.Minion) (order []string, counts map[string]int) {
+// CountRoles returns the number of minions per role, in first appearance order.
+func CountRoles(minions []plan.Minion) (order []string, counts map[string]int) {
 	counts = map[string]int{}
 	for _, m := range minions {
 		if counts[m.Role] == 0 {

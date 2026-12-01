@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"fmt"
 	"io"
@@ -85,7 +86,7 @@ func clearCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 2
 	}
 
-	agents, why := probeFleet(ctx, *backend)
+	agents, why := fleet.Probe(ctx, *backend)
 	o := &clearOpts{
 		remove: *remove, worktrees: *removeWorktrees, dryRun: *dryRun,
 		agents: agents, why: why, out: stdout, errOut: stderr,
@@ -238,7 +239,7 @@ func finishedPlan(p plan.Plan, st plan.State, agents map[string]plan.Agent) (ok,
 	}
 	for _, m := range p.Minions {
 		if a, found := agents[st.AgentName(m.ID)]; found {
-			return false, true, fmt.Sprintf("lane %s is still live in %s; run dungeon down first", m.ID, a.Pane)
+			return false, true, fmt.Sprintf("lane %s is still live in %s; run dungeon dispatch.Down first", m.ID, a.Pane)
 		}
 	}
 	return true, false, ""

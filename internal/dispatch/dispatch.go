@@ -1,7 +1,8 @@
-package dungeon
+package dispatch
 
 import (
 	"context"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"errors"
 	"fmt"
@@ -15,34 +16,34 @@ import (
 )
 
 // A dispatch is five steps: write the brief, submit it to the lane, wait for
-// the lane to settle, read the report, run the acceptance command. Only the
-// last step can make a unit done.
+// the lane to Settle, read the report, run the acceptance command. Only the
+// last Step can make a unit done.
 
-type dispatchOpts struct {
-	planPath      string
-	statePath     string
-	timeout       time.Duration
-	acceptTimeout time.Duration
-	poll          time.Duration
-	dryRun        bool
-	skipGate      bool
-	force         bool
-	out           io.Writer
-	parentPane    string
-	backend       string
-	// deadline bounds a whole fleet sweep. An accept command takes what is left
+type DispatchOpts struct {
+	PlanPath      string
+	StatePath     string
+	Timeout       time.Duration
+	AcceptTimeout time.Duration
+	Poll          time.Duration
+	DryRun        bool
+	SkipGate      bool
+	Force         bool
+	Out           io.Writer
+	ParentPane    string
+	Backend       string
+	// Deadline bounds a whole fleet sweep. An accept command takes what is left
 	// of it rather than its own --accept-timeout, so one slow gate cannot run
 	// the sweep past the timeout it was given.
-	deadline time.Time
+	Deadline time.Time
 }
 
-// guardPlan refuses a plan edited after dispatch. The hash records what the
+// GuardPlan refuses a plan edited after dispatch. The hash records what the
 // lanes were told; --force accepts the edit and records the new hash.
-func (o dispatchOpts) guardPlan(st *plan.State, stderr io.Writer) int {
+func (o DispatchOpts) GuardPlan(st *plan.State, stderr io.Writer) int {
 	if st.PlanHash == "" {
 		return 0
 	}
-	h, err := plan.PlanHash(o.planPath)
+	h, err := plan.PlanHash(o.PlanPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
@@ -50,21 +51,21 @@ func (o dispatchOpts) guardPlan(st *plan.State, stderr io.Writer) int {
 	if h == st.PlanHash {
 		return 0
 	}
-	if !o.force {
+	if !o.Force {
 		fmt.Fprintf(stderr, "dungeon: plan changed since dispatch (%s, dispatched %s)\n",
 			plan.ShortHash(h), plan.ShortHash(st.PlanHash))
 		fmt.Fprintln(stderr, "dungeon: re-run dungeon up, or pass --force to accept the edit")
 		return 1
 	}
 	st.PlanHash = h
-	if err := plan.SaveState(o.statePath, *st); err != nil {
+	if err := plan.SaveState(o.StatePath, *st); err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
 	return 0
 }
 
-type digest struct {
+type Digest struct {
 	Dispatched  []string
 	Would       []string // a dry run: what a real pass would have dispatched
 	WouldSettle []string // a dry run: what a real pass would have settled
@@ -78,11 +79,11 @@ type digest struct {
 	PlanFix     []string
 }
 
-// planFixes names the plan edit a blocked or unproven unit is waiting on, so
+// PlanFixes names the plan edit a blocked or unproven unit is waiting on, so
 // the parent asks for a plan change instead of narrating a stalled watch. A
 // loop fix settles unproven on purpose: the review after it is the judge, so it
 // never gets a hint.
-func planFixes(p plan.Plan, st *plan.State, d digest) []string {
+func PlanFixes(p plan.Plan, st *plan.State, d Digest) []string {
 	var out []string
 	for _, id := range d.Unproven {
 		u, ok := plan.FindUnit(p, id)
@@ -101,11 +102,11 @@ func planFixes(p plan.Plan, st *plan.State, d digest) []string {
 	return out
 }
 
-func (d digest) empty() bool {
+func (d Digest) empty() bool {
 	return len(d.Dispatched)+len(d.Would)+len(d.WouldSettle)+len(d.WouldBlock)+len(d.Done)+len(d.Failed)+len(d.Rejected)+len(d.Unproven)+len(d.Blocked)+len(d.NoLane) == 0
 }
 
-func (d digest) String() string {
+func (d Digest) String() string {
 	var b strings.Builder
 	line := func(label string, ids []string) {
 		if len(ids) > 0 {
@@ -129,60 +130,60 @@ func (d digest) String() string {
 	return b.String()
 }
 
-func briefPath(planPath, unit string) string {
+func BriefPath(planPath, unit string) string {
 	return filepath.Join(plan.EncounterDir(planPath), "briefs", unit+".md")
 }
 
-func reportPath(planPath, unit string) string {
+func ReportPath(planPath, unit string) string {
 	return filepath.Join(plan.EncounterDir(planPath), "reports", unit+".md")
 }
 
-// laneBoxKey is the session box key for one lane. It carries the encounter, so
+// LaneBoxKey is the session box key for one lane. It carries the encounter, so
 // two encounters that both declare w1 post to two places and one parent
 // watching the lane/ prefix sees both.
-func laneBoxKey(encounter, minion string) string {
+func LaneBoxKey(encounter, minion string) string {
 	return "lane/" + encounter + "/" + minion
 }
 
-// briefData is everything a brief says. It is grouped so the callers pass one
+// BriefData is everything a brief says. It is grouped so the callers pass one
 // value instead of a row of positions.
-type briefData struct {
-	minion     plan.Minion
-	unit       plan.Unit
-	dir        string
-	report     string
-	depReports []plan.DepReport
-	ping       string
-	pingNote   string
-	base       string
-	lane       plan.MinionState
+type BriefData struct {
+	Minion     plan.Minion
+	Unit       plan.Unit
+	Dir        string
+	Report     string
+	DepReports []plan.DepReport
+	Ping       string
+	PingNote   string
+	Base       string
+	Lane       plan.MinionState
 }
 
-// briefText is the whole contract the lane gets. It names what to do, what it
+// BriefText is the whole contract the lane gets. It names what to do, what it
 // owns, what it may not touch, where to leave the report, where the deps left
 // theirs, and how to ping the parent.
-func briefText(d briefData) string {
-	m, u := d.minion, d.unit
+func BriefText(d BriefData) string {
+	m, u := d.Minion, d.Unit
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", u.ID)
-	if d.lane.Resumed {
+	if d.Lane.Resumed {
 		b.WriteString("## Lane branch reused\n\n")
 		fmt.Fprintf(&b, "branch: %s\nhead: %s %s\nahead of %s: %d\n",
-			d.lane.Branch, d.lane.Head, d.lane.Subject, d.base, d.lane.Ahead)
-		if d.lane.Dirty > 0 {
-			fmt.Fprintf(&b, "uncommitted files: %d\n", d.lane.Dirty)
+			d.Lane.Branch, d.Lane.Head, d.Lane.Subject, d.Base, d.Lane.Ahead)
+		if d.Lane.Dirty > 0 {
+			fmt.Fprintf(&b, "uncommitted files: %d\n", d.Lane.Dirty)
 		} else {
 			b.WriteString("uncommitted: none\n")
 		}
 		b.WriteString("\nRead the existing commits before writing. Do not reset or delete them.\n\n")
 	}
-	if d.lane.Recreated {
+	if d.Lane.Recreated {
 		b.WriteString("## Lane branch recreated\n\n")
-		fmt.Fprintf(&b, "branch: %s\ncreated from: %s\n", d.lane.Branch, d.base)
+		fmt.Fprintf(&b, "branch: %s\ncreated from: %s\n", d.Lane.Branch, d.Base)
 		b.WriteString("The old branch had no unique commits, so dungeon replaced it.\n\n")
 	}
 	fmt.Fprintf(&b, "%s\n\n", u.Goal)
-	fmt.Fprintf(&b, "minion: %s (%s)\nworktree: %s\n", m.ID, m.Role, d.dir)
+	fmt.Fprintf(&b, "minion: %s (%s)\nworktree: %s\n", m.ID, m.Role, d.Dir)
 	if len(u.Paths) > 0 {
 		b.WriteString("paths you own:\n")
 		for _, path := range u.Paths {
@@ -192,9 +193,9 @@ func briefText(d briefData) string {
 	if len(u.Deps) > 0 {
 		fmt.Fprintf(&b, "deps that landed: %s\n", strings.Join(plan.DepLabels(u.Deps), " "))
 	}
-	if len(d.depReports) > 0 {
+	if len(d.DepReports) > 0 {
 		b.WriteString("\n## reports from deps\n\n")
-		for _, r := range d.depReports {
+		for _, r := range d.DepReports {
 			fmt.Fprintf(&b, "- %s: %s", r.ID, r.Path)
 			if r.Note != "" {
 				fmt.Fprintf(&b, " (%s)", r.Note)
@@ -213,12 +214,12 @@ func briefText(d briefData) string {
 	default:
 		b.WriteString("accept: none. This unit cannot be marked done, so say plainly what you did.\n")
 	}
-	fmt.Fprintf(&b, "\nreport: %s\n", d.report)
-	if d.ping != "" {
+	fmt.Fprintf(&b, "\nreport: %s\n", d.Report)
+	if d.Ping != "" {
 		fmt.Fprintf(&b, "\n## Notify the parent when you finish\n\n")
 		b.WriteString("Write the report first, then notify the parent:\n\n")
-		fmt.Fprintf(&b, "    %s\n\n", d.ping)
-		b.WriteString(d.pingNote + "\n")
+		fmt.Fprintf(&b, "    %s\n\n", d.Ping)
+		b.WriteString(d.PingNote + "\n")
 	}
 	b.WriteString(`
 ## What you may not do
@@ -234,7 +235,7 @@ what you did not do.
 
 ## Before you settle
 
-Verify the work before you settle. Run the accept command when the brief gives
+Verify the work before you Settle. Run the accept command when the brief gives
 one. Otherwise run the narrowest command that shows the change does what it
 claims. If you cannot verify it, write "unverified" in the report and name
 what is missing. A command you ran is evidence; a summary is not.
@@ -242,35 +243,35 @@ what is missing. A command you ran is evidence; a summary is not.
 	return b.String()
 }
 
-// briefInput is one brief to write: which encounter, which lane, which run.
-type briefInput struct {
-	opts   dispatchOpts
-	plan   plan.Plan
-	minion plan.Minion
-	unit   plan.Unit
-	state  *plan.State
+// BriefInput is one brief to write: which encounter, which lane, which run.
+type BriefInput struct {
+	Opts   DispatchOpts
+	Plan   plan.Plan
+	Minion plan.Minion
+	Unit   plan.Unit
+	State  *plan.State
 }
 
-func writeBrief(h dm, in briefInput) (string, error) {
-	o, p, m, u, st := in.opts, in.plan, in.minion, in.unit, in.state
-	path := briefPath(o.planPath, u.ID)
+func WriteBrief(h fleet.Client, in BriefInput) (string, error) {
+	o, p, m, u, st := in.Opts, in.Plan, in.Minion, in.Unit, in.State
+	path := BriefPath(o.PlanPath, u.ID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
 	// Every path in the brief is absolute: the lane runs in a worktree, where a
 	// relative .dungeon/ does not exist.
-	absReport, err := filepath.Abs(reportPath(o.planPath, u.ID))
+	absReport, err := filepath.Abs(ReportPath(o.PlanPath, u.ID))
 	if err != nil {
 		return "", err
 	}
 	depReports := make([]plan.DepReport, 0, len(u.Deps))
 	for _, dep := range u.Deps {
-		planPath, note := o.planPath, ""
+		planPath, note := o.PlanPath, ""
 		if !dep.Local() {
-			planPath = plan.ResolveDepPlan(o.planPath, dep)
-			note = landedNote(planPath, dep.Unit)
+			planPath = plan.ResolveDepPlan(o.PlanPath, dep)
+			note = LandedNote(planPath, dep.Unit)
 		}
-		abs, err := filepath.Abs(reportPath(planPath, dep.Unit))
+		abs, err := filepath.Abs(ReportPath(planPath, dep.Unit))
 		if err != nil {
 			return "", err
 		}
@@ -287,21 +288,21 @@ func writeBrief(h dm, in briefInput) (string, error) {
 	}
 	ping := ""
 	pingNote := ""
-	if o.parentPane != "" {
+	if o.ParentPane != "" {
 		msg := fmt.Sprintf("%s: %s finished. Report: %s", u.ID, m.ID, absReport)
-		ping = h.BoxPing(laneBoxKey(p.Encounter, m.ID), msg)
+		ping = h.BoxPing(LaneBoxKey(p.Encounter, m.ID), msg)
 		pingNote = "The parent reads the session box. Do not wait for a reply."
 	}
-	text := briefText(briefData{
-		minion:     m,
-		unit:       u,
-		dir:        plan.MinionDir(p, m),
-		report:     absReport,
-		depReports: depReports,
-		ping:       ping,
-		pingNote:   pingNote,
-		base:       p.Base,
-		lane:       lane,
+	text := BriefText(BriefData{
+		Minion:     m,
+		Unit:       u,
+		Dir:        plan.MinionDir(p, m),
+		Report:     absReport,
+		DepReports: depReports,
+		Ping:       ping,
+		PingNote:   pingNote,
+		Base:       p.Base,
+		Lane:       lane,
 	})
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		return "", err
@@ -309,19 +310,19 @@ func writeBrief(h dm, in briefInput) (string, error) {
 	return path, nil
 }
 
-func dispatchUnit(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.State, u plan.Unit, m plan.Minion) error {
-	brief, err := writeBrief(h, briefInput{opts: o, plan: p, minion: m, unit: u, state: st})
+func dispatchUnit(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan, st *plan.State, u plan.Unit, m plan.Minion) error {
+	brief, err := WriteBrief(h, BriefInput{Opts: o, Plan: p, Minion: m, Unit: u, State: st})
 	if err != nil {
 		return err
 	}
 	absBrief, _ := filepath.Abs(brief)
-	absReport, _ := filepath.Abs(reportPath(o.planPath, u.ID))
+	absReport, _ := filepath.Abs(ReportPath(o.PlanPath, u.ID))
 	if err := os.MkdirAll(filepath.Dir(absReport), 0o755); err != nil {
 		return err
 	}
 	text := fmt.Sprintf("Read %s and do it. Write your report to %s.", absBrief, absReport)
-	if o.dryRun {
-		// The caller records it in the digest: a line printed here would sit
+	if o.DryRun {
+		// The caller records it in the Digest: a line printed here would sit
 		// outside the plan's block, naming no encounter.
 		return nil
 	}
@@ -341,44 +342,44 @@ func dispatchUnit(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *pl
 		}
 	}
 	st.SetPromptPending(u.ID, true)
-	if err := plan.SaveState(o.statePath, *st); err != nil {
+	if err := plan.SaveState(o.StatePath, *st); err != nil {
 		return err
 	}
 	if err := h.Prompt(ctx, st.AgentName(m.ID), text); err != nil {
 		return err
 	}
 	st.SetPromptPending(u.ID, false)
-	return plan.SaveState(o.statePath, *st)
+	return plan.SaveState(o.StatePath, *st)
 }
 
-// settle runs the acceptance command. It is the only path to done.
-func settle(ctx context.Context, o dispatchOpts, p plan.Plan, st *plan.State, u plan.Unit, m plan.Minion) string {
-	report := reportPath(o.planPath, u.ID)
+// Settle runs the acceptance command. It is the only path to done.
+func Settle(ctx context.Context, o DispatchOpts, p plan.Plan, st *plan.State, u plan.Unit, m plan.Minion) string {
+	report := ReportPath(o.PlanPath, u.ID)
 	if _, err := os.Stat(report); err != nil {
 		st.SetUnit(u.ID, "blocked", "settled with no report at "+report)
 		return "blocked"
 	}
 	// Dungeon commits the lane's work on the lane branch before the accept runs.
 	// A change outside the unit's paths still blocks the unit and names the files.
-	blocked, laneNote := plan.BlockedByWorktree(o.planPath, p, st, u, m)
+	blocked, laneNote := plan.BlockedByWorktree(o.PlanPath, p, st, u, m)
 	if blocked {
 		return "blocked"
 	}
 	if u.Verdict != "" {
-		return settleVerdict(st, u, report)
+		return SettleVerdict(st, u, report)
 	}
 	if u.Accept == "" {
 		st.SetUnit(u.ID, "unproven", "no accept command, so nothing can prove it")
 		return "unproven"
 	}
-	cmdCtx, cancel := acceptContext(ctx, o)
+	cmdCtx, cancel := AcceptContext(ctx, o)
 	defer cancel()
-	out, err := acceptCommand(cmdCtx, plan.MinionDir(p, m), u.Accept)
-	receipt := lastLine(string(out))
+	out, err := AcceptCommand(cmdCtx, plan.MinionDir(p, m), u.Accept)
+	receipt := LastLine(string(out))
 	if err != nil {
-		if acceptCutShort(cmdCtx, o) {
+		if AcceptCutShort(cmdCtx, o) {
 			// The sweep was interrupted or ran out of time, not the gate. The
-			// unit was not judged, so it stays working and the next sweep
+			// unit was not judged, so it stays working and the Next sweep
 			// settles it.
 			return "held"
 		}
@@ -397,23 +398,23 @@ func settle(ctx context.Context, o dispatchOpts, p plan.Plan, st *plan.State, u 
 	return "done"
 }
 
-// acceptContext bounds one accept command by its own limit and by the sweep's
+// AcceptContext bounds one accept command by its own limit and by the sweep's
 // deadline, whichever comes first, so --timeout covers an accept and not just
 // the sleep between passes.
-func acceptContext(ctx context.Context, o dispatchOpts) (context.Context, context.CancelFunc) {
-	limit := time.Now().Add(o.acceptTimeout)
-	if !o.deadline.IsZero() && o.deadline.Before(limit) {
-		limit = o.deadline
+func AcceptContext(ctx context.Context, o DispatchOpts) (context.Context, context.CancelFunc) {
+	limit := time.Now().Add(o.AcceptTimeout)
+	if !o.Deadline.IsZero() && o.Deadline.Before(limit) {
+		limit = o.Deadline
 	}
 	return context.WithDeadline(ctx, limit)
 }
 
-// acceptCommand runs one accept command, bounded by cmdCtx. The command gets its
+// AcceptCommand runs one accept command, bounded by cmdCtx. The command gets its
 // own process group, so a gate that forks (go test, make, npm test) is killed
 // with everything it started. Killing only sh leaves a grandchild holding the
 // output pipe, and the caller then waits for that grandchild instead of for the
 // deadline.
-func acceptCommand(cmdCtx context.Context, dir, command string) ([]byte, error) {
+func AcceptCommand(cmdCtx context.Context, dir, command string) ([]byte, error) {
 	cmd := exec.CommandContext(cmdCtx, "sh", "-c", command)
 	cmd.Dir = dir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -438,24 +439,24 @@ func acceptCommand(cmdCtx context.Context, dir, command string) ([]byte, error) 
 	return out, err
 }
 
-// acceptCutShort reports whether an accept command was stopped by the caller
+// AcceptCutShort reports whether an accept command was stopped by the caller
 // rather than by failing on its own. An interrupted sweep cancels the context,
 // and a sweep deadline expires it; an accept that runs into its own
 // --accept-timeout is a rejection, not an unfinished sweep.
-func acceptCutShort(cmdCtx context.Context, o dispatchOpts) bool {
+func AcceptCutShort(cmdCtx context.Context, o DispatchOpts) bool {
 	switch {
 	case errors.Is(cmdCtx.Err(), context.Canceled):
 		return true
 	case errors.Is(cmdCtx.Err(), context.DeadlineExceeded):
-		return !o.deadline.IsZero() && !time.Now().Before(o.deadline)
+		return !o.Deadline.IsZero() && !time.Now().Before(o.Deadline)
 	}
 	return false
 }
 
-// settleVerdict proves a reviewer unit by its report, not by a shell command.
+// SettleVerdict proves a reviewer unit by its report, not by a shell command.
 // Any report line whose trimmed text equals the wanted verdict proves it. A
 // report without that line rejects the unit and names what it saw instead.
-func settleVerdict(st *plan.State, u plan.Unit, report string) string {
+func SettleVerdict(st *plan.State, u plan.Unit, report string) string {
 	raw, err := os.ReadFile(report)
 	if err != nil {
 		st.SetUnit(u.ID, "blocked", "settled with no readable report at "+report)
@@ -480,7 +481,7 @@ func settleVerdict(st *plan.State, u plan.Unit, report string) string {
 	return "failed"
 }
 
-func lastLine(s string) string {
+func LastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	line := strings.TrimSpace(lines[len(lines)-1])
 	if line == "" {
@@ -499,7 +500,7 @@ func lastLine(s string) string {
 // being settled or left alone: the paste may never have landed, and a lane that
 // was never told to work cannot finish. A lane that already wrote its report
 // did get the brief, so the marker is cleared and the unit settles as usual.
-func reconcile(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.State, d *digest) bool {
+func Reconcile(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan, st *plan.State, d *Digest) bool {
 	// An unreadable fleet settles nothing: calling a working lane blocked
 	// because the backend blinked would be a false claim.
 	agents, err := h.Agents(ctx)
@@ -517,7 +518,7 @@ func reconcile(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.
 		}
 		a, live := agents[st.AgentName(m.ID)]
 		if !live {
-			if o.dryRun {
+			if o.DryRun {
 				d.WouldBlock = append(d.WouldBlock, u.ID)
 				continue
 			}
@@ -527,28 +528,28 @@ func reconcile(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.
 			continue
 		}
 		if st.PromptIsPending(u.ID) {
-			if _, err := os.Stat(reportPath(o.planPath, u.ID)); err != nil {
+			if _, err := os.Stat(ReportPath(o.PlanPath, u.ID)); err != nil {
 				if err := dispatchUnit(ctx, h, o, p, st, u, m); err != nil {
-					// The state still says unconfirmed, so the next pass tries
+					// The state still says unconfirmed, so the Next pass tries
 					// again. Reporting it keeps the failure visible.
-					fmt.Fprintf(o.out, "%s: %v\n", u.ID, err)
-				} else if o.dryRun {
+					fmt.Fprintf(o.Out, "%s: %v\n", u.ID, err)
+				} else if o.DryRun {
 					d.Would = append(d.Would, u.ID+" to "+m.ID)
 				} else {
 					d.Dispatched = append(d.Dispatched, u.ID)
 				}
-				progressed = !o.dryRun
+				progressed = !o.DryRun
 				continue
 			}
 			// A report proves the lane was told its brief, whatever the marker
 			// says, so the unit settles below rather than prompt a second time.
-			if !o.dryRun {
+			if !o.DryRun {
 				st.SetPromptPending(u.ID, false)
 			}
 		}
 		switch a.Status {
 		case plan.AgentBlocked:
-			if o.dryRun {
+			if o.DryRun {
 				d.WouldBlock = append(d.WouldBlock, u.ID)
 				continue
 			}
@@ -561,26 +562,26 @@ func reconcile(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.
 			// No status protocol: the report is the only finish signal, so the
 			// lane is held until it lands. Settling early would call a working
 			// unit blocked on the first poll and never look at it again.
-			if _, err := os.Stat(reportPath(o.planPath, u.ID)); err != nil {
+			if _, err := os.Stat(ReportPath(o.PlanPath, u.ID)); err != nil {
 				continue
 			}
 		default:
 			continue
 		}
-		if o.dryRun {
+		if o.DryRun {
 			// Settling runs the accept command, commits the lane and writes the
 			// unit. A preview says what it would settle and stops there.
 			d.WouldSettle = append(d.WouldSettle, u.ID)
 			continue
 		}
-		switch settle(ctx, o, p, st, u, m) {
+		switch Settle(ctx, o, p, st, u, m) {
 		case "done":
 			plan.StopLoopAfter(p, st, u.ID)
 			plan.PromoteLoopFix(p, st, u.ID)
 			d.Done = append(d.Done, u.ID)
-			key := laneBoxKey(p.Encounter, m.ID)
+			key := LaneBoxKey(p.Encounter, m.ID)
 			if err := h.MarkReadyToReap(ctx, key); err != nil {
-				fmt.Fprintf(o.out, "could not mark %s ready to be reaped: %v\n", key, err)
+				fmt.Fprintf(o.Out, "could not mark %s ready to be reaped: %v\n", key, err)
 			}
 		case "failed":
 			d.Failed = append(d.Failed, u.ID)
@@ -596,17 +597,17 @@ func reconcile(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.
 		}
 		progressed = true
 	}
-	if progressed && !o.dryRun {
-		plan.SaveState(o.statePath, *st)
+	if progressed && !o.DryRun {
+		plan.SaveState(o.StatePath, *st)
 	}
-	d.PlanFix = planFixes(p, st, *d)
-	return progressed && !o.dryRun
+	d.PlanFix = PlanFixes(p, st, *d)
+	return progressed && !o.DryRun
 }
 
-// readyUnits returns the planned units whose deps have all landed. A failed
+// ReadyUnits returns the planned units whose deps have all landed. A failed
 // dep counts: it may be the review that tells the fixer what to do. So does an
-// unproven dep when the dep is provisional, because the next review judges it.
-func readyUnits(planPath string, p plan.Plan, st *plan.State) []plan.Unit {
+// unproven dep when the dep is provisional, because the Next review judges it.
+func ReadyUnits(planPath string, p plan.Plan, st *plan.State) []plan.Unit {
 	var out []plan.Unit
 	for _, u := range p.Units {
 		if st.UnitStatus(u.ID) != "planned" {
@@ -626,9 +627,9 @@ func readyUnits(planPath string, p plan.Plan, st *plan.State) []plan.Unit {
 	return out
 }
 
-// landedNote names the ref and commit a cross-plan dep landed on, so the brief
+// LandedNote names the ref and commit a cross-plan dep landed on, so the brief
 // points at a report that is really on a branch. A missing state says nothing.
-func landedNote(planPath, unit string) string {
+func LandedNote(planPath, unit string) string {
 	other, err := plan.LoadState(plan.StatePath(planPath))
 	if err != nil {
 		return ""
@@ -639,7 +640,7 @@ func landedNote(planPath, unit string) string {
 	return ""
 }
 
-func workingCount(p plan.Plan, st *plan.State) int {
+func WorkingCount(p plan.Plan, st *plan.State) int {
 	n := 0
 	for _, u := range p.Units {
 		if st.UnitStatus(u.ID) == "working" {
@@ -649,20 +650,20 @@ func workingCount(p plan.Plan, st *plan.State) int {
 	return n
 }
 
-// step is one pass over one encounter: settle the lanes that stopped, then
+// Step is one pass over one encounter: Settle the lanes that stopped, then
 // dispatch every ready unit into the slots the plan has left. It is the whole
-// of one next round, and next and next --all both loop over it, so the dispatch
+// of one Next round, and Next and Next --all both loop over it, so the dispatch
 // rules have exactly one home.
 //
 // It reports whether the pass changed something. An unreadable fleet is an
 // error: a caller must not guess which lanes are alive.
-func step(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.State, d *digest) (bool, error) {
-	progressed := reconcile(ctx, h, o, p, st, d)
+func Step(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan, st *plan.State, d *Digest) (bool, error) {
+	progressed := Reconcile(ctx, h, o, p, st, d)
 
 	// Every plan keeps its own cap: a fleet has no shared slot pool.
 	slots := len(p.Minions)
 	if p.Concurrency > 0 {
-		slots = p.Concurrency - workingCount(p, st)
+		slots = p.Concurrency - WorkingCount(p, st)
 	}
 	agents, err := h.Agents(ctx)
 	if err != nil {
@@ -675,7 +676,7 @@ func step(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.State
 		}
 	}
 
-	for _, u := range readyUnits(o.planPath, p, st) {
+	for _, u := range ReadyUnits(o.PlanPath, p, st) {
 		if slots <= 0 {
 			break
 		}
@@ -684,17 +685,17 @@ func step(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.State
 			continue
 		}
 		if _, live := agents[st.AgentName(m.ID)]; !live {
-			if !contains(d.NoLane, u.ID) {
+			if !Contains(d.NoLane, u.ID) {
 				d.NoLane = append(d.NoLane, u.ID)
 			}
 			continue
 		}
 		if err := dispatchUnit(ctx, h, o, p, st, u, m); err != nil {
 			d.Blocked = append(d.Blocked, u.ID)
-			fmt.Fprintf(o.out, "%s: %v\n", u.ID, err)
+			fmt.Fprintf(o.Out, "%s: %v\n", u.ID, err)
 			continue
 		}
-		if o.dryRun {
+		if o.DryRun {
 			// One pass dispatches one unit per minion and stops at the cap, so
 			// the preview takes the same slots a real pass would.
 			d.Would = append(d.Would, u.ID+" to "+m.ID)
@@ -707,52 +708,52 @@ func step(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.State
 		d.Dispatched = append(d.Dispatched, u.ID)
 		progressed = true
 	}
-	d.PlanFix = planFixes(p, st, *d)
+	d.PlanFix = PlanFixes(p, st, *d)
 	return progressed, nil
 }
 
-// next drives the encounter until nothing can move: settle what landed,
+// Next drives the encounter until nothing can move: Settle what landed,
 // dispatch what is ready, wait, repeat.
-func next(ctx context.Context, h dm, o dispatchOpts, p plan.Plan, st *plan.State) (digest, error) {
-	var d digest
-	if o.parentPane == "" {
-		o.parentPane = h.SelfPane(ctx)
+func Next(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan, st *plan.State) (Digest, error) {
+	var d Digest
+	if o.ParentPane == "" {
+		o.ParentPane = h.SelfPane(ctx)
 	}
-	deadline := time.Now().Add(o.timeout)
+	deadline := time.Now().Add(o.Timeout)
 
 	for {
-		if _, err := step(ctx, h, o, p, st, &d); err != nil {
+		if _, err := Step(ctx, h, o, p, st, &d); err != nil {
 			if ctx.Err() != nil {
-				fmt.Fprintln(o.out, stopLine(ctx, "dungeon next"))
+				fmt.Fprintln(o.Out, StopLine(ctx, "dungeon Next"))
 				break
 			}
 			return d, err
 		}
-		if o.dryRun {
+		if o.DryRun {
 			return d, nil
 		}
-		if workingCount(p, st) == 0 {
+		if WorkingCount(p, st) == 0 {
 			break
 		}
 		if ctx.Err() != nil || time.Now().After(deadline) {
-			fmt.Fprintln(o.out, stopLine(ctx, "dungeon next"))
+			fmt.Fprintln(o.Out, StopLine(ctx, "dungeon Next"))
 			break
 		}
 		// The wait watches the context as well as the clock, so an interrupt
 		// stops the loop instead of sleeping out the rest of the interval.
-		if !waitPoll(ctx, o.poll) {
-			fmt.Fprintln(o.out, stopLine(ctx, "dungeon next"))
+		if !WaitPoll(ctx, o.Poll) {
+			fmt.Fprintln(o.Out, StopLine(ctx, "dungeon Next"))
 			break
 		}
 	}
 	return d, nil
 }
 
-// waitPoll waits one poll interval and reports whether it ran out. It returns
+// WaitPoll waits one poll interval and reports whether it ran out. It returns
 // false as soon as the context is done, so an interrupt during a poll sleep
 // returns at once instead of waiting the interval out. It starts no goroutine,
 // so nothing outlives the call.
-func waitPoll(ctx context.Context, poll time.Duration) bool {
+func WaitPoll(ctx context.Context, poll time.Duration) bool {
 	t := time.NewTimer(poll)
 	defer t.Stop()
 	select {
@@ -763,16 +764,16 @@ func waitPoll(ctx context.Context, poll time.Duration) bool {
 	}
 }
 
-// stopLine says why a loop stopped while lanes are still working: the operator
+// StopLine says why a loop stopped while lanes are still working: the operator
 // interrupted it, or the sweep ran out of time.
-func stopLine(ctx context.Context, again string) string {
+func StopLine(ctx context.Context, again string) string {
 	if ctx.Err() != nil {
 		return "interrupted: lanes still working, run " + again + " again"
 	}
 	return "timeout: lanes still working, run " + again + " again"
 }
 
-func contains(list []string, s string) bool {
+func Contains(list []string, s string) bool {
 	for _, v := range list {
 		if v == s {
 			return true

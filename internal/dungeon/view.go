@@ -2,6 +2,8 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/dispatch"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"fmt"
 	"io"
@@ -65,11 +67,11 @@ func (m viewModel) focusCmd() tea.Cmd {
 		hint = u.Pane
 	}
 	return func() tea.Msg {
-		h, err := openMux(context.Background(), backend)
+		h, err := fleet.Open(backend)
 		if err != nil {
 			return focusMsg{err: err}
 		}
-		return focusMsg{err: focusLane(context.Background(), h, agent, hint)}
+		return focusMsg{err: dispatch.FocusLane(context.Background(), h, agent, hint)}
 	}
 }
 
@@ -199,7 +201,7 @@ func loadSnapshotFor(planPath, statePath, backend string) refreshedMsg {
 	if err != nil {
 		return refreshedMsg{err: err}
 	}
-	snap := plan.BuildSnapshot(p, planPath, st, probeAgents(context.Background(), backend))
+	snap := plan.BuildSnapshot(p, planPath, st, fleet.Agents(context.Background(), backend))
 	plan.MarkPlanDrift(&snap, planPath, st)
 	return refreshedMsg{plan: p, state: st, snap: snap}
 }

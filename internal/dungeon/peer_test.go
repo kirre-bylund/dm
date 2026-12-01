@@ -253,9 +253,17 @@ func (p *peer) dispatch(m wire.Msg) (any, string) {
 	defer p.mu.Unlock()
 	switch m.Action {
 	case "list-panes":
-		panes := make([]dmAgent, 0, len(p.agents))
+		panes := make([]struct {
+			ID     string `json:"id"`
+			Name   string `json:"name"`
+			Status string `json:"status"`
+		}, 0, len(p.agents))
 		for _, a := range p.agents {
-			panes = append(panes, dmAgent{ID: a.pane, Name: a.name, Status: a.status})
+			panes = append(panes, struct {
+				ID     string `json:"id"`
+				Name   string `json:"name"`
+				Status string `json:"status"`
+			}{ID: a.pane, Name: a.name, Status: a.status})
 		}
 		return map[string]any{"panes": panes}, ""
 

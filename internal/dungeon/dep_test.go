@@ -1,6 +1,8 @@
 package dungeon
 
 import (
+	"dm/internal/dispatch"
+	"dm/internal/fleet"
 	"dm/internal/plan"
 	"fmt"
 	"os"
@@ -340,8 +342,8 @@ func TestBriefNamesACrossPlanDep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	path, err := writeBrief(newDM(), briefInput{
-		opts: dispatchOpts{planPath: planPath}, plan: p, minion: m, unit: p.Units[0], state: &plan.State{},
+	path, err := dispatch.WriteBrief(fleet.New(), dispatch.BriefInput{
+		Opts: dispatch.DispatchOpts{PlanPath: planPath}, Plan: p, Minion: m, Unit: p.Units[0], State: &plan.State{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -355,7 +357,7 @@ func TestBriefNamesACrossPlanDep(t *testing.T) {
 	if want := "deps that landed: ../other/plan.yaml#rates"; !strings.Contains(text, want) {
 		t.Fatalf("brief missing %q:\n%s", want, text)
 	}
-	abs, err := filepath.Abs(reportPath(otherPath, "rates"))
+	abs, err := filepath.Abs(dispatch.ReportPath(otherPath, "rates"))
 	if err != nil {
 		t.Fatal(err)
 	}
