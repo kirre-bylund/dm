@@ -11,7 +11,6 @@ import (
 	"dm/internal/keymap"
 	"dm/internal/layout"
 	"dm/internal/panel"
-	"dm/internal/rail"
 	"dm/internal/segment"
 	"dm/internal/theme"
 	"dm/internal/vt"
@@ -22,265 +21,65 @@ import (
 // switcher owns the float, not the pane painter, so the client supplies it.
 type PanePainter func(buf *bytes.Buffer, term *vt.Term, r layout.Rect, row0 int)
 
-// PaletteRect centres the float at 80% by 70%, clamped so its box always fits
-// on screen. It moved here from pal.go with the same rule; a caller that does
-// not own the whole screen asks for the rect it opens the switcher with.
-func PaletteRect(cols, rows int) layout.Rect {
-	w, h := cols*8/10, rows*7/10
-	if w > 132 {
-		w = 132
-	}
-	if h > 40 {
-		h = 40
-	}
-	if w > cols-4 {
-		w = cols - 4
-	}
-	if h > rows-3 {
-		h = rows - 3
-	}
-	if w < 20 {
-		w = 20
-	}
-	if h < 6 {
-		h = 6
-	}
-	if w > cols {
-		w = cols
-	}
-	if h > rows {
-		h = rows
-	}
-	return layout.Rect{X: (cols - w) / 2, Y: (rows - h) / 2, W: w, H: h}
+// DrawInput is everything one draw of the dashboard needs: the buffer it writes
+// to, the theme it paints in, the model, the snapshot, the terminals a preview
+// can read and the pane painter the client supplies. The glyph set and the
+// keymap choose what the draw prints. Every paint helper takes it first, so a
+// new input does not reach through every signature.
+type DrawInput struct {
+	Buf    *bytes.Buffer
+	Theme  theme.Theme
+	Sw     *Switcher
+	Snap   *wire.Snapshot
+	Terms  map[string]*vt.Term
+	Paint  PanePainter
+	Glyphs theme.GlyphSet
+	Keys   *keymap.Config
 }
 
-// ClampRect keeps r inside a cols by rows screen.
-func ClampRect(r layout.Rect, cols, rows int) layout.Rect {
-	if r.W > cols {
-		r.W = cols
-	}
-	if r.H > rows {
-		r.H = rows
-	}
-	if r.W < 0 {
-		r.W = 0
-	}
-	if r.H < 0 {
-		r.H = 0
-	}
-	if r.X < 0 {
-		r.X = 0
-	}
-	if r.Y < 0 {
-		r.Y = 0
-	}
-	if r.X+r.W > cols {
-		r.X = cols - r.W
-	}
-	if r.Y+r.H > rows {
-		r.Y = rows - r.H
-	}
-	if r.X < 0 {
-		r.X = 0
-	}
-	if r.Y < 0 {
-		r.Y = 0
-	}
-	return r
-}
-
-// switcherLayout is the cell geometry of one float: the box, the query row, the
-// column header, the body, the footer hint row and, when the float is wide
-// enough, the columns the preview takes on the right of the split.
-type switcherLayout struct {
-	r      layout.Rect // the float's outer rect, the box border included
-	inner  layout.Rect // inside the border
-	queryY int         // the query row
-	headY  int         // the column names
-	bodyY  int         // the first table row
-	bodyH  int         // how many table rows fit
-	footY  int         // the footer hint row, -1 when the float has no room
-	listW  int         // the table's width
-
-	preview bool // the band is shown
-	down    bool // the band sits under the table rather than beside it
-	ruleX   int  // the vertical rule between the table and the preview
-	ruleY   int  // the horizontal rule above the band under the table
-	prevX   int  // the preview band's first column
-	prevY   int  // the preview band's first row
-	prevW   int  // the preview band's width
-	prevH   int  // the preview band's height
-}
-
-// hasRow reports whether a row falls inside the inner rect.
-func (l switcherLayout) hasRow(y int) bool {
-	return y >= l.inner.Y && y < l.inner.Y+l.inner.H
-}
-
-// switcherLayoutOf measures the float. A switcher opened without a rect takes
-// PaletteRect, and the rect is clamped to the screen so no row writes off it.
-func switcherLayoutOf(s *Switcher, snap *wire.Snapshot) switcherLayout {
-	r := s.Rect
-	if r.W <= 0 || r.H <= 0 {
-		r = PaletteRect(snap.Cols, snap.Rows)
-	}
-	r = ClampRect(r, snap.Cols, snap.Rows)
-	s.Rect = r
-	l := switcherLayout{
-		r:      r,
-		inner:  layout.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2},
-		queryY: r.Y + 1,
-		headY:  r.Y + 2,
-		bodyY:  r.Y + 3,
-		footY:  r.Y + r.H - 2,
-		listW:  r.W - 2,
-	}
-	// A float too short for the footer gives its last inner row to the body.
-	if l.inner.H < 3 || l.footY >= l.inner.Y+l.inner.H {
-		l.footY = -1
-	}
-	if l.footY >= 0 {
-		l.bodyH = l.footY - l.bodyY
-		if l.bodyH < 0 {
-			l.bodyH = 0
-		}
-	}
-	if !s.PreviewOn() {
-		return l
-	}
-	if s.peekDown {
-		// The band takes its share of the body height, and the rule above it
-		// is one row. A body with no room for the table floor, the rule and
-		// the band floor keeps no band at all.
-		avail := 0
-		if l.footY >= 0 {
-			avail = l.footY - l.bodyY
-		}
-		band := downBandRows(avail, s.ratio)
-		if band <= 0 {
-			return l
-		}
-		l.preview, l.down = true, true
-		l.prevX, l.prevW, l.prevH = l.inner.X, l.inner.W, band
-		l.ruleY = l.bodyY + avail - 1 - band
-		l.prevY = l.ruleY + 1
-		l.bodyH = l.ruleY - l.bodyY
-		return l
-	}
-	prevW := l.inner.W * s.ratio / 100
-	listW := l.inner.W - prevW - 1
-	if listW < 12 {
-		// A table narrower than this cannot name its columns, so the
-		// preview gives way instead of eating it.
-		listW = 12
-		prevW = l.inner.W - listW - 1
-	}
-	if prevW >= 4 && listW >= 4 {
-		l.preview = true
-		l.listW = listW
-		l.prevW, l.prevH = prevW, l.bodyH
-		l.ruleX = l.inner.X + listW
-		l.prevX = l.ruleX + 1
-		l.prevY = l.bodyY
-	}
-	return l
-}
-
-// switcherHead names the columns, in the table's order.
-var switcherHead = [7]string{"#", "proj", "agent", "git", "status", "time", "title"}
-
-// switcherColumnFloor is the least width a column keeps while the table shrinks.
-// switcherColumnFloor keeps the status word whole: a table that elides the
-// state has lost the one thing the dashboard exists to show.
-var switcherColumnFloor = [6]int{1, 4, 4, 4, 9, 4}
-
-// switcherTitleFloor is the least room the title column keeps while the others
-// shrink, so a narrow table still shows part of a name.
-const switcherTitleFloor = 8
-
-// switcherColumns returns the cell width of each column for a table w cells
-// wide: the jump digit, project, agent, git, status, time and title. The title
-// takes whatever the others leave; when they do not fit, the widest column
-// gives a cell up until they do, and the title never drops under one mark.
-func switcherColumns(w int) [7]int {
-	out := [6]int{1, 10, 14, 8, 10, 4}
-	for sum6(out)+len(out)+switcherTitleFloor > w {
-		idx := -1
-		for i := 0; i < len(out); i++ {
-			if out[i] <= switcherColumnFloor[i] {
-				continue
-			}
-			if idx < 0 || out[i]-switcherColumnFloor[i] >= out[idx]-switcherColumnFloor[idx] {
-				idx = i
-			}
-		}
-		if idx < 0 {
-			for i := 0; i < len(out); i++ {
-				if out[i] > 1 && (idx < 0 || out[i] > out[idx]) {
-					idx = i
-				}
-			}
-		}
-		if idx < 0 {
-			break
-		}
-		out[idx]--
-	}
-	title := w - sum6(out) - len(out)
-	if title < 1 {
-		title = 1
-	}
-	return [7]int{out[0], out[1], out[2], out[3], out[4], out[5], title}
-}
-
-// sum6 is the cell width of the six fixed columns.
-func sum6(c [6]int) int {
-	n := 0
-	for _, v := range c {
-		n += v
-	}
-	return n
-}
-
-// DrawSwitcher writes the whole float into buf and returns the cell the query
-// cursor belongs on. The cell is zero based and always inside s.Rect. Every row
-// the float owns is painted, blanks included, and every row starts with an
-// absolute cursor move so bandRows can address it. Nothing is written outside
-// the rect and the screen is never cleared.
-func DrawSwitcher(buf *bytes.Buffer, th theme.Theme, s *Switcher, snap *wire.Snapshot, vts map[string]*vt.Term, paint PanePainter, set theme.GlyphSet, km *keymap.Config) (cx, cy int) {
-	if buf == nil || s == nil || snap == nil || snap.Cols < 1 || snap.Rows < 1 {
+// DrawSwitcher writes the whole float into the input's buffer and returns the
+// cell the query cursor belongs on. The cell is zero based and always inside the
+// model's rect. Every row the float owns is painted, blanks included, and every
+// row starts with an absolute cursor move so bandRows can address it. Nothing is
+// written outside the rect and the screen is never cleared.
+func DrawSwitcher(in DrawInput) (cx, cy int) {
+	if in.Buf == nil || in.Sw == nil || in.Snap == nil || in.Snap.Cols < 1 || in.Snap.Rows < 1 {
 		return 0, 0
 	}
-	th = th.For(set)
-	l := switcherLayoutOf(s, snap)
+	in.Theme = in.Theme.For(in.Glyphs)
+	l := switcherLayoutOf(in.Sw, in.Snap)
 	if l.r.W < 3 || l.r.H < 3 {
 		return l.r.X, l.r.Y
 	}
 	cols := switcherColumns(l.listW)
-	panel.PaintPanel(buf, panel.Box{Theme: th, Rect: l.inner, Active: true}, func(b *bytes.Buffer, _ layout.Rect) {
-		cx, cy = paintSwitcherQuery(b, th, s, l, km)
-		paintSwitcherHead(b, th, l, cols)
-		paintSwitcherBody(b, th, s, vts, l, cols, paint, set)
-		paintSwitcherFoot(b, th, s, l, km)
+	panel.PaintPanel(in.Buf, panel.Box{Theme: in.Theme, Rect: l.inner, Active: true}, func(b *bytes.Buffer, _ layout.Rect) {
+		// The panel paints into a buffer of its own before it clips, so the
+		// interior pass writes there and the border pass writes the outer one.
+		inner := in
+		inner.Buf = b
+		cx, cy = paintSwitcherQuery(inner, l)
+		paintSwitcherHead(inner, l, cols)
+		paintSwitcherBody(inner, l, cols)
+		paintSwitcherFoot(inner, l)
 	})
-	paintSwitcherTitle(buf, th, l)
+	paintSwitcherTitle(in, l)
 	return cx, cy
 }
 
 // paintSwitcherTitle names the float on its top border row, on the rail ground
 // and in the rail text colour.
-func paintSwitcherTitle(buf *bytes.Buffer, th theme.Theme, l switcherLayout) {
+func paintSwitcherTitle(in DrawInput, l switcherLayout) {
 	title := " switch "
 	if l.r.W-3 < len(title) {
 		return
 	}
-	fmt.Fprintf(buf, "\x1b[%d;%dH", l.r.Y+1, l.r.X+3)
-	buf.WriteString("\x1b[0m")
-	buf.WriteString(th.Palette.RailBG.BG())
-	buf.WriteString(th.Palette.RailText.FG())
-	buf.WriteString("\x1b[1m")
-	buf.WriteString(title)
-	buf.WriteString("\x1b[0m")
+	fmt.Fprintf(in.Buf, "\x1b[%d;%dH", l.r.Y+1, l.r.X+3)
+	in.Buf.WriteString("\x1b[0m")
+	in.Buf.WriteString(in.Theme.Palette.RailBG.BG())
+	in.Buf.WriteString(in.Theme.Palette.RailText.FG())
+	in.Buf.WriteString("\x1b[1m")
+	in.Buf.WriteString(title)
+	in.Buf.WriteString("\x1b[0m")
 }
 
 // switcherIdleHint is the query row's text outside filter mode. The row keeps
@@ -301,54 +100,55 @@ func switcherIdleHint(km *keymap.Config) string {
 // paintSwitcherQuery paints the query row: "> " then the query while filter mode
 // is on, a prompt otherwise, both clipped to the table. It returns one past the
 // query's last cell.
-func paintSwitcherQuery(buf *bytes.Buffer, th theme.Theme, s *Switcher, l switcherLayout, km *keymap.Config) (cx, cy int) {
+func paintSwitcherQuery(in DrawInput, l switcherLayout) (cx, cy int) {
 	if !l.hasRow(l.queryY) {
 		return l.inner.X, l.inner.Y
 	}
-	ground, dim, text := th.Palette.RailBG, th.Palette.RailDim, th.Palette.RailText
+	pal := in.Theme.Palette
+	ground, dim, text := pal.RailBG, pal.RailDim, pal.RailText
 	x, y, w := l.inner.X, l.queryY, l.listW
 	cy = y
 	cx = x
 	if w <= 0 {
-		fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, x+1)
-		buf.WriteString("\x1b[0m")
-		buf.WriteString(ground.BG())
+		fmt.Fprintf(in.Buf, "\x1b[%d;%dH", y+1, x+1)
+		in.Buf.WriteString("\x1b[0m")
+		in.Buf.WriteString(ground.BG())
 	} else {
 		prompt := "> "
-		if !s.Filtering() {
-			hint := cells.Clip(switcherIdleHint(km), w)
-			fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, x+1)
-			buf.WriteString("\x1b[0m")
-			buf.WriteString(ground.BG())
-			buf.WriteString(dim.FG())
-			buf.WriteString(hint)
+		if !in.Sw.Filtering() {
+			hint := cells.Clip(switcherIdleHint(in.Keys), w)
+			fmt.Fprintf(in.Buf, "\x1b[%d;%dH", y+1, x+1)
+			in.Buf.WriteString("\x1b[0m")
+			in.Buf.WriteString(ground.BG())
+			in.Buf.WriteString(dim.FG())
+			in.Buf.WriteString(hint)
 			if n := w - cells.Cells(hint); n > 0 {
-				buf.WriteString(strings.Repeat(" ", n))
+				in.Buf.WriteString(strings.Repeat(" ", n))
 			}
-			buf.WriteString("\x1b[0m")
+			in.Buf.WriteString("\x1b[0m")
 			if l.preview && !l.down {
-				paintRuleCell(buf, th, l.ruleX, y)
-				paintSwitcherBlankRow(buf, th, y, l.prevX, l.prevW)
+				paintRuleCell(in, l.ruleX, y)
+				paintSwitcherBlankRow(in, y, l.prevX, l.prevW)
 			}
 			return x, cy
 		}
-		q := cells.Clip(s.Search.Input.String(), w-len(prompt))
-		fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, x+1)
-		buf.WriteString("\x1b[0m")
-		buf.WriteString(ground.BG())
-		buf.WriteString(dim.FG())
-		buf.WriteString(prompt)
+		q := cells.Clip(in.Sw.Search.Input.String(), w-len(prompt))
+		fmt.Fprintf(in.Buf, "\x1b[%d;%dH", y+1, x+1)
+		in.Buf.WriteString("\x1b[0m")
+		in.Buf.WriteString(ground.BG())
+		in.Buf.WriteString(dim.FG())
+		in.Buf.WriteString(prompt)
 		if q != "" {
-			buf.WriteString("\x1b[0m")
-			buf.WriteString(ground.BG())
-			buf.WriteString(text.FG())
-			buf.WriteString(q)
+			in.Buf.WriteString("\x1b[0m")
+			in.Buf.WriteString(ground.BG())
+			in.Buf.WriteString(text.FG())
+			in.Buf.WriteString(q)
 		}
 		used := len(prompt) + cells.Cells(q)
 		if n := w - used; n > 0 {
-			buf.WriteString(strings.Repeat(" ", n))
+			in.Buf.WriteString(strings.Repeat(" ", n))
 		}
-		buf.WriteString("\x1b[0m")
+		in.Buf.WriteString("\x1b[0m")
 		cx = x + used
 	}
 	// The cell is one past the query's last cell, clamped inside the row.
@@ -363,273 +163,14 @@ func paintSwitcherQuery(buf *bytes.Buffer, th theme.Theme, s *Switcher, l switch
 	// the rule keeps the split visible and the preview stays blank. A band
 	// under the table owns no columns here, so the row is already whole.
 	if l.preview && !l.down {
-		paintRuleCell(buf, th, l.ruleX, y)
-		fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, l.prevX+1)
-		buf.WriteString("\x1b[0m")
-		buf.WriteString(ground.BG())
-		buf.WriteString(strings.Repeat(" ", l.prevW))
-		buf.WriteString("\x1b[0m")
+		paintRuleCell(in, l.ruleX, y)
+		fmt.Fprintf(in.Buf, "\x1b[%d;%dH", y+1, l.prevX+1)
+		in.Buf.WriteString("\x1b[0m")
+		in.Buf.WriteString(ground.BG())
+		in.Buf.WriteString(strings.Repeat(" ", l.prevW))
+		in.Buf.WriteString("\x1b[0m")
 	}
 	return cx, cy
-}
-
-// paintSwitcherHead paints the column names under the query row.
-func paintSwitcherHead(buf *bytes.Buffer, th theme.Theme, l switcherLayout, cols [7]int) {
-	if !l.hasRow(l.headY) {
-		return
-	}
-	ground := th.Palette.RailBG
-	fmt.Fprintf(buf, "\x1b[%d;%dH", l.headY+1, l.inner.X+1)
-	buf.WriteString("\x1b[0m")
-	buf.WriteString(ground.BG())
-	used := 0
-	for i, name := range switcherHead {
-		if i > 0 {
-			buf.WriteString(" ")
-			used++
-		}
-		runs := switcherFit(th, []segment.Seg{{Text: name, FG: th.Palette.RailDim}}, cols[i])
-		writeSwitcherRuns(buf, runs, ground, true)
-		used += segment.SegCells(runs)
-		if n := cols[i] - segment.SegCells(runs); n > 0 {
-			buf.WriteString(strings.Repeat(" ", n))
-			used += n
-		}
-	}
-	if n := l.listW - used; n > 0 {
-		buf.WriteString(strings.Repeat(" ", n))
-	}
-	buf.WriteString("\x1b[0m")
-	if l.preview && !l.down {
-		paintRuleCell(buf, th, l.ruleX, l.headY)
-		paintSwitcherBlankRow(buf, th, l.headY, l.prevX, l.prevW)
-	}
-}
-
-// paintSwitcherBody paints the table rows, the shelf section header when a
-// shelved row is in the list, and the selected pane's screen in its band.
-func paintSwitcherBody(buf *bytes.Buffer, th theme.Theme, s *Switcher, vts map[string]*vt.Term, l switcherLayout, cols [7]int, paint PanePainter, set theme.GlyphSet) {
-	// The shelf header is one visual row that is not a pane row: it moves the
-	// selection past itself and adds one to the list, so the window keeps the
-	// selected pane on screen across the boundary.
-	shelf := s.ShelfStart()
-	header := shelf >= 0 && shelf < len(s.rows)
-	sel := s.Search.Cursor
-	n := len(s.rows)
-	if header {
-		n++
-		if sel >= shelf {
-			sel++
-		}
-	}
-	// The body height is the window's height: sizing it here keeps a resize
-	// and the selection in one place. The selection is the Search's cursor,
-	// so a redraw never scrolls on its own.
-	s.vp.Sel = sel
-	s.vp.N, s.vp.H = n, l.bodyH
-	s.vp.Ensure()
-	now := switcherNow().Unix()
-	for i := 0; i < l.bodyH; i++ {
-		y := l.bodyY + i
-		vis := s.vp.Off + i
-		switch {
-		case header && vis == shelf:
-			paintSwitcherShelf(buf, th, l, y)
-		default:
-			idx := vis
-			if header && vis > shelf {
-				idx--
-			}
-			if idx >= 0 && idx < len(s.rows) {
-				selected := vis == s.vp.Sel
-				id := s.rows[idx].ID
-				paintSwitcherRow(buf, th, l, cols, s.rows[idx], idx+1, selected, s.asks[id], set, now, y)
-			} else {
-				paintSwitcherBlankRow(buf, th, y, l.inner.X, l.listW)
-			}
-		}
-		if l.preview && !l.down {
-			paintRuleCell(buf, th, l.ruleX, y)
-		}
-	}
-	if l.preview && l.down {
-		paintSwitcherRule(buf, th, l)
-	}
-	if l.preview {
-		band := layout.Rect{X: l.prevX, Y: l.prevY, W: l.prevW, H: l.prevH}
-		paintSwitcherPreview(buf, th, s, vts, band, paint)
-	}
-}
-
-// paintSwitcherShelf paints the shelf section header: the word in the rail's
-// header colour on the left and the rest of the table row a rail-dim rule, all
-// on the rail ground. It wears no jump digit, so the pane after it keeps the
-// number its index gives it.
-func paintSwitcherShelf(buf *bytes.Buffer, th theme.Theme, l switcherLayout, y int) {
-	w := l.listW
-	if w <= 0 {
-		return
-	}
-	pal := th.Palette
-	name := cells.Clip("shelf", w)
-	fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, l.inner.X+1)
-	buf.WriteString("\x1b[0m")
-	buf.WriteString(pal.RailBG.BG())
-	buf.WriteString(pal.RailHeader.FG())
-	buf.WriteString(name)
-	buf.WriteString("\x1b[0m")
-	buf.WriteString(pal.RailBG.BG())
-	buf.WriteString(pal.RailDim.FG())
-	if n := w - cells.Cells(name); n > 0 {
-		buf.WriteString(strings.Repeat(th.Glyphs.BorderHorizontal, n))
-	}
-	buf.WriteString("\x1b[0m")
-}
-
-// paintSwitcherRule paints the horizontal rule between the table and the band
-// under it.
-func paintSwitcherRule(buf *bytes.Buffer, th theme.Theme, l switcherLayout) {
-	if l.inner.W <= 0 {
-		return
-	}
-	fmt.Fprintf(buf, "\x1b[%d;%dH", l.ruleY+1, l.inner.X+1)
-	buf.WriteString("\x1b[0m")
-	buf.WriteString(th.Palette.RailBG.BG())
-	buf.WriteString(th.Palette.RailDim.FG())
-	buf.WriteString(strings.Repeat(th.Glyphs.BorderHorizontal, l.inner.W))
-	buf.WriteString("\x1b[0m")
-}
-
-// paintSwitcherRow paints one pane row: the jump key, project, agent label, git
-// state, status, age and title, each elided to its column. The selected row
-// wears the focus ground across the whole table.
-func paintSwitcherRow(buf *bytes.Buffer, th theme.Theme, l switcherLayout, cols [7]int, p wire.AllPane, jump int, selected, ask bool, set theme.GlyphSet, now int64, y int) {
-	ground := th.Palette.RailBG
-	if selected {
-		ground = th.Palette.RailFocusBG
-	}
-	cellsOf := switcherRowCells(th, set, p, ask, jump, now)
-	fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, l.inner.X+1)
-	buf.WriteString("\x1b[0m")
-	buf.WriteString(ground.BG())
-	used := 0
-	for i := 0; i < len(cols); i++ {
-		if i > 0 {
-			buf.WriteString(" ")
-			used++
-		}
-		runs := switcherFit(th, cellsOf[i], cols[i])
-		writeSwitcherRuns(buf, runs, ground, selected)
-		used += segment.SegCells(runs)
-		if n := cols[i] - segment.SegCells(runs); n > 0 {
-			buf.WriteString(strings.Repeat(" ", n))
-			used += n
-		}
-	}
-	if n := l.listW - used; n > 0 {
-		buf.WriteString(strings.Repeat(" ", n))
-	}
-	buf.WriteString("\x1b[0m")
-}
-
-// switcherRowCells composes the seven column runs of one pane row. A pane with
-// an open question leads its agent cell with the ask mark, the same mark the
-// rail paints, so the question never hides the pane's name.
-func switcherRowCells(th theme.Theme, set theme.GlyphSet, p wire.AllPane, ask bool, jump int, now int64) [7][]segment.Seg {
-	pal := th.Palette
-	var out [7][]segment.Seg
-	jumpText := ""
-	if jump >= 1 && jump <= 9 {
-		jumpText = strconv.Itoa(jump)
-	}
-	out[0] = []segment.Seg{{Text: jumpText, FG: pal.RailDim}}
-	project, projectFG := "-", pal.RailDim
-	if p.Project != "" {
-		// The same pinned slot the rail paints, the hash when the snapshot
-		// predates the field. RailAccentColour guards a slot outside the
-		// theme instead of indexing past the accents.
-		slot := rail.RailAccentSlot(p.Project)
-		if p.ProjectAccentSet {
-			slot = p.ProjectAccent
-		}
-		project, projectFG = p.Project, rail.RailAccentColour(th, slot)
-	}
-	out[1] = []segment.Seg{{Text: project, FG: projectFG}}
-	out[2] = []segment.Seg{{Text: paneLabel(p), FG: pal.RailText}}
-	if ask {
-		out[2] = append([]segment.Seg{{Text: "? ", FG: pal.BarAccent, Bold: true}}, out[2]...)
-	}
-	out[3] = paneGit(th, p)
-	state := paneState(p)
-	style := rail.StateStyle(th, state).For(set)
-	out[4] = []segment.Seg{{Text: style.Glyph + " " + state, FG: style.Colour}}
-	out[5] = []segment.Seg{{Text: switcherClock(p.StatusChangedAt, now), FG: pal.RailDim}}
-	out[6] = []segment.Seg{{Text: p.Title, FG: pal.RailDim}}
-	return out
-}
-
-// paneGit is the git cell: the lines the tree gains and loses, "clean" when it
-// has none, and a dash outside a repository.
-func paneGit(th theme.Theme, p wire.AllPane) []segment.Seg {
-	pal := th.Palette
-	if !p.InRepo {
-		return []segment.Seg{{Text: "-", FG: pal.RailDim}}
-	}
-	var out []segment.Seg
-	if p.Added != 0 {
-		out = append(out, segment.Seg{Text: "+" + strconv.Itoa(p.Added), FG: pal.RailDiffAdd})
-	}
-	if p.Deleted != 0 {
-		if len(out) > 0 {
-			out = append(out, segment.Seg{Text: " ", FG: pal.RailDim})
-		}
-		out = append(out, segment.Seg{Text: "-" + strconv.Itoa(p.Deleted), FG: pal.RailDiffDel})
-	}
-	if len(out) == 0 {
-		return []segment.Seg{{Text: "clean", FG: pal.RailDim}}
-	}
-	return out
-}
-
-// switcherFit cuts a column's runs to its width, with the elision mark only
-// when they do not fit.
-func switcherFit(th theme.Theme, runs []segment.Seg, w int) []segment.Seg {
-	if segment.SegCells(runs) <= w {
-		return runs
-	}
-	return segment.ElideSegs(th, runs, w)
-}
-
-// writeSwitcherRuns paints a row's runs on its ground, in the row's weight.
-func writeSwitcherRuns(buf *bytes.Buffer, runs []segment.Seg, ground theme.RGB, bold bool) {
-	for _, seg := range runs {
-		seg.BG = ground
-		seg.Bold = seg.Bold || bold
-		segment.Write(buf, seg)
-	}
-}
-
-// paintSwitcherBlankRow paints one table row on the rail ground.
-func paintSwitcherBlankRow(buf *bytes.Buffer, th theme.Theme, y, x, w int) {
-	if w <= 0 {
-		return
-	}
-	fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, x+1)
-	buf.WriteString("\x1b[0m")
-	buf.WriteString(th.Palette.RailBG.BG())
-	buf.WriteString(strings.Repeat(" ", w))
-	buf.WriteString("\x1b[0m")
-}
-
-// paintRuleCell paints one cell of the vertical rule between the table and the
-// preview.
-func paintRuleCell(buf *bytes.Buffer, th theme.Theme, x, y int) {
-	fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, x+1)
-	buf.WriteString("\x1b[0m")
-	buf.WriteString(th.Palette.RailBG.BG())
-	buf.WriteString(th.Palette.RailDim.FG())
-	buf.WriteString(th.Glyphs.BorderVertical)
-	buf.WriteString("\x1b[0m")
 }
 
 // switcherHints is the footer's key hints in the order they are worth cells,
@@ -677,24 +218,25 @@ func jumpSpan(km *keymap.Config) string {
 // row on the rail background, the hints on the left and the ordering with the
 // preview's share pinned at the right edge. The row carries no band; the caps
 // are the only filled cells.
-func paintSwitcherFoot(buf *bytes.Buffer, th theme.Theme, s *Switcher, l switcherLayout, km *keymap.Config) {
+func paintSwitcherFoot(in DrawInput, l switcherLayout) {
 	if l.footY <= l.queryY || !l.hasRow(l.footY) || l.inner.W <= 0 {
 		return
 	}
-	bar := hintbar.Bar{Hints: switcherHints(km)}
-	if right := s.mode.String(); right != "" || s.PreviewOn() {
-		if s.PreviewOn() {
-			right += " " + strconv.Itoa(s.ratio) + "%"
+	pal := in.Theme.Palette
+	bar := hintbar.Bar{Hints: switcherHints(in.Keys)}
+	if right := in.Sw.mode.String(); right != "" || in.Sw.PreviewOn() {
+		if in.Sw.PreviewOn() {
+			right += " " + strconv.Itoa(in.Sw.ratio) + "%"
 		}
-		bar.Right = []segment.Seg{{Text: right, FG: th.Palette.RailDim, BG: th.Palette.RailBG}}
+		bar.Right = []segment.Seg{{Text: right, FG: pal.RailDim, BG: pal.RailBG}}
 	}
-	fmt.Fprintf(buf, "\x1b[%d;%dH", l.footY+1, l.inner.X+1)
-	buf.WriteString("\x1b[0m")
-	buf.WriteString(th.Palette.RailBG.BG())
-	for _, seg := range bar.Segments(l.inner.W, th) {
-		segment.Write(buf, seg)
+	fmt.Fprintf(in.Buf, "\x1b[%d;%dH", l.footY+1, l.inner.X+1)
+	in.Buf.WriteString("\x1b[0m")
+	in.Buf.WriteString(pal.RailBG.BG())
+	for _, seg := range bar.Segments(l.inner.W, in.Theme) {
+		segment.Write(in.Buf, seg)
 	}
-	buf.WriteString("\x1b[0m")
+	in.Buf.WriteString("\x1b[0m")
 }
 
 // previewRow0 is the first content row to paint for a band of h rows over n rows
@@ -721,13 +263,13 @@ func (s *Switcher) previewRow0(n, h int) int {
 // aligned and scrolled by the model's offset. A pane with a live terminal paints
 // from it; otherwise the lines of the model's read reply are used. No data at
 // all leaves the band blank.
-func paintSwitcherPreview(buf *bytes.Buffer, th theme.Theme, s *Switcher, vts map[string]*vt.Term, band layout.Rect, paint PanePainter) {
+func paintSwitcherPreview(in DrawInput, band layout.Rect) {
 	if band.W <= 0 || band.H <= 0 {
 		return
 	}
 	var term *vt.Term
-	if id := s.Target(); id != "" {
-		term = vts[id]
+	if id := in.Sw.Target(); id != "" {
+		term = in.Terms[id]
 	}
 	if term != nil {
 		_, n := term.Grid().Size()
@@ -735,46 +277,47 @@ func paintSwitcherPreview(buf *bytes.Buffer, th theme.Theme, s *Switcher, vts ma
 		if n < h {
 			h = n
 		}
-		row0 := s.previewRow0(n, h)
+		row0 := in.Sw.previewRow0(n, h)
 		start := band.Y + band.H - h
-		paintBlankRows(buf, th, band, band.Y, start)
-		if h > 0 && paint != nil {
-			paint(buf, term, layout.Rect{X: band.X, Y: start, W: band.W, H: h}, row0)
+		paintBlankRows(in, band, band.Y, start)
+		if h > 0 && in.Paint != nil {
+			in.Paint(in.Buf, term, layout.Rect{X: band.X, Y: start, W: band.W, H: h}, row0)
 		}
 		return
 	}
-	n := len(s.lines)
+	n := len(in.Sw.lines)
 	h := band.H
 	if n < h {
 		h = n
 	}
-	row0 := s.previewRow0(n, h)
+	row0 := in.Sw.previewRow0(n, h)
 	start := band.Y + band.H - h
-	paintBlankRows(buf, th, band, band.Y, start)
+	paintBlankRows(in, band, band.Y, start)
 	for i := 0; i < h; i++ {
-		fmt.Fprintf(buf, "\x1b[%d;%dH", start+i+1, band.X+1)
-		buf.WriteString("\x1b[0m")
-		buf.WriteString(th.Palette.RailBG.BG())
-		buf.WriteString(th.Palette.RailText.FG())
-		text := cells.Clip(s.lines[row0+i], band.W)
-		buf.WriteString(text)
+		fmt.Fprintf(in.Buf, "\x1b[%d;%dH", start+i+1, band.X+1)
+		in.Buf.WriteString("\x1b[0m")
+		in.Buf.WriteString(in.Theme.Palette.RailBG.BG())
+		in.Buf.WriteString(in.Theme.Palette.RailText.FG())
+		text := cells.Clip(in.Sw.lines[row0+i], band.W)
+		in.Buf.WriteString(text)
 		if n := band.W - cells.Cells(text); n > 0 {
-			buf.WriteString(strings.Repeat(" ", n))
+			in.Buf.WriteString(strings.Repeat(" ", n))
 		}
-		buf.WriteString("\x1b[0m")
+		in.Buf.WriteString("\x1b[0m")
 	}
 }
 
 // paintBlankRows paints the rows [from, to) of a band on the rail ground.
-func paintBlankRows(buf *bytes.Buffer, th theme.Theme, band layout.Rect, from, to int) {
+func paintBlankRows(in DrawInput, band layout.Rect, from, to int) {
+
 	for y := from; y < to; y++ {
 		if y < band.Y {
 			continue
 		}
-		fmt.Fprintf(buf, "\x1b[%d;%dH", y+1, band.X+1)
-		buf.WriteString("\x1b[0m")
-		buf.WriteString(th.Palette.RailBG.BG())
-		buf.WriteString(strings.Repeat(" ", band.W))
-		buf.WriteString("\x1b[0m")
+		fmt.Fprintf(in.Buf, "\x1b[%d;%dH", y+1, band.X+1)
+		in.Buf.WriteString("\x1b[0m")
+		in.Buf.WriteString(in.Theme.Palette.RailBG.BG())
+		in.Buf.WriteString(strings.Repeat(" ", band.W))
+		in.Buf.WriteString("\x1b[0m")
 	}
 }

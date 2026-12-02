@@ -44,7 +44,7 @@ var switcherSizes = [][2]int{
 func drawFloat(t *testing.T, s *Switcher, snap *wire.Snapshot, vts map[string]*vt.Term) (string, int, int, *vt.Term) {
 	t.Helper()
 	var b bytes.Buffer
-	cx, cy := DrawSwitcher(&b, theme.DefaultTheme(), s, snap, vts, testPanePainter, theme.GlyphASCII, keymap.LoadDefault())
+	cx, cy := DrawSwitcher(DrawInput{Buf: &b, Theme: theme.DefaultTheme(), Sw: s, Snap: snap, Terms: vts, Paint: testPanePainter, Glyphs: theme.GlyphASCII, Keys: keymap.LoadDefault()})
 	screen := vt.NewTerm(snap.Cols, snap.Rows)
 	screen.Write(b.Bytes())
 	screen.Flush()
@@ -535,7 +535,7 @@ func TestSwitcherDrawNoPreviewData(t *testing.T) {
 	}
 	screen := vt.NewTerm(snap.Cols, snap.Rows)
 	var b bytes.Buffer
-	DrawSwitcher(&b, theme.DefaultTheme(), s, snap, nil, testPanePainter, theme.GlyphASCII, keymap.LoadDefault())
+	DrawSwitcher(DrawInput{Buf: &b, Theme: theme.DefaultTheme(), Sw: s, Snap: snap, Paint: testPanePainter, Glyphs: theme.GlyphASCII, Keys: keymap.LoadDefault()})
 	screen.Write(b.Bytes())
 	screen.Flush()
 	if c := switcherCell(screen, l.prevX, l.bodyY+l.bodyH-1); c == " " || c == "" {
@@ -543,7 +543,7 @@ func TestSwitcherDrawNoPreviewData(t *testing.T) {
 	}
 	b.Reset()
 	s.SetPreview(2, "w1p1")
-	DrawSwitcher(&b, theme.DefaultTheme(), s, snap, nil, testPanePainter, theme.GlyphASCII, keymap.LoadDefault())
+	DrawSwitcher(DrawInput{Buf: &b, Theme: theme.DefaultTheme(), Sw: s, Snap: snap, Paint: testPanePainter, Glyphs: theme.GlyphASCII, Keys: keymap.LoadDefault()})
 	screen.Write(b.Bytes())
 	screen.Flush()
 	for y := l.bodyY; y < l.bodyY+l.bodyH; y++ {
@@ -946,7 +946,7 @@ func TestSwitcherDrawPeekDownScroll(t *testing.T) {
 		t.Helper()
 		screen := vt.NewTerm(snap.Cols, snap.Rows)
 		var b bytes.Buffer
-		DrawSwitcher(&b, theme.DefaultTheme(), s, snap, nil, testPanePainter, theme.GlyphASCII, keymap.LoadDefault())
+		DrawSwitcher(DrawInput{Buf: &b, Theme: theme.DefaultTheme(), Sw: s, Snap: snap, Paint: testPanePainter, Glyphs: theme.GlyphASCII, Keys: keymap.LoadDefault()})
 		screen.Write(b.Bytes())
 		screen.Flush()
 		if got := switcherText(screen, l.inner.X, l.prevY, l.inner.W); got != first {
