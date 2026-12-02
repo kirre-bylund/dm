@@ -114,6 +114,13 @@ func RunFleet(ctx context.Context, o FleetOptionsVM) int {
 	m := newFleetViewModel(o.Interval, o.Backend)
 	m.session = o.Session
 	m.width, m.height = o.Width, o.Height
+	if !o.Once && !o.AsJSON && IsTerminal(o.Out) {
+		// A live view paints the frame it can build with no I/O and asks the
+		// loop for the scan: the worktree list costs the second frame, not the
+		// first. A pipe, --json and --once want the finished answer, so they
+		// take the synchronous path below.
+		return runLive(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &fleetLive{m: m})
+	}
 	model := plan.BuildFleetModel(ctx, plan.FleetOptions{Cache: m.cache})
 	if o.AsJSON {
 		enc := json.NewEncoder(o.Out)
@@ -124,18 +131,15 @@ func RunFleet(ctx context.Context, o FleetOptionsVM) int {
 		}
 		return 0
 	}
-	if o.Once || !IsTerminal(o.Out) {
-		m.model = model
-		m.modelAt = time.Now()
-		keep := fleetFirstKey(model, m.expanded)
-		m.rebuildOrder(keep)
-		m.preview, m.previewFor, m.previewHeader, m.previewErr = fleetPreview(ctx, o.Session, o.Backend, model, keep)
-		// A frame with no terminal is text: the one-shot frame has always been
-		// plain, so the painted runs are read back as text.
-		fmt.Fprint(o.Out, stripStyles(m.View()))
-		return 0
-	}
-	return runLive(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &fleetLive{m: m})
+	m.model = model
+	m.modelAt = time.Now()
+	keep := fleetFirstKey(model, m.expanded)
+	m.rebuildOrder(keep)
+	m.preview, m.previewFor, m.previewHeader, m.previewErr = fleetPreview(ctx, o.Session, o.Backend, model, keep)
+	// A frame with no terminal is text: the one-shot frame has always been
+	// plain, so the painted runs are read back as text.
+	fmt.Fprint(o.Out, stripStyles(m.View()))
+	return 0
 }
 
 // Frame renders one frame of the plan view at the given size: the table the
@@ -156,6 +160,11 @@ func Frame(planPath, statePath string, width, height int) string {
 type live interface {
 	resize(cols, rows int)
 	key(k Key) []loopCmd
+	// start is the work the view wants before its first frame. A view that can
+	// draw without I/O asks for its load here, so the scan costs a later frame
+	// and never the first. A view opened with its answer already read asks for
+	// nothing.
+	start() []loopCmd
 	tick() []loopCmd
 	apply(msg any)
 	paint(w io.Writer) error
@@ -190,6 +199,10 @@ func (p *planLive) key(k Key) []loopCmd {
 	return nil
 }
 
+// start asks for nothing: the plan view is opened with its snapshot already
+// read, so its first frame is already the answer.
+func (p *planLive) start() []loopCmd { return nil }
+
 func (p *planLive) tick() []loopCmd {
 	run := p.m
 	return []loopCmd{{read: func() any { return run.reload() }}}
@@ -215,6 +228,13 @@ func (f *fleetLive) resize(cols, rows int) {
 }
 
 func (f *fleetLive) key(k Key) []loopCmd { return fleetCmds(f.m.key(k)) }
+
+// start asks for the scan and marks the view loading, so the loop paints the
+// empty fleet at once and the answer lands as the next frame.
+func (f *fleetLive) start() []loopCmd {
+	f.m.loading = true
+	return fleetCmds([]fleetCmd{f.m.refresh()})
+}
 
 func (f *fleetLive) tick() []loopCmd {
 	next, cmds := f.m.onTick()
@@ -326,6 +346,12 @@ func runLive(ctx context.Context, in *os.File, out, errOut io.Writer, interval t
 		}
 	}
 
+	// The view's own start work, then the first frame: a slow read is one frame
+	// behind the operator instead of one frame in front of them.
+	run(view.start())
+	if quit {
+		return liveExit(failed, errOut)
+	}
 	if !paint() {
 		return 0
 	}

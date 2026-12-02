@@ -128,6 +128,9 @@ type fleetViewModel struct {
 	model  plan.FleetModel
 	err    error
 	notice string
+	// loading is set while the scan that fills model is in flight: the frame
+	// says so in one line rather than claiming an empty fleet.
+	loading bool
 	// modelAt is when the shown snapshot was built. It is the only clock the
 	// view holds, and the honest age of every fact the model carries.
 	modelAt time.Time
@@ -208,6 +211,7 @@ func (m fleetViewModel) update(msg any) (fleetViewModel, []fleetCmd) {
 		return m.update(msg.msg)
 
 	case fleetMsg:
+		m.loading = false
 		m.model = msg.model
 		if msg.keep == "" {
 			msg.keep = fleetFirstKey(msg.model, m.expanded)
@@ -1037,6 +1041,11 @@ func fleetPR(pr *plan.FleetPR) string {
 // failed feeds no column, so the header must say which one and why. The age is
 // the snapshot's: it is the only clock the view holds.
 func fleetSourceLine(model plan.FleetModel, at time.Time) string {
+	if at.IsZero() {
+		// No scan has landed: the empty model's sources say nothing about the
+		// tools, so the row claims nothing rather than calling them dead.
+		return "sources  not read yet"
+	}
 	parts := []string{
 		fleetSourceState("wt", model.Sources.Worktrunk, fmt.Sprintf("cached up to %s", plan.FleetWTCacheTTL)),
 		fleetSourceState("hunk", model.Sources.Hunk, ""),
@@ -1363,6 +1372,11 @@ func (m fleetViewModel) rowLine(it fleetItem, mt fleetMetrics, width int, select
 }
 
 func (m fleetViewModel) listLines(width int) ([][]segment.Seg, int) {
+	if m.loading {
+		// One line, the way the plan pane names its own load: an empty table
+		// must not read as an empty fleet.
+		return [][]segment.Seg{{fleetDim(plan.Truncate("loading the fleet …", max(1, width)))}}, 0
+	}
 	items := m.items()
 	if len(items) == 0 {
 		return [][]segment.Seg{{fleetDim("no encounters under .dungeon")}}, 0

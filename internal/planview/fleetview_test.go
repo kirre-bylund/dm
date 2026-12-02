@@ -1,13 +1,16 @@
 package planview
 
 import (
+	"context"
 	"dm/internal/cells"
 	"dm/internal/plan"
 	"dm/internal/theme"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -610,4 +613,92 @@ func sgrCodes(s string) []string {
 		i += j + k + 1
 	}
 	return out
+}
+
+// A fleet scan that blocks must not hold the first frame. The loop paints the
+// frame the model can build with no I/O, names the load in one line, and paints
+// the answer when the scan returns.
+func TestFleetPaintsBeforeTheScanReturns(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	dir := filepath.Join(root, ".dungeon", "alpha")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const scanPlan = `encounter: alpha
+repo: /repo/alpha
+minions:
+  - {id: w1, role: worker, worktree: w1}
+units:
+  - {id: model, minion: w1, paths: [a/**], goal: build it}
+`
+	planPath := filepath.Join(dir, "plan.yaml")
+	if err := os.WriteFile(planPath, []byte(scanPlan), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.SaveState(plan.StatePath(planPath), plan.State{
+		Encounter: "alpha",
+		Units:     map[string]plan.UnitState{"model": {Status: "working", At: plan.Now()}},
+		Minions:   map[string]plan.MinionState{"w1": {Status: "spawned", Pane: "%1", At: plan.Now()}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, tty := openPTY(t)
+
+	// The scan blocks until the test releases it: the worktrunk list is the
+	// expensive call, so that is what a slow repo holds.
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("no %s here", name)
+	}
+
+	m := newFleetViewModel(time.Second, "")
+	m.run = run
+	out := &sink{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() { done <- runLive(ctx, tty, out, io.Discard, time.Hour, &fleetLive{m: m}) }()
+	defer func() {
+		cancel()
+		unblock()
+		<-done
+	}()
+
+	// Frame one is painted while the scan is still blocked, and it says so.
+	out.waitFor(t, "loading the fleet")
+	<-started
+	if got := len(frames(out.String())); got != 1 {
+		t.Fatalf("the loop painted %d frames before the scan returned, want 1", got)
+	}
+	first := stripStyles(frames(out.String())[0])
+	if strings.Contains(first, "no encounters") {
+		t.Fatalf("the first frame claims an empty fleet:\n%s", first)
+	}
+	if strings.Contains(first, "unavailable") {
+		t.Fatalf("the first frame calls the sources dead before the scan:\n%s", first)
+	}
+
+	// The answer is the next frame, and the loading line goes with it.
+	unblock()
+	out.waitFrames(t, 2)
+	second := stripStyles(frames(out.String())[1])
+	if strings.Contains(second, "loading the fleet") {
+		t.Fatalf("the scan landed but the view still says it is loading:\n%s", second)
+	}
+	if !strings.Contains(second, "model") {
+		t.Fatalf("the second frame does not carry the scanned fleet:\n%s", second)
+	}
 }
