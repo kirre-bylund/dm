@@ -125,7 +125,7 @@ A wait has two shapes:
 
 `boxSub` delivers the stream into the per-client queue
 (`internal/server/server_box.go#server.boxSub`,
-`internal/server/server_core.go#client.deliver`). A full queue rolls the cursor
+`internal/server/server_client.go#client.deliver`). A full queue rolls the cursor
 back and ends the stream with `errBoxGone`, so a reconnect resumes at that entry
 (`internal/server/server_box.go#errBoxGone`). The cursor advances over every
 entry it scans, the state-skipped ones included. A gap in the log is reported
@@ -174,7 +174,7 @@ Three pre-checks stand in front of a popup:
 A bare `notify/` names no pane, so the suppression check never silences it. The
 pane connection reader `watchConn` applies the transition pre-check before it
 posts, so a program that reports `blocked` every second posts once
-(`internal/server/server_core.go#server.watchConn`). A repeat is not a change.
+(`internal/server/server_watch.go#server.watchConn`). A repeat is not a change.
 
 `notify.SystemNotify` runs `notify-send` (`internal/notify/notify.go#SystemNotify`).
 A host with no `notify-send` logs the failure and keeps the entry. The phone
@@ -196,13 +196,13 @@ is `key=value` pairs separated by `:`, so `app` is the reporting program's name.
 list.
 
 `osc.Filter.Feed` sits in the pane daemon's read loop
-(`internal/osc/osc.go#Filter.Feed`, `internal/pane/pane.go#paneProc.readLoop`).
+(`internal/osc/osc.go#Filter.Feed`, `internal/pane/stream.go#paneProc.readLoop`).
 The filter holds a partial sequence between reads and passes every other byte
 through. `handleOSC` matches `oscPrefix` and calls `Status`
 (`internal/osc/osc.go#Filter.handleOSC`, `internal/osc/osc.go#oscPrefix`).
 
 A program usually probes first with `ESC ] 7501 ; ? ST`, and the pane answers
-with its current status (`internal/pane/pane.go#paneProc.replyQuery`). A
+with its current status (`internal/pane/status.go#paneProc.replyQuery`). A
 conforming program then switches reporting on.
 
 `osc.ParseStatus` accepts the keyed form, the JSON form and a bare state word
@@ -248,16 +248,16 @@ owns how a value is registered.
 
 `paneConn` is the server's record of the connection to that daemon.
 `pushSnapshot` broadcasts the snapshot, the whole layout, focus and pane list a
-client draws from (`internal/server/server_view.go#server.pushSnapshot`).
+client draws from (`internal/server/server_frame.go#server.pushSnapshot`).
 `RailGlyph` reads one glyph and one colour per state from `theme.States`
-(`internal/rail/rail.go#RailGlyph`, `internal/theme/theme.go#Theme.States`). A
+(`internal/rail/rail_glyph.go#RailGlyph`, `internal/theme/theme.go#Theme.States`). A
 `states` block in the theme file overrides them
 (`internal/theme/theme.go#LoadThemeFile`).
 
 ## Sidebar marks
 
 A pane row is four cells of indent, one cell of agent mark, a space and the
-pane's name (`internal/rail/rail.go#RailRow`). The state glyph sits in the
+pane's name (`internal/rail/rail_row.go#RailRow`). The state glyph sits in the
 sidebar's last content cell. The agent mark takes an indent cell rather
 than a column of its own. The name still starts at column 7, and the row costs
 no extra width. A shell leaves that cell blank, because a shell is not an
@@ -265,7 +265,7 @@ agent. A project, workspace or window row carries the worst state of its
 members in that same cell. A pane that never reported and a pane whose state is
 unknown leave the cell blank.
 
-`RailMark` draws the agent mark (`internal/rail/rail.go#RailMark`). It is an
+`RailMark` draws the agent mark (`internal/rail/rail_glyph.go#RailMark`). It is an
 agent icon, the bar glyph an agent gets on a plain terminal, or a shell icon for
 a pane with no agent. Every state has a Nerd Font form except
 `shell`, the state of a pane that runs a shell with no agent to report.

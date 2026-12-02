@@ -90,14 +90,14 @@ server subtracts the sidebar from the left before the first pane box. The
 client paints those columns with the project, workspace, window and pane rows.
 
 The status bar holds the last row, and the control row holds the one above it.
-Item rows draw in rows 0 to `Rows-3` (`internal/rail/rail.go#DrawRail`). One
-page of items is `Rows-2` rows high (`internal/rail/rail.go#ClampOffset`). The
+Item rows draw in rows 0 to `Rows-3` (`internal/rail/rail_draw.go#DrawRail`). One
+page of items is `Rows-2` rows high (`internal/rail/rail_draw.go#ClampOffset`). The
 drag strip is the sidebar's last column above the control row.
 
 A press on the drag strip starts a drag
-(`internal/client/client_input.go#railGripAt`). The drag runs from 6 columns up
+(`internal/client/client_input_rail.go#railGripAt`). The drag runs from 6 columns up
 to `MaxRail`, and a width the drag already asked for is not sent again
-(`internal/client/client_input.go#tui.railDragTo`). A press that never moved
+(`internal/client/client_input_rail.go#tui.railDragTo`). A press that never moved
 sends nothing. Hiding the sidebar belongs to the key `prefix b`, not to a drag.
 
 ## The reserved rows
@@ -110,7 +110,7 @@ empty tab bar rect.
 A tab is its label plus one padding cell on each side. Its width is clamped
 between `tab-min-width` and `tab-max-width`, and never under 3 cells
 (`internal/client/render_tabbar.go#tabCells`,
-`internal/keymap/config_model.go#Config.TabMaxWidth`). The two bounds default to
+`internal/keymap/config_access.go#Config.TabMaxWidth`). The two bounds default to
 8 and 20 cells. Tabs run left to right, and a tab that does not fit is dropped.
 
 The status bar holds the last row and writes at most `cols` cells
@@ -132,11 +132,11 @@ cells. A pane box under 3 cells keeps its size, and one too small for its
 padding keeps the border and drops the padding.
 
 `pad` is the `padding` node of `config.kdl`, an integer of 0 to 4 that defaults
-to 0 (`internal/keymap/config_model.go#Config.Padding`).
+to 0 (`internal/keymap/config_access.go#Config.Padding`).
 
 A divider drag keeps each side at `5+2*pad` cells: two border cells, three
 content cells and the padding twice
-(`internal/server/server_mutate.go#server.resizeSplit`). A split too narrow for
+(`internal/server/server_mutate_tree.go#server.resizeSplit`). A split too narrow for
 two such pane boxes goes back to half and half.
 
 ## Cell counts
@@ -163,7 +163,7 @@ panes is `{89, 1, 2, 22}` (`internal/layout/layout.go#PadRect`).
 one rect per pane (`internal/server/server_view.go#server.paneRectsLocked`).
 `syncSizes` pushes each pane's width and height into its pane daemon, which
 applies them to the pty and the terminal grid
-(`internal/server/server_view.go#server.syncSizes`). The snapshot carries one
+(`internal/server/server_frame.go#server.syncSizes`). The snapshot carries one
 rect per pane to the client (`internal/wire/wire.go#Snapshot`,
 `internal/wire/wire.go#PaneInfo`).
 
@@ -185,11 +185,11 @@ The layout palette draws its preview from the same `ApplyPreset` output, so a
 preset cannot look one way in the panel and another on the screen
 (`internal/client/layout_switcher.go#paintLayoutPreview`).
 `selectLayout` applies one and stores it in `Window.Layout`, the window's preset
-name (`internal/server/server_mutate.go#server.selectLayout`). A window with
+name (`internal/server/server_mutate_tree.go#server.selectLayout`). A window with
 fewer than two panes refuses.
 
 For `select-layout`, the value `next` walks `presetOrder` and wraps to the first
-name when none is stored (`internal/server/server_mutate.go#presetOrder`). A
+name when none is stored (`internal/server/server_mutate_tree.go#presetOrder`). A
 split, close, swap or move empties `Window.Layout`, so `next` starts over. A
 preset rebuild stores its own name, and a divider resize keeps it.
 
@@ -220,7 +220,7 @@ it. So does every key, in tree order, the target included
 (`internal/layout/layout.go#Swap`). Every rect keeps its shape, so the focused
 pane keeps its id, its focus and the other rect. `swap-panes` also takes a
 direction, and then swaps with the pane `focus-dir` would reach
-(`internal/server/server_mutate.go#server.swapByDir`).
+(`internal/server/server_mutate_tree.go#server.swapByDir`).
 
 `Move` prunes the leaf, then splits the pane named by `target` with the moved
 pane as the new sibling at half the space
@@ -252,9 +252,9 @@ That file is `<state>/sessions/<session>/state.json`, with `<state>` at
 (`internal/paths/paths.go#StatePathAt`).
 
 A start reads the file, then adopts the panes whose socket answers
-(`internal/server/server_core.go#Run`). A pane that does not answer starts again
+(`internal/server/server_run.go#Run`). A pane that does not answer starts again
 with the same id, argv and name
-(`internal/server/server_core.go#server.ensurePane`). A window with no tree gets
+(`internal/server/server_pane.go#server.ensurePane`). A window with no tree gets
 a fresh pane and the focus.
 
 A pane that exits is pruned. The focus moves to the pane at the same index in
@@ -289,7 +289,7 @@ inset one cell. Its border then lands on the pane's own frame
 
 A new preset needs a `case` in `ApplyPreset` and a builder beside `presetMain`
 (`internal/layout/layout.go`). It also needs the name in `presetOrder`
-(`internal/server/server_mutate.go#presetOrder`). The palette needs a row in
+(`internal/server/server_mutate_tree.go#presetOrder`). The palette needs a row in
 `layoutPresetNames`, `layoutRowCount` and `layoutCustomRow`
 (`internal/client/layout_switcher.go`), and the `layout` flag text needs the
 name (`internal/clidoc/man.go`).

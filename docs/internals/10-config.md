@@ -19,7 +19,7 @@ flowchart TD
   B --> C["transport.RPC (internal/transport/transport.go#RPC)"]
   C --> D["server.handleReq (internal/server/server_rpc.go#server.handleReq)"]
   D --> E["wire.Msg reply"]
-  E --> F["printRPC (internal/cli/cli.go#printRPC) or run&lt;Verb&gt;"]
+  E --> F["printRPC (internal/cli/cli_secret.go#printRPC) or run&lt;Verb&gt;"]
 ```
 
 `internal/wire` is the socket contract: one `Msg` envelope
@@ -111,7 +111,7 @@ Do these in order. The row and the flag plumbing must agree, or the tests fail.
    `group`.
 4. Add a `case "<verb>":` in `Run` (`internal/cli/cli.go#Run`): `newFlagsAt`,
    `c.parse`, `c.extraArg`, then `run<Verb>(c)` or `transport.RPC`.
-5. Print the answer: `printRPC` (`internal/cli/cli.go#printRPC`) for JSON, or a
+5. Print the answer: `printRPC` (`internal/cli/cli_secret.go#printRPC`) for JSON, or a
    `run<Verb>` helper.
 6. Add the flag tests: `fieldFlag`
    (`internal/cli/verb_flags_test.go#fieldFlag`), `flagDefaults`
@@ -119,9 +119,9 @@ Do these in order. The row and the flag plumbing must agree, or the tests fail.
    (`internal/cli/verb_flags_test.go#TestEveryVerbReadsOnlyDeclaredFlags`). The
    alias map links a `Run` label to its table row.
 7. A subverb is a row whose name has a space. Add its case to the group verb's
-   dispatcher: `runBox` for `msg` (`internal/cli/cli.go#runBox`), `runSecret` for
-   `secret` (`internal/cli/cli.go#runSecret`), `runPlugin` for `plugin`
-   (`internal/cli/cli.go#runPlugin`).
+   dispatcher: `runBox` for `msg` (`internal/cli/cli_box.go#runBox`), `runSecret` for
+   `secret` (`internal/cli/cli_secret.go#runSecret`), `runPlugin` for `plugin`
+   (`internal/cli/cli_box.go#runPlugin`).
 8. For a new action, change `wire.Msg` (`internal/wire/wire.go#Msg`),
    `handleReq` (`internal/server/server_rpc.go#server.handleReq`) and
    `s.mutation` (`internal/server/server_mutate.go#server.mutation`). Then add
@@ -130,7 +130,7 @@ Do these in order. The row and the flag plumbing must agree, or the tests fail.
    `llmsActionGroups` (`internal/clidoc/llms.go#llmsActionGroups`).
 9. For a new key, change `builtinActions`
    (`internal/keymap/actions.go#builtinActions`), `defaultConfigKDL`
-   (`internal/keymap/config_parse.go#defaultConfigKDL`) and
+   (`internal/keymap/default_config.go#defaultConfigKDL`) and
    `configdoc.ActionDesc` (`internal/configdoc/tables.go#ActionDesc`), which
    describes one action.
 10. Set `manDate` (`internal/clidoc/man.go#manDate`) to today. The man page
@@ -159,7 +159,7 @@ current mode, not as text (`internal/client/client_input.go#tui.processInput`).
 
 `defaultConfigPath` (`internal/keymap/config_load.go#defaultConfigPath`) picks
 the path. An attach writes the file when it is missing
-(`internal/client/client_model.go#attachConn`).
+(`internal/client/client_model_attach.go#attachConn`).
 
 A boolean node is the bare word: `web-auto true` turns the session daemon's web listener on, and any other value than KDL `true` or `false` is a load error with the line. Its neighbours `web-addr` and `web-token` only shape that listener, and their flat keys beside it mean neither value has a second home.
 
@@ -175,7 +175,7 @@ flowchart TD
   A["defaultConfigKDL: defaults in the binary"] --> B["config.kdl"]
   B --> C["kdl.Scan (internal/kdl/kdl.go#Scan)"]
   C --> D["parseConfig (internal/keymap/config_parse.go#parseConfig)"]
-  D --> E["checkActions (internal/keymap/config_parse.go#Config.checkActions): known actions only"]
+  D --> E["checkActions (internal/keymap/config_bindings.go#Config.checkActions): known actions only"]
   E --> F["mergeDefaults: fill gaps from the built-in keymap"]
   F --> G["applyTheme: themes/&lt;name&gt;.kdl over DefaultTheme()"]
   G --> H["*keymap.Config"]
@@ -192,7 +192,7 @@ The file is a patch, not a replacement: every node and theme key is optional. A
 `keymap` block names one mode and may repeat. An action the file leaves out
 takes its built-in key when that key is free. `mergeDefaults` drops a default
 whose key is bound, and one that is the prefix in `main`
-(`internal/keymap/config_parse.go#mergeDefaults`). `"none"` unbinds one action,
+(`internal/keymap/config_bindings.go#mergeDefaults`). `"none"` unbinds one action,
 and a duplicate action in one mode is an error.
 
 A broken file costs one toast. On a reload the client keeps the running keymap
@@ -219,22 +219,22 @@ place and drops the cached replay.
 A config holds the prefix key and one mode per name. A mode is one set of
 bindings, chosen by what has the keyboard. It carries an action-to-key-name map,
 the byte sequences that fire each action, and the actions the file unbound.
-`Match` (`internal/keymap/config_model.go#Config.Match`) gives a longer binding
+`Match` (`internal/keymap/config_keymap.go#Config.Match`) gives a longer binding
 priority, and reports `Partial` while the bytes so far begin a longer binding.
 
 Nine modes are configurable, in `keymapOrder`
-(`internal/keymap/config_model.go#keymapOrder`). Each name is followed by the
+(`internal/keymap/config_keymap.go#keymapOrder`). Each name is followed by the
 `Match` call that reads it.
 
 | mode | what has the keyboard | reader |
 | --- | --- | --- |
-| `main` | the panes | `internal/client/client_input.go#tui.armedKey` |
-| `menu` | the right-click menu | `internal/client/client_keys.go#tui.menuKey` |
-| `picker` | the session picker | `internal/client/client_keys.go#tui.pickerKey` |
+| `main` | the panes | `internal/client/client_input_key.go#tui.armedKey` |
+| `menu` | the right-click menu | `internal/client/client_keys_menu.go#tui.menuKey` |
+| `picker` | the session picker | `internal/client/client_keys_menu.go#tui.pickerKey` |
 | `switcher` | the dashboard | `internal/client/client_keys.go#tui.switcherKey` |
 | `layout` | the layout palette | `internal/client/layout_switcher.go#tui.layoutKey` |
-| `scroll` | scrollback | `internal/client/client_input.go#tui.scrollKey` |
-| `rename` | the rename prompt | `internal/client/client_input.go#tui.renameKey` |
+| `scroll` | scrollback | `internal/client/client_input_scroll.go#tui.scrollKey` |
+| `rename` | the rename prompt | `internal/client/client_input_prompt.go#tui.renameKey` |
 | `box` | the message log | `internal/client/client_floats.go#tui.boxKey` |
 | `help` | the keymap view | `internal/client/client_floats.go#tui.keymapKey` |
 
@@ -245,7 +245,7 @@ a key that names an unknown sequence, a duplicate action in one mode, and a
 so that binding would never fire unarmed. `send-prefix` is the one action that means the prefix bytes.
 
 A key name resolves through `KeySequences`
-(`internal/keymap/config_model.go#KeySequences`). One printable character is one
+(`internal/keymap/config_keys.go#KeySequences`). One printable character is one
 key. `ctrl+` takes one letter. The named sequences are `esc`, `enter`, `tab`,
 `space`, `backspace`, `up`, `down`, `left`, `right`, `pgup`, `pgdn`, `shift-tab`
 and `prefix`. A key with two terminal encodings binds both, which is why `enter`
@@ -256,17 +256,17 @@ A binding line in `main` may carry a help tag: `"zoom-pane" "z" help "Layout"`
 named section of the armed help box, and an untagged row keeps its built-in
 section. The five built-in names are Layout, Pane, Window, Session and Utility,
 and the client derives them from the action label
-(`internal/client/render_modal.go#helpCategory`). Any other name is a custom
+(`internal/client/render_modal_help.go#helpCategory`). Any other name is a custom
 section, and it takes the Utility colour
-(`internal/client/render_modal.go#helpSectionColor`). The tag moves a row the
+(`internal/client/render_modal_help.go#helpSectionColor`). The tag moves a row the
 help box already lists, and never adds one
-(`internal/keymap/config_model.go#Config.HelpEntries`).
+(`internal/keymap/config_help.go#Config.HelpEntries`).
 
 ## Commands and plugins
 
 A `command` block is a named shell text. `run` is required, one non-empty quoted
 string, and the name matches `[A-Za-z0-9_-]+` in at most 32 bytes
-(`internal/keymap/config_parse.go#checkCommandName`). Bind `command:<name>` in a
+(`internal/keymap/config_checks.go#checkCommandName`). Bind `command:<name>` in a
 keymap. The key opens a floating pane on the focused pane's folder and runs the
 text through `/bin/sh -c`
 (`internal/server/server_float.go#server.openFloat`).
@@ -274,12 +274,12 @@ text through `/bin/sh -c`
 Each of these is a config error that names its line: a duplicate command name, a
 second `run`, or a missing `run`. So is an unknown key inside the block, or a
 name that collides with a built-in action
-(`internal/keymap/config_parse.go#findCommands`). So is a binding to a
+(`internal/keymap/config_decls.go#findCommands`). So is a binding to a
 `command:<name>` the file does not define.
 
 A `plugin` block declares a program the server starts. Bind `plugin:<name>` to a
 key. [PLUGINS.md](../../PLUGINS.md) holds the contract, and a `DM_` name in a
-plugin's env is refused (`internal/keymap/config_parse.go#checkPluginEnv`).
+plugin's env is refused (`internal/keymap/config_checks.go#checkPluginEnv`).
 
 ## The theme file
 
@@ -302,7 +302,7 @@ built-in theme.
 
 An explicit theme glyph wins over the Nerd Font icon, and a state glyph replaces
 both forms. The agent and shell marks stay compiled in and are not themeable
-(`RailMark`, `internal/rail/rail.go#RailMark`).
+(`RailMark`, `internal/rail/rail_glyph.go#RailMark`).
 
 Colours are explicit RGB, so a theme may map an entry to a colour that fails
 contrast. The built-in palette passes WCAG AA, and `TestRailContrast`
