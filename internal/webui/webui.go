@@ -88,6 +88,12 @@ func Listen(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	cfg.Token = tok
+	// The surface is built before the bind, so an asset this build does not
+	// carry is an error the caller sees rather than a listener nobody closes.
+	handler, err := NewHandler(cfg)
+	if err != nil {
+		return nil, err
+	}
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return nil, err
@@ -97,7 +103,7 @@ func Listen(cfg Config) (*Server, error) {
 		ln:     ln,
 		reused: reused,
 		http: &http.Server{
-			Handler:           NewHandler(cfg),
+			Handler:           handler,
 			ReadHeaderTimeout: 10 * time.Second,
 		},
 	}, nil
@@ -272,14 +278,19 @@ type Handler struct {
 	icons iconCache
 }
 
-// NewHandler returns the authenticated surface for cfg.
-func NewHandler(cfg Config) http.Handler {
-	h := &Handler{cfg: cfg, fontVersion: fontVersion()}
+// NewHandler returns the authenticated surface for cfg. Every asset it serves
+// is embedded in the build, so a read that fails is an error the caller reports
+// in its own process: a library returns it rather than ending the goroutine.
+func NewHandler(cfg Config) (http.Handler, error) {
+	h := &Handler{cfg: cfg}
+	ver, err := fontVersion()
+	if err != nil {
+		return nil, err
+	}
+	h.fontVersion = ver
 	files, err := fs.Sub(staticFS, "static")
 	if err != nil {
-		// The embed is part of the build, so a broken subtree is a programming
-		// error, not a runtime condition.
-		panic("webui: " + err.Error())
+		return nil, fmt.Errorf("webui: %w", err)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.index)
@@ -294,8 +305,16 @@ func NewHandler(cfg Config) http.Handler {
 	// the header changed. The name is the whole cache story; the old paths stay
 	// for a page served before the change.
 	for _, name := range fontNames {
-		mux.Handle("GET /static/fonts/{version}/"+name, fontFile("static/fonts/"+name, fontCacheImmutable))
-		mux.Handle("GET /static/fonts/"+name, fontFile("static/fonts/"+name, fontCacheRevalidate))
+		pinned, err := fontFile("static/fonts/"+name, fontCacheImmutable)
+		if err != nil {
+			return nil, err
+		}
+		revalidate, err := fontFile("static/fonts/"+name, fontCacheRevalidate)
+		if err != nil {
+			return nil, err
+		}
+		mux.Handle("GET /static/fonts/{version}/"+name, pinned)
+		mux.Handle("GET /static/fonts/"+name, revalidate)
 	}
 	mux.HandleFunc("GET /api/fleet", h.fleet)
 	mux.HandleFunc("GET /api/text", h.text)
@@ -315,14 +334,22 @@ func NewHandler(cfg Config) http.Handler {
 	// The public assets sit outside the token: a manifest fetch can omit
 	// credentials, and none of them carries session data. Everything else keeps
 	// the token.
+	sw, err := embedFile("static/sw.js", "application/javascript; charset=utf-8")
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := embedFile("static/manifest.webmanifest", "application/manifest+json; charset=utf-8")
+	if err != nil {
+		return nil, err
+	}
 	root := http.NewServeMux()
-	root.Handle("GET /sw.js", embedFile("static/sw.js", "application/javascript; charset=utf-8"))
-	root.Handle("GET /manifest.webmanifest", embedFile("static/manifest.webmanifest", "application/manifest+json; charset=utf-8"))
+	root.Handle("GET /sw.js", sw)
+	root.Handle("GET /manifest.webmanifest", manifest)
 	root.Handle("GET /icon-192.png", h.icon(iconSmall))
 	root.Handle("GET /icon-512.png", h.icon(iconLarge))
 	root.Handle("GET /icon-180.png", h.icon(iconApple))
 	root.Handle("/", h.auth(mux))
-	return root
+	return root, nil
 }
 
 // fontNames are the faces a page asks for, in the order the page declares them.
@@ -336,11 +363,12 @@ const (
 )
 
 // fontFile serves one embedded web font under the cache policy its caller names.
-// It always carries the ETag, so even the revalidating path answers a 304.
-func fontFile(name, cacheControl string) http.Handler {
+// It always carries the ETag, so even the revalidating path answers a 304. A
+// face this build does not carry comes back as an error.
+func fontFile(name, cacheControl string) (http.Handler, error) {
 	b, err := fs.ReadFile(staticFS, name)
 	if err != nil {
-		panic("webui: " + err.Error())
+		return nil, fmt.Errorf("webui: %w", err)
 	}
 	sum := sha256.Sum256(b)
 	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
@@ -353,37 +381,38 @@ func fontFile(name, cacheControl string) http.Handler {
 		}
 		w.Header().Set("Content-Type", "font/woff2")
 		_, _ = w.Write(b)
-	})
+	}), nil
 }
 
 // fontVersion is a name for the built fonts, taken from their own bytes. The
 // page is served with it in the font URLs, so a rebuild changes the URL and no
-// cache anywhere can hand back the face the page no longer ships.
-func fontVersion() string {
+// cache anywhere can hand back the face the page no longer ships. A face this
+// build does not carry comes back as an error.
+func fontVersion() (string, error) {
 	sum := sha256.New()
 	for _, name := range fontNames {
 		b, err := fs.ReadFile(staticFS, "static/fonts/"+name)
 		if err != nil {
-			panic("webui: " + err.Error())
+			return "", fmt.Errorf("webui: %w", err)
 		}
 		sum.Write(b)
 	}
-	return hex.EncodeToString(sum.Sum(nil))[:12]
+	return hex.EncodeToString(sum.Sum(nil))[:12], nil
 }
 
 // embedFile serves one embedded file at a fixed path with the type it must
 // have. The cache is off, so an update reaches the phone on the next load. A
-// missing file is a build error, not a runtime condition.
-func embedFile(name, contentType string) http.Handler {
+// missing file is a build error, so it comes back as one.
+func embedFile(name, contentType string) (http.Handler, error) {
 	b, err := fs.ReadFile(staticFS, name)
 	if err != nil {
-		panic("webui: " + err.Error())
+		return nil, fmt.Errorf("webui: %w", err)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(b)
-	})
+	}), nil
 }
 
 // cookieDays is how long a paired device stays paired. It is the longest life

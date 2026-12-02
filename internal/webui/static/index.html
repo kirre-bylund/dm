@@ -1106,6 +1106,21 @@
     </div>
   </section>
 
+  <!-- The page is one script split into the files that hold it. The browser runs
+       them in this order, so a name declared in one is there for the next, and
+       the setup at the end of the last one runs once every name exists. -->
   <script src="/static/app.js"></script>
+  <script src="/static/app-panes.js"></script>
+  <script src="/static/app-needs.js"></script>
+  <script src="/static/app-sheet.js"></script>
+  <script src="/static/app-device.js"></script>
+  <script src="/static/app-pane.js"></script>
+  <script src="/static/app-screen.js"></script>
+  <script src="/static/app-transcript.js"></script>
+  <script src="/static/app-rows.js"></script>
+  <script src="/static/app-ask.js"></script>
+  <script src="/static/app-send.js"></script>
+  <script src="/static/app-pictures.js"></script>
+  <script src="/static/app-boot.js"></script>
 </body>
 </html>
