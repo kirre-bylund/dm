@@ -111,9 +111,11 @@ func TestProvision(t *testing.T) {
 	h := newProvisionHarness(t)
 	agent := filepath.Join(h.home, ".pi", "agent")
 	ext := filepath.Join(agent, "extensions", "dm-agent.ts")
+	watch := filepath.Join(agent, "extensions", "dungeon-watch.ts")
 	skill := filepath.Join(agent, "skills", "dm-fleet")
 	dungeon := filepath.Join(agent, "skills", "dungeon")
 	extSource := filepath.Join(h.root, "skills", "dm-agent", "dm-agent.ts")
+	watchSource := filepath.Join(h.root, "skills", "dungeon", "dungeon-watch.ts")
 	skillSource := filepath.Join(h.root, "skills", "dm-fleet")
 	dungeonSource := filepath.Join(h.root, "skills", "dungeon")
 
@@ -121,26 +123,31 @@ func TestProvision(t *testing.T) {
 	// changed, one line per target.
 	provisionLines(t, h.run("provision"),
 		"created\tdm-agent.ts\t"+ext,
+		"created\tdungeon-watch.ts\t"+watch,
 		"created\tdm-fleet\t"+skill,
 		"created\tdungeon\t"+dungeon,
 	)
 	provisionAssertLink(t, ext, extSource)
+	provisionAssertLink(t, watch, watchSource)
 	provisionAssertLink(t, skill, skillSource)
 	provisionAssertLink(t, dungeon, dungeonSource)
 
 	// A second apply is idempotent: same links, and it reports no change.
 	provisionLines(t, h.run("provision"),
 		"unchanged\tdm-agent.ts\t"+ext,
+		"unchanged\tdungeon-watch.ts\t"+watch,
 		"unchanged\tdm-fleet\t"+skill,
 		"unchanged\tdungeon\t"+dungeon,
 	)
 	provisionAssertLink(t, ext, extSource)
+	provisionAssertLink(t, watch, watchSource)
 	provisionAssertLink(t, skill, skillSource)
 	provisionAssertLink(t, dungeon, dungeonSource)
 
 	// A clean tree passes check before the test breaks it.
 	provisionLines(t, h.run("provision", "--check"),
 		"ok\tdm-agent.ts\t"+ext,
+		"ok\tdungeon-watch.ts\t"+watch,
 		"ok\tdm-fleet\t"+skill,
 		"ok\tdungeon\t"+dungeon,
 	)
@@ -163,6 +170,7 @@ func TestProvision(t *testing.T) {
 	}
 	for _, want := range []string{
 		"foreign\tdm-agent.ts\t" + ext,
+		"ok\tdungeon-watch.ts\t" + watch,
 		"ok\tdm-fleet\t" + skill,
 		"ok\tdungeon\t" + dungeon,
 		"dm: provision: dm-agent.ts (foreign)",
@@ -176,6 +184,7 @@ func TestProvision(t *testing.T) {
 	// bytes and all. The repo artefacts are untouched either way.
 	provisionLines(t, h.run("provision", "--uninstall"),
 		"kept\tdm-agent.ts\t"+ext,
+		"removed\tdungeon-watch.ts\t"+watch,
 		"removed\tdm-fleet\t"+skill,
 		"removed\tdungeon\t"+dungeon,
 	)
@@ -196,7 +205,7 @@ func TestProvision(t *testing.T) {
 	if string(kept) != provisionKeep {
 		t.Fatalf("kept file holds %q, want %q", kept, provisionKeep)
 	}
-	for _, src := range []string{extSource, skillSource, dungeonSource} {
+	for _, src := range []string{extSource, watchSource, skillSource, dungeonSource} {
 		if _, err := os.Stat(src); err != nil {
 			t.Fatalf("repo artefact %s: %v", src, err)
 		}
