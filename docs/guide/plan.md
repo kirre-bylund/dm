@@ -1,0 +1,118 @@
+# Plan
+
+`dm plan` splits one task into units, runs one worker agent per unit, and lands
+the result. Read this page to write a plan, dispatch it, watch the graph and
+merge what it proved.
+
+A unit is one reviewable change. It names the worker agent, the paths that agent
+may touch, and one command that proves the work. Units order themselves with
+`deps`, so independent work runs at once.
+
+You write the plan and read the graph. The worker agent in the pane writes the
+unit. You never open a source file to make a unit pass.
+
+## The plan file
+
+A plan is one file, `.dungeon/plan.yaml`, beside the work it describes. It stays
+in git, so the split and the proof review like any other diff.
+
+```sh
+dm plan init     # write a starter .dungeon/plan.yaml
+dm plan check    # refuse a plan that cannot dispatch
+```
+
+`dm plan init` also writes `.dungeon/.gitignore`, which keeps the run out of
+git.
+
+A plan names its branch prefix, its base branch, its sidebar group and its
+concurrency. Then it names the agents and the units:
+
+```yaml
+encounter: auth-timeouts     # the branch prefix for every worktree
+repo: /abs/path/to/repo
+base: main
+project: auth                # the sidebar group; defaults to the folder name
+concurrency: 2
+
+minions:
+  - {id: w1, role: worker, worktree: w1}    # writes, in its own worktree
+  - {id: r1, role: reviewer, of: w1}        # reads w1 and returns a verdict
+
+units:
+  - id: api-timeout
+    minion: w1
+    paths: [apps/api/**]              # every file this unit may touch
+    goal: Make the read timeout injectable.
+    accept: go test ./apps/api/...    # exit 0 is the only proof
+  - id: review-api
+    minion: r1
+    deps: [api-timeout]
+    verdict: "Verdict: PASS"          # this report line proves the unit
+```
+
+`paths` is also the commit guard. A unit whose changed files leave its paths is
+refused, and the note names the field to widen.
+
+A unit with no `accept` and no `verdict` settles `unproven`. Nothing that
+depends on it starts.
+
+## The loop
+
+| step | command | what happens |
+| --- | --- | --- |
+| write | `dm plan init` | a starter plan and its `.gitignore` |
+| check | `dm plan check` | findings, or a clean plan |
+| dispatch | `dm plan up` | a workspace and one pane per agent, then the first units start |
+| round | `dm plan next` | it reads the units that stopped and dispatches the ready ones |
+| watch | `dm plan view` | the live graph, in a pane beside the work |
+| land | `dm plan land` | it merges the done units, then re-runs every accept on the result |
+| stop | `dm plan down` | it closes the workspace and keeps the run |
+
+Run `dm plan next` until it says nothing to do. It is safe to run again.
+
+`dm plan view` opens on the graph. Press `d` for one unit, `space` for the
+actions, and `space f` to jump to that unit's pane.
+
+`dm plan clear` retires a plan whose units are all done. Add `--remove` to
+take its briefs and reports with it.
+
+`dm plan <verb> --help` prints every flag for that verb. `dm man` carries the
+whole set.
+
+## Briefs and reports
+
+`dm plan up` writes one brief per unit to `.dungeon/briefs/<unit>.md`. The
+worker agent starts with that file and nothing else.
+
+The brief names the paths the unit owns, the accept command, the report path and
+the reports of its deps.
+
+The worker agent writes `.dungeon/reports/<unit>.md` when it stops. It also
+posts one entry to the session message log, under `lane/<plan>/<worker>`. The
+report is the record. The entry is only a wake-up.
+
+`dm plan next` runs the accept command in the unit's worktree and settles the
+unit on the report and on that command. A done entry in the log is not a
+verdict.
+
+## The commit rule
+
+A worker agent leaves uncommitted changes in its worktree and writes its
+report. The tool commits that worktree on the worker agent's branch when the
+unit stops.
+
+Read a report for three things: what changed, what it ran, and what it did not
+do. A report that claims a test passed without its command and exit code states
+a claim.
+
+## The old name
+
+`dungeon <verb>` is the old name for `dm plan <verb>`. The two spellings run
+the same command, and the plan file keeps its `.dungeon/` folder.
+
+## Where the rest is
+
+- [Message log](message-log.md) explains the `lane/<plan>/<worker>` key.
+- [Status](status.md) explains the state a worker agent reports.
+- [Scripting](scripting.md) explains `dm exec`, for a script that drives a pane.
+- `skills/dm-fleet/SKILL.md` carries the judgement a schema cannot.

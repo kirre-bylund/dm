@@ -50,9 +50,9 @@ and the generated page counts every one.
 The entry layer is the composition root. `main.go`, `cmd/dm-wasm`, `cmd/dungeon`
 and `cmd/esctest-harness` decide which process starts and which packages run
 inside it. `cmd/dm-wasm` is the browser build: it runs the client with a fake
-session and nothing native. `cmd/dungeon` is the plan tool's own binary: three
-lines that call `internal/dungeon`. Entry may import anything, so its row lists
-the whole stack.
+session and nothing native. `cmd/dungeon` is a second entry point: three lines
+that call `internal/dungeon`, the package `dm plan` forwards to. Entry may
+import anything, so its row lists the whole stack.
 
 A service owns the things that block. `internal/server` accepts the socket,
 `internal/pane` owns a child process and a pty, and `internal/client` renders
@@ -62,7 +62,7 @@ session: it holds one terminal per pane and never sizes the session.
 `internal/proxy` serves the loopback capability endpoint, and `internal/webui`
 serves the phone page. `internal/fleet` is the multiplexer client, `internal/dispatch`
 is the engine that drives lanes through the client and through `internal/plan`
-(the plan model, a domain package), and `internal/dungeon` is the plan tool's
+(the plan model, a domain package), and `internal/dungeon` is the plan group's
 router. No package below entry imports a service.
 
 A service may not import entry either. `main.go#main` and

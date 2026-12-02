@@ -51,6 +51,7 @@ dm restart -s work      # restart server and clients; panes keep running
 dm kill -s work         # stop the server; panes keep running
 dm purge                # remove dead sessions whose panes are gone
 dm reset -s work --force  # discard a session and its panes for a full restart
+dm plan init            # a plan of units, one worker agent per unit
 dm man                  # the man page, docs/dm.1
 dm llms                 # the one-pass teaching document, docs/llms.txt
 dm html                 # the same surface as a page, opened in the browser
