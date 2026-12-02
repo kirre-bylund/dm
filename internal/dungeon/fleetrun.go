@@ -146,7 +146,7 @@ func landAllCmd(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if res.Held {
 		// An interrupted land could not run. It is not a finding: no gate was
 		// judged, and the fleet branch is withheld.
-		fmt.Fprintln(stdout, dispatch.StopLine(ctx, "dungeon land --all"))
+		fmt.Fprintln(stdout, dispatch.StopLine(ctx, "dm plan land --all"))
 		return 2
 	}
 	if res.Good() {

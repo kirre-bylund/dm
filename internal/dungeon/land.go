@@ -74,7 +74,7 @@ func landCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if res.Held {
 		// The operator interrupted a gate. Nothing was judged, so this is not a
 		// pass and not a failure: say it was interrupted and claim no landing.
-		fmt.Fprintln(stdout, dispatch.StopLine(ctx, "dungeon land"))
+		fmt.Fprintln(stdout, dispatch.StopLine(ctx, "dm plan land"))
 		return 2
 	}
 	if res.Conflict != "" {

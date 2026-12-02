@@ -134,7 +134,7 @@ func TestUsage(t *testing.T) {
 	if code, _, _ := runCLI("dance"); code != 2 {
 		t.Fatalf("unknown command: exit %d, want 2", code)
 	}
-	if code, stdout, _ := runCLI("help"); code != 0 || !strings.Contains(stdout, "dungeon check") {
+	if code, stdout, _ := runCLI("help"); code != 0 || !strings.Contains(stdout, "dm plan check") {
 		t.Fatalf("help: exit %d, output %q", code, stdout)
 	}
 }

@@ -278,7 +278,7 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 	// dispatches on args, so its rows are the union of its subverbs.
 	declaredOf := func(verb string) map[string]bool {
 		out := map[string]bool{}
-		grouped := verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask"
+		grouped := verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" || verb == "plan"
 		for _, v := range clidoc.Verbs() {
 			if grouped && !strings.HasPrefix(v, verb+" ") {
 				continue
@@ -367,10 +367,12 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 				if skip[verb] {
 					continue // man, llms and html keep their own flag set
 				}
-				if verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" || verb == "form" {
+				if verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" || verb == "form" || verb == "plan" {
 					// The grouped case dispatches on args[0], so each
 					// subverb is checked against its own row, and the case
-					// body itself against the union.
+					// body itself against the union. The plan case hands
+					// argv to internal/dungeon, which parses the flags, so
+					// its body reads no cmdFlags field at all.
 					reads := map[string]bool{}
 					walk(cc, reads, map[string]bool{"Run": true, "runBox": true, "runSecret": true, "runPlugin": true, "runAsk": true, "runForm": true})
 					for name := range reads {
@@ -387,6 +389,10 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 						found += dispatch(readers["runAsk"], "ask ")
 					case "form":
 						found += dispatch(readers["runForm"], "form ")
+					case "plan":
+						// internal/dungeon routes the verbs, so cli.go has
+						// no switch here to check against the rows.
+						found++
 					default:
 						found += dispatch(readers["runPlugin"], "plugin ")
 					}

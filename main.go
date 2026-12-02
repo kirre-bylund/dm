@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"dm/internal/cli"
@@ -14,6 +15,13 @@ import (
 
 func main() {
 	args := os.Args[1:]
+	if invokedAsPlan() {
+		// The old binary name: the whole run is the plan group, so
+		// `dungeon up` and `dm plan up` are one path through one case. A
+		// nonzero code leaves through the case's own os.Exit.
+		exit(cli.Run(append([]string{"plan"}, args...)))
+		return
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "__server":
@@ -53,6 +61,13 @@ func main() {
 		}
 	}
 	exit(cli.Run(args))
+}
+
+// invokedAsPlan reports whether the process was started under the old binary
+// name. Only the base name counts, so a path, a $PATH lookup and a symlink all
+// land on the same check, and argv[0] `dm` never enters this branch.
+func invokedAsPlan() bool {
+	return filepath.Base(os.Args[0]) == "dungeon"
 }
 
 // attachName reads the -s of a __client command line. It is the one flag the

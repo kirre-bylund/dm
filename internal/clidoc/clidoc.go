@@ -48,6 +48,7 @@ const (
 	groupAsk      = "ask"
 	groupForm     = "form"
 	groupSecrets  = "secrets"
+	groupPlan     = "plan"
 	groupDocs     = "docs"
 )
 
@@ -66,6 +67,7 @@ var cliGroups = []struct {
 	{groupAsk, "Ask"},
 	{groupForm, "Form"},
 	{groupSecrets, "Secrets"},
+	{groupPlan, "Plan"},
 	{groupDocs, "Docs"},
 }
 
@@ -706,6 +708,96 @@ var cliCommands = []cliCommand{
 		},
 		example: `dm secret sync`,
 		group:   groupSecrets,
+	},
+
+	// The plan group, under dm plan: the plan file's verbs, run by the same
+	// package that always ran them. The rows carry no flag list on purpose:
+	// internal/dungeon parses its own flags and prints its own help, and a
+	// second copy here would drift. The args column is that usage text's
+	// shape, and dm plan <verb> --help is the flag reference.
+	{
+		name:    "plan init",
+		args:    "[--dir path] [--encounter name] [--base branch] [--force]",
+		summary: "write a starter .dungeon/plan.yaml and a .dungeon/.gitignore that keeps the run out of git",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan check",
+		args:    "[--json] [--plan path] [path]",
+		summary: "validate a plan: exit 0 clean, 1 findings, 2 unreadable",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan status",
+		args:    "[--json] [--plan path] [--state path]",
+		summary: "who is working, who is not, and which pane they are in",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan set",
+		args:    "unit|minion <id> <status> [--note text]",
+		summary: "record a change to a unit or a minion",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan edit",
+		args:    "unit|minion <id> [--goal text] [--accept cmd] [--paths-add glob]...",
+		summary: "change the plan without hand-editing yaml, printing the diff",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan view",
+		args:    "[--once] [--interval 2s] [--plan path] [--state path]",
+		summary: "the live table: j/k move, g/G ends, d detail, space actions",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan fleet",
+		args:    "[--once] [--json] [--interval 2s]",
+		summary: "every encounter in one pane, with the selected lane's live output",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan attach",
+		args:    "<unit> <path>",
+		summary: "keep a file with a unit: a brief, a report, a handoff note",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan link",
+		args:    "<unit> <url> | --clear",
+		summary: "pin a pull request, a review or any link to a unit",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan up",
+		args:    "[--all [--only name]] [--no-dispatch] [--split right|down|left|up]",
+		summary: "spawn a workspace, a tab per role and a pane per minion",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan next",
+		args:    "[--all [--only name]] [--timeout 30m] [--dry-run] [--force]",
+		summary: "settle the lanes that stopped and dispatch the units whose deps landed",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan land",
+		args:    "[--all [--only name] [--branch name]] [--no-gate] [--force]",
+		summary: "merge the done units into the encounter's integration branch and run their accept",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan down",
+		args:    "[--force] [--plan path] [--state path]",
+		summary: "close the lanes and the encounter tab",
+		group:   groupPlan,
+	},
+	{
+		name:    "plan clear",
+		args:    "[--plan path] [--remove] [--remove-worktrees] [--dry-run]",
+		summary: "delete the plan of every encounter whose units are all done or canceled",
+		group:   groupPlan,
 	},
 
 	// Documentation.

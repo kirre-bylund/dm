@@ -355,7 +355,7 @@ func MarkPlanDrift(s *Snapshot, planPath string, st State) {
 func RenderText(w io.Writer, s Snapshot) {
 	fmt.Fprintf(w, "%s  plan %s  state %s\n", s.Encounter, s.PlanPath, s.StateAge)
 	if s.PlanDrift {
-		fmt.Fprintf(w, "plan changed since dispatch (%s): re-run dungeon up, or pass --force\n", ShortHash(s.PlanHash))
+		fmt.Fprintf(w, "plan changed since dispatch (%s): re-run dm plan up, or pass --force\n", ShortHash(s.PlanHash))
 	}
 	fmt.Fprintf(w, "%d minions  %d units", len(s.Minions), len(s.Units))
 	for _, sec := range Sections {
@@ -440,7 +440,7 @@ func RenderText(w io.Writer, s Snapshot) {
 	}
 
 	if s.StateAge == "none yet" {
-		fmt.Fprintf(w, "\nnothing recorded yet. start with:\n  dungeon set unit %s working --note \"brief written\"\n",
+		fmt.Fprintf(w, "\nnothing recorded yet. start with:\n  dm plan set unit %s working --note \"brief written\"\n",
 			s.Units[0].ID)
 	}
 }

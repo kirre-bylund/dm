@@ -467,7 +467,7 @@ func TestAnInterruptedLandSaysSoAndExitsNotZero(t *testing.T) {
 	}
 
 	text := out.String()
-	if !strings.Contains(text, "interrupted: lanes still working, run dungeon land again") {
+	if !strings.Contains(text, "interrupted: lanes still working, run dm plan land again") {
 		t.Fatalf("the land must say it was interrupted:\n%s", text)
 	}
 	if strings.Contains(text, "FAIL") {

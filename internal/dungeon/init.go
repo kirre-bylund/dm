@@ -68,9 +68,9 @@ func initPlan(planPath, encounter, base string, force bool) error {
 	}
 
 	plan := fmt.Sprintf(`# dungeon plan. Edit this, then:
-#   dungeon check          # validates
-#   dungeon up             # spawns the lanes and dispatches
-#   dungeon view           # the live graph
+#   dm plan check          # validates
+#   dm plan up             # spawns the lanes and dispatches
+#   dm plan view           # the live graph
 encounter: %s
 repo: %s
 base: %s
@@ -131,7 +131,7 @@ func initCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
 	}
-	fmt.Fprintf(stdout, "wrote %s\n\nnext:\n  edit it\n  dungeon check %s\n  dungeon up %s\n",
+	fmt.Fprintf(stdout, "wrote %s\n\nnext:\n  edit it\n  dm plan check %s\n  dm plan up %s\n",
 		*planPath, *planPath, *planPath)
 	return 0
 }

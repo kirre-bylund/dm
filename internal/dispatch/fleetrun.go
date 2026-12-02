@@ -128,7 +128,7 @@ func LoadFleetTarget(planPath string, force bool) (*FleetTarget, string) {
 		return nil, err.Error()
 	}
 	if st.PlanHash != "" && st.PlanHash != h && !force {
-		return nil, fmt.Sprintf("plan changed since dispatch (%s, dispatched %s); re-run dungeon up, or pass --force",
+		return nil, fmt.Sprintf("plan changed since dispatch (%s, dispatched %s); re-run dm plan up, or pass --force",
 			plan.ShortHash(h), plan.ShortHash(st.PlanHash))
 	}
 	return &FleetTarget{PlanPath: planPath, StatePath: statePath, Plan: p, State: st, PlanHash: h}, ""
@@ -213,13 +213,13 @@ func NextAll(ctx context.Context, h fleet.Client, o DispatchOpts, targets []*Fle
 			break
 		}
 		if interrupted || outOfTime || time.Now().After(o.Deadline) {
-			fmt.Fprintln(o.Out, StopLine(ctx, "dungeon next --all"))
+			fmt.Fprintln(o.Out, StopLine(ctx, "dm plan next --all"))
 			break
 		}
 		// The wait watches the context as well as the clock, so an interrupt
 		// stops the sweep instead of sleeping out the rest of the interval.
 		if !WaitPoll(ctx, o.Poll) {
-			fmt.Fprintln(o.Out, StopLine(ctx, "dungeon next --all"))
+			fmt.Fprintln(o.Out, StopLine(ctx, "dm plan next --all"))
 			break
 		}
 	}

@@ -99,28 +99,30 @@ func sweepContext(name string) (context.Context, context.CancelFunc) {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `dungeon — a plan that dispatches
+	fmt.Fprint(w, `dm plan — a plan that dispatches
 
-  dungeon init   [--dir path] [--encounter name] [--base branch] [--force]
+  dungeon <verb> is still the same command: it is an alias for dm plan <verb>.
+
+  dm plan init   [--dir path] [--encounter name] [--base branch] [--force]
       Write a starter .dungeon/plan.yaml, and a .dungeon/.gitignore that keeps
       the run out of git while the plan stays in it.
 
-  dungeon check  [--json] [--plan path] [path]
+  dm plan check  [--json] [--plan path] [path]
       Validate a plan. Exit 0 clean, 1 findings, 2 unreadable.
 
-  dungeon status [--json] [--plan path] [--state path]
+  dm plan status [--json] [--plan path] [--state path]
       Who is working, who is not, and which pane they are in.
 
-  dungeon set unit   <id> <status> [--note text]
-  dungeon set minion <id> <status> [--note text]
+  dm plan set unit   <id> <status> [--note text]
+  dm plan set minion <id> <status> [--note text]
       Record a change. Unit statuses: blocked, failed, working, planned,
       unproven, rejected, done, canceled.
       Minion statuses: spawned, busy, waiting, lost, absent.
 
-  dungeon edit unit <id>   [--minion m] [--goal text] [--accept cmd]
+  dm plan edit unit <id>   [--minion m] [--goal text] [--accept cmd]
                            [--verdict line] [--paths-add glob]...
                            [--deps-add id|plan#unit]...
-  dungeon edit minion <id> [--role r] [--tools list] [--of id] [--worktree name]
+  dm plan edit minion <id> [--role r] [--tools list] [--of id] [--worktree name]
       Change the plan without hand-editing yaml. An empty value deletes the
       field. --paths-set and --deps-set replace a list; --paths-rm and
       --deps-rm remove an entry, and refuse one the unit never had. A dep is
@@ -131,15 +133,15 @@ func usage(w io.Writer) {
       Nothing is written unless the plan still parses and adds no finding.
       --dry-run shows the diff and writes nothing.
 
-  dungeon link <unit> <url> | --clear
+  dm plan link <unit> <url> | --clear
       Pin a pull request, review or any http(s) url to a unit. The view shows
       it and opens it with o, whatever the forge.
 
-  dungeon attach <unit> <path>
+  dm plan attach <unit> <path>
       Keep a file with a unit: a brief, a report, a handoff note. It shows up
-      in the detail pane of dungeon view.
+      in the detail pane of dm plan view.
 
-  dungeon up     [--all [--only name]] [--no-dispatch] [--split right|down|left|up]
+  dm plan up     [--all [--only name]] [--no-dispatch] [--split right|down|left|up]
       Spawn a workspace, a tab per role and a pane per minion. Panes grow to the
       right by default, because tall and narrow beats short and wide; the plan's
       split: field or --split changes it. A writer gets its own worktree on
@@ -149,7 +151,7 @@ func usage(w io.Writer) {
       one next --all round. --only names the encounters it means.
       The brief tells each lane to ping the dispatching pane when it stops.
 
-  dungeon next   [--all [--only name]] [--timeout 30m] [--accept-timeout 10m] [--poll 2s]
+  dm plan next   [--all [--only name]] [--timeout 30m] [--accept-timeout 10m] [--poll 2s]
                  [--dry-run] [--force]
       Settle the lanes that stopped, dispatch the units whose deps landed, and
       wait. The only path to done is the unit's accept command exiting 0.
@@ -159,7 +161,7 @@ func usage(w io.Writer) {
       encounters it means.
       A plan edited after dispatch is refused unless --force.
 
-  dungeon land   [--all [--only name] [--branch name]] [--no-gate] [--plan path]
+  dm plan land   [--all [--only name] [--branch name]] [--no-gate] [--plan path]
                  [--state path] [--force] [--accept-timeout 10m]
       Merge the done units into <encounter>/integration in declaration order,
       then run each unit's accept command against the merged result. It never
@@ -171,11 +173,11 @@ func usage(w io.Writer) {
       one base. --only names the encounters it means.
       A plan edited after dispatch is refused unless --force.
 
-  dungeon down   [--force] [--plan path] [--state path]
+  dm plan down   [--force] [--plan path] [--state path]
       Close the lanes and the encounter tab. A working lane is refused unless
       --force. The plan, the state, the briefs and the reports stay.
 
-  dungeon clear  [--plan path] [--remove] [--remove-worktrees] [--dry-run]
+  dm plan clear  [--plan path] [--remove] [--remove-worktrees] [--dry-run]
       Delete the plan of every encounter whose units are all done or
       canceled and whose lanes are gone. The state, the briefs, the reports
       and the sessions stay, because they are the record of what was done;
@@ -186,19 +188,19 @@ func usage(w io.Writer) {
       named encounter leaves nothing behind and the default one leaves
       .dungeon itself alone.
 
-  dungeon view   [--once] [--interval 2s] [--plan path] [--state path]
+  dm plan view   [--once] [--interval 2s] [--plan path] [--state path]
       The live table. j/k move, g/G ends, d detail, space actions.
       Piped output and --once print one frame instead. With more than one
       encounter under .dungeon and no --plan, view opens a picker.
 
-  dungeon fleet  [--once] [--json] [--interval 2s]
+  dm plan fleet  [--once] [--json] [--interval 2s]
       Every encounter in one pane, with the selected lane's live output. Work
       in progress leads, then BLOCKED, READY, and the folded FAILED and
       SETTLED runs. Inside a section the unit that moved last leads. j/k move,
       enter detail, space actions, q quits, esc backs out. Piped output and
       --once print one frame instead.
 
-  dungeon rail
+  dm plan rail
       rail is retired; dm owns the agent rail.
 
 The plan defaults to `+plan.DefaultPlanPath+`. Extra encounters live at
@@ -367,7 +369,7 @@ func setCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if len(rest) != 3 {
-		fmt.Fprintln(stderr, "usage: dungeon set unit|minion <id> <status> [--note text]")
+		fmt.Fprintln(stderr, "usage: dm plan set unit|minion <id> <status> [--note text]")
 		return 2
 	}
 	kind, id, status := rest[0], rest[1], rest[2]
@@ -690,7 +692,7 @@ func linkCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if len(rest) < 1 || (len(rest) < 2 && !*clear) {
-		fmt.Fprintln(stderr, "usage: dungeon link <unit> <url> | --clear")
+		fmt.Fprintln(stderr, "usage: dm plan link <unit> <url> | --clear")
 		return 2
 	}
 	unit := rest[0]
@@ -749,7 +751,7 @@ func attachCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if len(rest) != 2 {
-		fmt.Fprintln(stderr, "usage: dungeon attach <unit> <path>")
+		fmt.Fprintln(stderr, "usage: dm plan attach <unit> <path>")
 		return 2
 	}
 	unit, path := rest[0], rest[1]

@@ -375,7 +375,7 @@ func TestNextAllTimeoutCoversTheWholeSweep(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if !strings.Contains(stdout, "timeout: lanes still working, run dungeon next --all again") {
+	if !strings.Contains(stdout, "timeout: lanes still working, run dm plan next --all again") {
 		t.Fatalf("the sweep must say what to run again:\n%s", stdout)
 	}
 	if n := strings.Count(stdout, "timeout:"); n != 1 {
@@ -406,7 +406,7 @@ func TestNextAllTimeoutBoundsAnAccept(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if !strings.Contains(stdout, "timeout: lanes still working, run dungeon next --all again") {
+	if !strings.Contains(stdout, "timeout: lanes still working, run dm plan next --all again") {
 		t.Fatalf("the sweep must report the timeout:\n%s", stdout)
 	}
 	if elapsed >= 2500*time.Millisecond {
@@ -1077,14 +1077,16 @@ func TestLandAllKeepsAllWithADispatchFlag(t *testing.T) {
 }
 
 // buildDungeon builds the binary a signal test needs: the in-process run()
-// cannot be signalled, and the finding is about what a real process does.
+// cannot be signalled, and the finding is about what a real process does. The
+// package is dm and the file is named dungeon, because argv[0] is what makes dm
+// answer the plan verbs: there is no second main to build.
 func buildDungeon(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("the go tool is needed to build a binary a test can signal")
 	}
 	bin := filepath.Join(t.TempDir(), "dungeon")
-	cmd := exec.Command("go", "build", "-o", bin, "dm/cmd/dungeon")
+	cmd := exec.Command("go", "build", "-o", bin, "dm")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
@@ -1293,7 +1295,7 @@ func TestAnInterruptedLandDoesNotFabricateGateFailures(t *testing.T) {
 	if strings.Contains(text, "FAIL") {
 		t.Fatalf("a gate cut by the interrupt is not a failed gate:\n%s", text)
 	}
-	if !strings.Contains(text, "interrupted: lanes still working, run dungeon land --all again") {
+	if !strings.Contains(text, "interrupted: lanes still working, run dm plan land --all again") {
 		t.Fatalf("the land must say it was interrupted:\n%s", text)
 	}
 	if strings.Contains(text, "fleet branch") {
@@ -1381,7 +1383,7 @@ func TestAnInterruptedCombinedGateIsNotAFailure(t *testing.T) {
 	if strings.Contains(text, "is not good") {
 		t.Fatalf("an unjudged gate must not condemn the fleet branch:\n%s", text)
 	}
-	if !strings.Contains(text, "interrupted: lanes still working, run dungeon land --all again") {
+	if !strings.Contains(text, "interrupted: lanes still working, run dm plan land --all again") {
 		t.Fatalf("the land must say it was interrupted:\n%s", text)
 	}
 	if !strings.Contains(text, "fleet branch fleet/integration") {
@@ -1431,7 +1433,7 @@ func TestAnInterruptDuringThePollSleepExitsAtOnce(t *testing.T) {
 		t.Fatalf("the sweep did not stop after SIGTERM:\n%s", out.String())
 	}
 	elapsed := time.Since(start)
-	if !strings.Contains(out.String(), "interrupted: lanes still working, run dungeon next --all again") {
+	if !strings.Contains(out.String(), "interrupted: lanes still working, run dm plan next --all again") {
 		t.Fatalf("the sweep must say it was interrupted:\n%s", out.String())
 	}
 	if elapsed >= time.Second {

@@ -485,7 +485,7 @@ func gitCheckout(dir string) bool {
 func outsideNote(id string, outside []string) string {
 	return "changed files outside your paths: " + Truncate(strings.Join(outside, ", "), 100) +
 		" (if you merged a landed branch, widen this unit's paths to cover it: " +
-		"dungeon edit unit " + id + " --paths-add '<glob>')"
+		"dm plan edit unit " + id + " --paths-add '<glob>')"
 }
 
 // commitLaneWork commits the named files on the branch the worktree has
