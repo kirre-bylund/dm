@@ -1,0 +1,543 @@
+package server
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"dm/internal/layout"
+	"dm/internal/session"
+	"dm/internal/wire"
+)
+
+// killPanes sends the kill frame to every pane and closes the socket. It
+// runs off s.mu: a pane that has stopped reading its socket would hold the
+// write, and with it the whole session, for as long as the send blocks.
+func killPanes(pcs []*paneConn) {
+	for _, pc := range pcs {
+		_ = pc.send(wire.Msg{Action: "kill"})
+		_ = pc.c.Close()
+	}
+}
+
+// removeWorkspaceLocked drops the workspace at idx and takes every pane under
+// it out of the state. The caller holds s.mu and leaves at least one
+// workspace behind, so the active index can be clamped to a real workspace.
+// It returns the panes to kill; the caller calls killPanes after unlocking.
+func (s *server) removeWorkspaceLocked(idx int) []*paneConn {
+	ws := s.st.Workspaces[idx]
+	var ids []string
+	for _, w := range ws.Windows {
+		ids = append(ids, layout.AllPanes(w.Root)...)
+	}
+	s.st.Workspaces = append(s.st.Workspaces[:idx], s.st.Workspaces[idx+1:]...)
+	if s.st.Active >= len(s.st.Workspaces) {
+		s.st.Active = len(s.st.Workspaces) - 1
+	}
+	var kill []*paneConn
+	for _, pid := range ids {
+		if pc := s.panes[pid]; pc != nil {
+			delete(s.panes, pid)
+			kill = append(kill, pc)
+		}
+		delete(s.st.Panes, pid)
+		s.dropPaneAsksLocked(pid)
+	}
+	return kill
+}
+
+func (s *server) closeWorkspace(id string) error {
+	s.mu.Lock()
+	idx := -1
+	for i, ws := range s.st.Workspaces {
+		if ws.ID == id {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		s.mu.Unlock()
+		return fmt.Errorf("no workspace %q", id)
+	}
+	if len(s.st.Workspaces) == 1 {
+		s.mu.Unlock()
+		return fmt.Errorf("cannot close the last workspace")
+	}
+	kill := s.removeWorkspaceLocked(idx)
+	// The workspace may have been the project's last one, so its slot frees.
+	s.refreshProjectAccentsLocked()
+	s.mu.Unlock()
+	killPanes(kill)
+	return nil
+}
+
+// closeWindow removes a window and kills its panes. A window that is the only
+// one in its workspace takes the workspace with it. It refuses only the last
+// window of the last workspace, so a close never ends the session. Any window
+// left behind stays active with its active index on a real window.
+func (s *server) closeWindow(id string) error {
+	s.mu.Lock()
+	var ws *session.Workspace
+	idx, wsIdx := -1, -1
+	for i, w := range s.st.Workspaces {
+		for j, win := range w.Windows {
+			if win.ID == id {
+				ws, idx, wsIdx = w, j, i
+			}
+		}
+	}
+	if idx < 0 {
+		s.mu.Unlock()
+		return fmt.Errorf("no window %q", id)
+	}
+	if len(ws.Windows) == 1 {
+		if len(s.st.Workspaces) == 1 {
+			s.mu.Unlock()
+			return fmt.Errorf("cannot close the last window")
+		}
+		kill := s.removeWorkspaceLocked(wsIdx)
+		// The workspace may have been the project's last one, so its slot
+		// frees.
+		s.refreshProjectAccentsLocked()
+		s.mu.Unlock()
+		killPanes(kill)
+		return nil
+	}
+	win := ws.Windows[idx]
+	ids := layout.AllPanes(win.Root)
+	ws.Windows = append(ws.Windows[:idx], ws.Windows[idx+1:]...)
+	switch {
+	case idx < ws.Active:
+		ws.Active--
+	case idx == ws.Active:
+		ws.Active = len(ws.Windows) - 1
+	}
+	if ws.Active >= len(ws.Windows) {
+		ws.Active = len(ws.Windows) - 1
+	}
+	var kill []*paneConn
+	for _, pid := range ids {
+		if pc := s.panes[pid]; pc != nil {
+			delete(s.panes, pid)
+			kill = append(kill, pc)
+		}
+		delete(s.st.Panes, pid)
+		s.dropPaneAsksLocked(pid)
+	}
+	s.mu.Unlock()
+	killPanes(kill)
+	return nil
+}
+
+// validateArgv refuses an argv the pane flag cannot carry back: every element
+// must be non-empty and free of NUL bytes, the rules the __pane --argv flag
+// enforces, plus commas, which are the flag's separator. A comma inside an
+// element would split on the way back to the daemon and respawn a different
+// program, so it is refused here; what the server stores is exactly what the
+// restart runs.
+func validateArgv(argv []string) error {
+	if len(argv) == 0 {
+		return nil
+	}
+	for _, a := range argv {
+		if a == "" {
+			return fmt.Errorf("argv has an empty element")
+		}
+		if strings.ContainsRune(a, ',') {
+			return fmt.Errorf("argv element %q contains a comma", a)
+		}
+		if strings.ContainsRune(a, '\x00') {
+			return fmt.Errorf("argv element contains a NUL byte")
+		}
+	}
+	return nil
+}
+
+// swapPanes exchanges the ids of two leaves of the same tree. The panes trade
+// ids in place, so every rectangle keeps its shape and both ids stay leaves.
+// Focus is untouched: the focused pane's id survives the swap, so it keeps
+// focus wherever the swap leaves it. A swap is a manual tree change, so it
+// forgets the window's stored preset layout.
+func (s *server) swapPanes(a, b string) error {
+	if a == "" || b == "" || a == b {
+		return fmt.Errorf("swap-panes needs two panes")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ws := range s.st.Workspaces {
+		for _, win := range ws.Windows {
+			if !layout.FindLeaf(win.Root, a) || !layout.FindLeaf(win.Root, b) {
+				continue
+			}
+			if !layout.Swap(win.Root, a, b) {
+				return fmt.Errorf("no pane %q or %q", a, b)
+			}
+			win.Layout = ""
+			return nil
+		}
+	}
+	return fmt.Errorf("no pane %q", a)
+}
+
+// swapByDir swaps the active window's focused pane with the neighbour
+// focus-dir would reach in dir. It reuses activeNeighbor, so the pane it
+// swaps is exactly the one focus-dir would focus. No neighbour fails with the
+// same error focus-dir gives, naming the direction and the pane. A swap is a
+// manual tree change, so it forgets the window's stored preset layout.
+func (s *server) swapByDir(dir string) error {
+	switch dir {
+	case "left", "right", "up", "down":
+	default:
+		return fmt.Errorf("dir must be left, right, up or down")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	win := s.st.ActiveWindow()
+	n, err := s.activeNeighbor(dir)
+	if err != nil {
+		return err
+	}
+	if !layout.Swap(win.Root, win.Focus, n) {
+		return fmt.Errorf("no pane %q or %q", win.Focus, n)
+	}
+	win.Layout = ""
+	return nil
+}
+
+// movePane moves the leaf pane id to the edge of target in dir. Both ids must
+// be leaves of the same window; the moved pane takes the focus.
+func (s *server) movePane(id, target, dir string) error {
+	switch dir {
+	case "left", "right", "up", "down":
+	default:
+		return fmt.Errorf("dir must be left, right, up or down")
+	}
+	if id == "" || target == "" {
+		return fmt.Errorf("move-pane needs a pane and a target")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ws := range s.st.Workspaces {
+		for _, win := range ws.Windows {
+			if !layout.FindLeaf(win.Root, id) || !layout.FindLeaf(win.Root, target) {
+				continue
+			}
+			if !layout.Move(win.Root, id, target, dir) {
+				return fmt.Errorf("no pane %q", id)
+			}
+			win.Focus = id
+			win.Layout = ""
+			return nil
+		}
+	}
+	return fmt.Errorf("no pane %q", id)
+}
+
+// splitSpec is one split request: the pane to split, the side the new pane
+// takes, the folder and the program it opens, and whether it keeps the focus.
+type splitSpec struct {
+	target    string
+	dir       string
+	cwd       string
+	ratio     float64
+	noFocus   bool
+	argv      []string
+	pluginEnv []string
+}
+
+func (s *server) split(spec splitSpec) (string, error) {
+	target := spec.target
+	cwd := spec.cwd
+	// A split opens in the folder its source pane stands in now. Ask before
+	// taking the lock, for the same reason a window asks.
+	if cwd == "" {
+		cwd = s.inheritedCwd(target)
+	}
+	switch spec.dir {
+	case "left", "right", "up", "down":
+	default:
+		return "", fmt.Errorf("dir must be left, right, up or down")
+	}
+	if err := validateArgv(spec.argv); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	if target == "" {
+		target = s.st.ActiveWindow().Focus
+	}
+	var win *session.Window
+	var ws *session.Workspace
+	for _, cand := range s.st.Workspaces {
+		for _, w := range cand.Windows {
+			if layout.FindLeaf(w.Root, target) {
+				ws, win = cand, w
+			}
+		}
+	}
+	if win == nil {
+		s.mu.Unlock()
+		return "", fmt.Errorf("no pane %q", target)
+	}
+	id := win.NewPaneID()
+	layout.SplitLeaf(win.Root, target, spec.dir, id, spec.ratio)
+	win.Layout = ""
+	s.addPaneStateAt(id, cwd, spec.argv, spec.pluginEnv)
+	if !spec.noFocus {
+		for i, cand := range s.st.Workspaces {
+			if cand == ws {
+				s.st.Active = i
+			}
+		}
+		for i, cand := range ws.Windows {
+			if cand == win {
+				ws.Active = i
+			}
+		}
+		win.Focus = id
+	}
+	s.mu.Unlock()
+
+	if err := s.ensurePane(id); err != nil {
+		return id, err
+	}
+	s.watchPane(id)
+	return id, nil
+}
+
+// resizeSplit sets the weights of the split between two adjacent panes. Ratio
+// is the share the first child keeps, clamped so both sides keep three cells.
+func (s *server) resizeSplit(first, second string, ratio float64) error {
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) {
+		return fmt.Errorf("bad ratio")
+	}
+	if first == "" || second == "" || first == second {
+		return fmt.Errorf("resize-split needs two panes")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ws := range s.st.Workspaces {
+		for _, win := range ws.Windows {
+			if !layout.FindLeaf(win.Root, first) || !layout.FindLeaf(win.Root, second) {
+				continue
+			}
+			pa := layout.AncestorPath(win.Root, first, nil)
+			pb := layout.AncestorPath(win.Root, second, nil)
+			split := layout.LowestCommonAncestor(pa, pb)
+			if split == nil || split.Pane != "" {
+				return fmt.Errorf("panes %q and %q share no split", first, second)
+			}
+			if len(split.Kids) != 2 {
+				return fmt.Errorf("split has %d panes, want 2", len(split.Kids))
+			}
+			r, ok := layout.NodeRect(win.Root, split,
+				layout.PaneAreaForWithTabBar(s.cols, s.rows, s.railLocked()), s.cfg.Padding())
+			if !ok {
+				return fmt.Errorf("no rect for split of %q", first)
+			}
+			horizontal := split.Dir == "row"
+			space := r.W
+			if !horizontal {
+				space = r.H
+			}
+			// A pane box is border + padding + content + padding + border.
+			// The smallest content a drag may leave is 3 cells, so padding
+			// does not shrink the floor a pane can be dragged to.
+			minBox := 5 + 2*s.cfg.Padding()
+			if space < 2 {
+				return fmt.Errorf("split between %q and %q is too small", first, second)
+			}
+			if space < 2*minBox {
+				split.Sizes = []float64{0.5, 0.5}
+				return nil
+			}
+			const eps = 1e-9
+			lo := float64(minBox)/float64(space) + eps
+			hi := 1 - float64(minBox)/float64(space) + eps
+			if ratio < lo {
+				ratio = lo
+			}
+			if ratio > hi {
+				ratio = hi
+			}
+			split.Sizes = []float64{ratio, 1 - ratio}
+			return nil
+		}
+	}
+	return fmt.Errorf("no pane %q", first)
+}
+
+// setFocus takes the lock and moves the focus to a pane.
+func (s *server) setFocus(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.setFocusLocked(id)
+}
+
+// setFocusLocked moves the focus to a pane, activating its workspace and its
+// window, so a client standing in another workspace follows. The caller holds
+// s.mu.
+func (s *server) setFocusLocked(id string) error {
+	for i, ws := range s.st.Workspaces {
+		for j, w := range ws.Windows {
+			if layout.FindLeaf(w.Root, id) {
+				s.st.Active = i
+				ws.Active = j
+				w.Focus = id
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("no pane %q", id)
+}
+
+// activeNeighbor is the pane focus-dir would reach from the active window's
+// focused pane in dir. It is the one resolution swap-by-dir reuses, so a swap
+// key moves a window exactly where its focus-dir twin would. No neighbour
+// fails and names the direction and the focused pane.
+func (s *server) activeNeighbor(dir string) (string, error) {
+	win := s.st.ActiveWindow()
+	rects := map[string]layout.Rect{}
+	layout.Layout(win.Root, layout.PaneAreaForWithTabBar(s.cols, s.rows, s.railLocked()), s.cfg.Padding(), rects)
+	n := layout.Neighbor(rects, win.Focus, dir)
+	if n == "" {
+		return "", fmt.Errorf("no pane %s of %s", dir, win.Focus)
+	}
+	return n, nil
+}
+
+func (s *server) focusDir(dir string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, err := s.activeNeighbor(dir)
+	if err != nil {
+		return err
+	}
+	s.st.ActiveWindow().Focus = n
+	return nil
+}
+
+func (s *server) cyclePane(step int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	win := s.st.ActiveWindow()
+	ids := layout.AllPanes(win.Root)
+	if len(ids) == 0 {
+		return fmt.Errorf("no panes")
+	}
+	at := 0
+	for i, id := range ids {
+		if id == win.Focus {
+			at = i
+		}
+	}
+	win.Focus = ids[(at+step+len(ids))%len(ids)]
+	return nil
+}
+
+// presetOrder is the fixed cycle select-layout next walks. It wraps: the name
+// after tiled is even-horizontal again.
+var presetOrder = []string{"even-horizontal", "even-vertical", "main-horizontal", "main-vertical", "tiled"}
+
+// selectLayout rebuilds the active window's tree as one of the preset
+// layouts, over the window's pane ids in tree order. The pane set is exactly
+// preserved, so the focus survives untouched. A window with fewer than two
+// panes refuses: there is nothing to arrange. An explicit name is stored on
+// the window and returned; the name "next" applies the name after the stored
+// one around presetOrder, or the first name when nothing is stored, and stores
+// it. A manual tree change clears the stored name, so next starts over after
+// one.
+func (s *server) selectLayout(name string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	win := s.st.ActiveWindow()
+	ids := layout.AllPanes(win.Root)
+	if len(ids) < 2 {
+		return name, fmt.Errorf("select-layout needs at least two panes, window %s has %d", win.ID, len(ids))
+	}
+	if name == "next" {
+		idx := -1
+		for i, p := range presetOrder {
+			if p == win.Layout {
+				idx = i
+			}
+		}
+		name = presetOrder[(idx+1)%len(presetOrder)]
+	}
+	area := layout.PaneAreaForWithTabBar(s.cols, s.rows, s.railLocked())
+	root, ok := layout.ApplyPreset(win.Root, name, ids, area.W, area.H)
+	if !ok {
+		return name, fmt.Errorf("no layout %q", name)
+	}
+	win.Root = root
+	win.Layout = name
+	return name, nil
+}
+
+func (s *server) closePane(target string) error {
+	s.mu.Lock()
+	win := s.st.ActiveWindow()
+	if target == "" {
+		target = win.Focus
+	}
+	// A shelved pane is in no tree, so the count below cannot see it: closing
+	// it here would reach the last-pane branch and kill a PTY the shelf owns.
+	if s.st.Shelved(target) {
+		s.mu.Unlock()
+		return fmt.Errorf("pane %q is on the shelf: pop it before closing it", target)
+	}
+	ids := layout.AllPanes(win.Root)
+	if len(ids) <= 1 {
+		// The last tree pane of the session cannot go while the shelf holds a
+		// pane: the session would keep a live shelf with no window to pop it
+		// into. A shelf panes pop into a window, so one window must stay.
+		if shelf := len(s.st.Shelf); shelf > 0 && s.treePaneCountLocked() <= 1 {
+			what := "panes are"
+			if shelf == 1 {
+				what = "pane is"
+			}
+			s.mu.Unlock()
+			return fmt.Errorf("cannot close %q: it is the last pane in the layout and %d %s on the shelf: pop one into a window first", target, shelf, what)
+		}
+		// Closing the last pane empties the window. Let the pane's exit drive
+		// the normal path, which drops the window and ends the session when
+		// nothing is left, exactly like a shell exiting.
+		pc := s.panes[target]
+		if pc == nil {
+			s.mu.Unlock()
+			return fmt.Errorf("no pane %q", target)
+		}
+		s.dropPaneAsksLocked(target)
+		s.mu.Unlock()
+		_ = pc.send(wire.Msg{Action: "kill"})
+		return nil
+	}
+	var kill []*paneConn
+	defer func() { s.mu.Unlock(); killPanes(kill) }()
+	at := 0
+	for i, id := range ids {
+		if id == target {
+			at = i
+		}
+	}
+	root, ok := layout.PruneLeaf(win.Root, target)
+	if !ok {
+		return fmt.Errorf("no pane %q", target)
+	}
+	win.Root = root
+	win.Layout = ""
+	if win.Focus == target {
+		rest := layout.AllPanes(root)
+		if len(rest) > 0 {
+			if at >= len(rest) {
+				at = len(rest) - 1
+			}
+			win.Focus = rest[at]
+		}
+	}
+	if pc := s.panes[target]; pc != nil {
+		delete(s.panes, target)
+		kill = append(kill, pc)
+	}
+	delete(s.st.Panes, target)
+	s.dropPaneAsksLocked(target)
+	return nil
+}

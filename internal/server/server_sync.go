@@ -108,57 +108,75 @@ func parseSecretsMapping(src string) (secretsMapping, error) {
 				kids = append(kids, kargs...)
 			}
 		}
+		var nodeErr error
 		switch t.Value {
 		case "secret":
-			if len(args) != 1 {
-				return secretsMapping{}, fmt.Errorf("line %d: secret takes exactly one quoted name", t.Line)
-			}
-			b := mappingSecret{Name: args[0].Value, Line: t.Line}
-			for j := 0; j < len(kids); {
-				key := kids[j]
-				vals := kids[j+1 : j+1+countStrings(kids, j+1)]
-				j += 1 + len(vals)
-				if len(vals) != 1 {
-					return secretsMapping{}, fmt.Errorf("line %d: %s takes exactly one quoted value inside secret", key.Line, key.Value)
-				}
-				v := vals[0].Value
-				switch key.Value {
-				case "tool":
-					b.Tool = v
-				case "ref":
-					b.Ref = v
-				case "env":
-					b.Env = append(b.Env, v)
-				case "upstream":
-					b.Upstream = v
-				case "header":
-					b.Header = v
-				default:
-					return secretsMapping{}, fmt.Errorf("line %d: unknown %s inside secret %s", key.Line, key.Value, b.Name)
-				}
-			}
-			if seenSecret[b.Name] {
-				return secretsMapping{}, fmt.Errorf("line %d: secret %s appears twice", t.Line, b.Name)
-			}
-			seenSecret[b.Name] = true
-			mp.Secrets = append(mp.Secrets, b)
+			nodeErr = appendMappingSecret(&mp, t, args, kids, seenSecret)
 		case "file":
-			if len(args) != 0 {
-				return secretsMapping{}, fmt.Errorf("line %d: file takes no node arguments; put the path in a path child", t.Line)
-			}
-			if len(kids) != 2 || kids[0].Value != "path" {
-				return secretsMapping{}, fmt.Errorf("line %d: file takes exactly one path child: path \".env\"", t.Line)
-			}
-			p := kids[1].Value
-			if seenFile[p] {
-				return secretsMapping{}, fmt.Errorf("line %d: file %s appears twice", t.Line, p)
-			}
-			seenFile[p] = true
-			mp.Files = append(mp.Files, mappingFile{Path: p, Line: t.Line})
+			nodeErr = appendMappingFile(&mp, t, args, kids, seenFile)
 		default:
-			return secretsMapping{}, fmt.Errorf("line %d: unknown node %q: want secret or file", t.Line, t.Value)
+			nodeErr = fmt.Errorf("line %d: unknown node %q: want secret or file", t.Line, t.Value)
+		}
+		if nodeErr != nil {
+			return secretsMapping{}, nodeErr
 		}
 	}
+}
+
+// appendMappingSecret reads one secret node's children and appends the block
+// to mp. A repeated name is an error.
+func appendMappingSecret(mp *secretsMapping, t kdl.Token, args, kids []kdl.Token, seenSecret map[string]bool) error {
+	if len(args) != 1 {
+		return fmt.Errorf("line %d: secret takes exactly one quoted name", t.Line)
+	}
+	b := mappingSecret{Name: args[0].Value, Line: t.Line}
+	for j := 0; j < len(kids); {
+		key := kids[j]
+		vals := kids[j+1 : j+1+countStrings(kids, j+1)]
+		j += 1 + len(vals)
+		if len(vals) != 1 {
+			return fmt.Errorf("line %d: %s takes exactly one quoted value inside secret", key.Line, key.Value)
+		}
+		v := vals[0].Value
+		switch key.Value {
+		case "tool":
+			b.Tool = v
+		case "ref":
+			b.Ref = v
+		case "env":
+			b.Env = append(b.Env, v)
+		case "upstream":
+			b.Upstream = v
+		case "header":
+			b.Header = v
+		default:
+			return fmt.Errorf("line %d: unknown %s inside secret %s", key.Line, key.Value, b.Name)
+		}
+	}
+	if seenSecret[b.Name] {
+		return fmt.Errorf("line %d: secret %s appears twice", t.Line, b.Name)
+	}
+	seenSecret[b.Name] = true
+	mp.Secrets = append(mp.Secrets, b)
+	return nil
+}
+
+// appendMappingFile reads one file node's children and appends the block to
+// mp. A repeated path is an error.
+func appendMappingFile(mp *secretsMapping, t kdl.Token, args, kids []kdl.Token, seenFile map[string]bool) error {
+	if len(args) != 0 {
+		return fmt.Errorf("line %d: file takes no node arguments; put the path in a path child", t.Line)
+	}
+	if len(kids) != 2 || kids[0].Value != "path" {
+		return fmt.Errorf("line %d: file takes exactly one path child: path \".env\"", t.Line)
+	}
+	p := kids[1].Value
+	if seenFile[p] {
+		return fmt.Errorf("line %d: file %s appears twice", t.Line, p)
+	}
+	seenFile[p] = true
+	mp.Files = append(mp.Files, mappingFile{Path: p, Line: t.Line})
+	return nil
 }
 
 // scanArgs collects the quoted arguments a node carries and returns the
@@ -288,8 +306,41 @@ func (s *server) secretSync(cl *client, m wire.Msg) {
 			m.Path))
 		return
 	}
-	// Every secret block validates before anything mutates, so a bad block
-	// costs nothing and registers nothing.
+	specs, err := mappingSecretSpecs(mp, m.Path)
+	if err != nil {
+		s.reply(cl, m, nil, err)
+		return
+	}
+	registered, kept, err := s.registerMappingSecrets(specs)
+	if err != nil {
+		s.reply(cl, m, nil, err)
+		return
+	}
+	results := s.ingestMappingFiles(mp, m.Path, trusted)
+	failed := s.pushSecretScrub()
+	uncovered := make([]string, 0, len(failed))
+	for id := range failed {
+		uncovered = append(uncovered, id)
+	}
+	sort.Strings(uncovered)
+	for id, err := range failed {
+		log.Printf("pane %s: set-secrets: %v", id, err)
+	}
+	_, dropped, droppedFiles := s.secretActiveSet()
+	warnings := secretSyncWarnings(results, uncovered, dropped, droppedFiles)
+	warning := strings.Join(warnings, "; ")
+	for _, w := range warnings {
+		log.Print(w)
+	}
+	s.reply(cl, m, map[string]any{
+		"mapping": m.Path, "registered": registered, "kept": kept,
+		"files": results, "warning": warning, "uncovered": uncovered,
+	}, nil)
+}
+
+// mappingSecretSpecs validates every secret block before anything mutates, so
+// a bad block costs nothing and registers nothing.
+func mappingSecretSpecs(mp secretsMapping, path string) ([]*session.Secret, error) {
 	specs := make([]*session.Secret, 0, len(mp.Secrets))
 	for i := range mp.Secrets {
 		b := &mp.Secrets[i]
@@ -298,12 +349,17 @@ func (s *server) secretSync(cl *client, m wire.Msg) {
 			Upstream: b.Upstream, Header: b.Header, Env: b.Env,
 		}
 		if err := checkSecretShape(sec); err != nil {
-			s.reply(cl, m, nil, fmt.Errorf("%s line %d: %w", m.Path, b.Line, err))
-			return
+			return nil, fmt.Errorf("%s line %d: %w", path, b.Line, err)
 		}
 		specs = append(specs, sec)
 	}
-	registered, kept := []string{}, []string{}
+	return specs, nil
+}
+
+// registerMappingSecrets adds the blocks the registry does not hold yet and
+// names what registered and what was already there.
+func (s *server) registerMappingSecrets(specs []*session.Secret) (registered, kept []string, err error) {
+	registered, kept = []string{}, []string{}
 	err = s.mutation(func() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -317,11 +373,13 @@ func (s *server) secretSync(cl *client, m wire.Msg) {
 		}
 		return nil
 	})
-	if err != nil {
-		s.reply(cl, m, nil, err)
-		return
-	}
-	dir := filepath.Dir(m.Path)
+	return registered, kept, err
+}
+
+// ingestMappingFiles reads every file block of the mapping. The paths resolve
+// against the mapping's directory.
+func (s *server) ingestMappingFiles(mp secretsMapping, path string, trusted bool) []fileResult {
+	dir := filepath.Dir(path)
 	realDir := dir
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		realDir = resolved
@@ -332,15 +390,12 @@ func (s *server) secretSync(cl *client, m wire.Msg) {
 			dir: dir, realDir: realDir, block: mp.Files[i], trusted: trusted,
 		}))
 	}
-	failed := s.pushSecretScrub()
-	uncovered := make([]string, 0, len(failed))
-	for id := range failed {
-		uncovered = append(uncovered, id)
-	}
-	sort.Strings(uncovered)
-	for id, err := range failed {
-		log.Printf("pane %s: set-secrets: %v", id, err)
-	}
+	return results
+}
+
+// secretSyncWarnings turns the ingest results and the redaction set into the
+// lines the reply carries.
+func secretSyncWarnings(results []fileResult, uncovered, dropped []string, droppedFiles int) []string {
 	var warnings []string
 	for _, r := range results {
 		if r.Error != "" {
@@ -367,7 +422,6 @@ func (s *server) secretSync(cl *client, m wire.Msg) {
 			warnings = append(warnings, fmt.Sprintf("file %s: %d values are outside the %d..%d byte redaction range; they registered nothing and will echo unredacted", r.Path, r.Bounds, pane.MinSecretLen, pane.MaxSecretLen))
 		}
 	}
-	_, dropped, droppedFiles := s.secretActiveSet()
 	if len(dropped) > 0 {
 		warnings = append(warnings, secretCapWarning(dropped))
 	}
@@ -377,14 +431,7 @@ func (s *server) secretSync(cl *client, m wire.Msg) {
 	if len(uncovered) > 0 {
 		warnings = append(warnings, fmt.Sprintf("the redaction set did not reach: %s; the values would echo there unredacted", strings.Join(uncovered, ", ")))
 	}
-	warning := strings.Join(warnings, "; ")
-	for _, w := range warnings {
-		log.Print(w)
-	}
-	s.reply(cl, m, map[string]any{
-		"mapping": m.Path, "registered": registered, "kept": kept,
-		"files": results, "warning": warning, "uncovered": uncovered,
-	}, nil)
+	return warnings
 }
 
 // fileScan is one file block to read: the mapping directory it resolves
