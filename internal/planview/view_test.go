@@ -2,13 +2,12 @@ package planview
 
 import (
 	"dm/internal/plan"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	tea "github.com/charmbracelet/bubbletea"
 )
 
 func newTestView(t *testing.T, plan, state string) viewModel {
@@ -163,15 +162,32 @@ func TestViewClampsTheCursor(t *testing.T) {
 	}
 }
 
+// plainLines strips the styles from a painted column, so an assertion names the
+// text and not the colour between two runs. View() is already plain; the column
+// painters are not, they are what the frame is built from.
+func plainLines(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = stripStyles(l)
+	}
+	return out
+}
+
+// paintedListLines is the list column as the operator reads it.
+func paintedListLines(m viewModel, width int) []string {
+	lines, _ := m.listLines(width)
+	return plainLines(lines)
+}
+
+// press feeds decoded keys, the way the loop does: the model in, the model out.
 func press(t *testing.T, m viewModel, keys ...string) viewModel {
 	t.Helper()
 	for _, k := range keys {
-		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
-		if k == " " {
-			msg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune(" ")}
+		next, action := m.key(Key{Name: k})
+		if action == keyQuit {
+			t.Fatalf("key %q quit the view", k)
 		}
-		next, _ := m.Update(msg)
-		m = next.(viewModel)
+		m = next
 	}
 	return m
 }
@@ -307,12 +323,10 @@ func TestEscapeNeverQuitsAndClosesWhatIsOpen(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state.json")
 	m := newTestView(t, plan, state)
 
-	// In the default view esc does nothing and returns no command.
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if cmd != nil {
-		t.Fatal("esc must not quit the app")
+	// In the default view esc does nothing: it is not a quit.
+	if _, action := m.key(Key{Name: "esc"}); action != keyNone {
+		t.Fatalf("esc asked the loop for action %v", action)
 	}
-	m = next.(viewModel)
 
 	// The legend closes on esc.
 	m = press(t, m, " ", "?")
@@ -333,11 +347,9 @@ func TestEscapeNeverQuitsAndClosesWhatIsOpen(t *testing.T) {
 	if m.overlay != "" {
 		t.Fatalf("overlay %q, want closed", m.overlay)
 	}
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if cmd != nil {
-		t.Fatal("a second esc must not quit the app")
+	if _, action := m.key(Key{Name: "esc"}); action != keyNone {
+		t.Fatal("a second esc must not quit the view")
 	}
-	_ = next
 }
 
 func TestDetailOverlayListsAndReadsFiles(t *testing.T) {
@@ -444,7 +456,7 @@ func TestCardIsOneLinePerField(t *testing.T) {
 	m.plan, m.snap = p, plan.BuildSnapshot(p, pp, st, nil)
 	m.rebuildOrder("")
 
-	box := m.detailBox(100, 7)
+	box := stripStyles(m.detailBox(100, 7))
 	if n := len(strings.Split(box, "\n")); n != 7 {
 		t.Fatalf("card is %d lines, want exactly 7:\n%s", n, box)
 	}
@@ -468,7 +480,7 @@ func TestCardCollapsesMultilineGoalAndNote(t *testing.T) {
 	m.cursor = 0
 	m.rebuildOrder("")
 
-	box := m.detailBox(100, 8)
+	box := stripStyles(m.detailBox(100, 8))
 	if n := len(strings.Split(box, "\n")); n != 8 {
 		t.Fatalf("card is %d lines, want exactly 8:\n%s", n, box)
 	}
@@ -508,7 +520,7 @@ func TestRowsFillTheFrameAndPinTheStatus(t *testing.T) {
 			m := newTestView(t, tc.plan, state)
 			m.width, m.height = tc.width, 40
 
-			lines, _ := m.listLines(tc.width)
+			lines := paintedListLines(m, tc.width)
 			if len(lines) == 0 {
 				t.Fatal("no rows")
 			}
@@ -534,7 +546,7 @@ func TestLongGoalTruncatesInsteadOfPushingTheStatus(t *testing.T) {
 	m := newTestView(t, plan, state)
 	m.width, m.height = 80, 40
 
-	lines, _ := m.listLines(80)
+	lines := paintedListLines(m, 80)
 	var found bool
 	for _, line := range lines {
 		trimmed := strings.TrimRight(line, " ")
@@ -633,6 +645,8 @@ func selectID(t *testing.T, m *viewModel, id string) {
 func loopLine(t *testing.T, m viewModel, id string) string {
 	t.Helper()
 	lines, _ := m.treeLines(m.width)
+	lines = plainLines(lines)
+
 	for _, line := range lines {
 		if strings.Contains(line, id) {
 			return line
@@ -668,14 +682,14 @@ func TestLoopSummaryRow(t *testing.T) {
 func mustTreeLines(t *testing.T, m viewModel) []string {
 	t.Helper()
 	lines, _ := m.treeLines(m.width)
-	return lines
+	return plainLines(lines)
 }
 
 // The child row is short, and the card still holds the full generated goal.
 func TestLoopChildCardKeepsTheFullGoal(t *testing.T) {
 	m := loopViewWith(t, map[string]string{"A": "done", "polish-review-1": "working"}, nil)
 	selectID(t, &m, "polish-review-1")
-	card := m.detailBox(120, 7)
+	card := stripStyles(m.detailBox(120, 7))
 	if !strings.Contains(card, "Adversarial review of round 1 of loop polish") {
 		t.Fatalf("the card should show the full goal:\n%s", card)
 	}
@@ -1040,7 +1054,7 @@ func TestDetailBoxShowsTheLoop(t *testing.T) {
 	m := loopViewWith(t, map[string]string{"A": "done", "polish-review-1": "working"}, nil)
 	selectID(t, &m, "polish")
 
-	box := m.detailBox(120, 7)
+	box := stripStyles(m.detailBox(120, 7))
 	if n := len(strings.Split(box, "\n")); n != 7 {
 		t.Fatalf("loop detail box is %d lines, want 7:\n%s", n, box)
 	}
@@ -1075,7 +1089,7 @@ func TestDetailBoxForAnUnexpandedLoop(t *testing.T) {
 	m.rebuildOrder("")
 	selectID(t, &m, "polish")
 
-	box := m.detailBox(120, 7)
+	box := stripStyles(m.detailBox(120, 7))
 	for _, want := range []string{"focus: correctness", "cap: 2", "d opens the round timeline"} {
 		if !strings.Contains(box, want) {
 			t.Fatalf("missing %q in the loop detail box:\n%s", want, box)
@@ -1224,5 +1238,112 @@ func TestPickerChoosesAnEncounter(t *testing.T) {
 	}
 	if m.statePath != plan.StatePath(second) {
 		t.Fatalf("statePath %q, want %q", m.statePath, plan.StatePath(second))
+	}
+}
+
+// The frame the loop writes is the frame --once prints: the same rows in the
+// same order, clipped to the terminal, with no terminal involved. The Screen is
+// the only thing that paints; render() is the same rows joined by newlines.
+func TestViewFrameIsTheRenderedRows(t *testing.T) {
+	p := writePlan(t, statusPlan)
+	state := filepath.Join(t.TempDir(), "state.json")
+	m := newTestView(t, p, state)
+	m.width, m.height = 80, 20
+
+	f := screen(m)
+	if f.Cols != 80 || f.Rows != 20 {
+		t.Fatalf("frame is %dx%d, want 80x20", f.Cols, f.Rows)
+	}
+	got := string(f.Bytes())
+	if !strings.HasPrefix(got, "\x1b[1;1H") {
+		t.Fatalf("frame does not address its first row: %q", got[:min(20, len(got))])
+	}
+
+	// Each row is addressed from the first column, in order, and the frame ends
+	// with one reset.
+	want := ""
+	for _, line := range frameLines(m) {
+		row := clipVisible(line, f.Cols)
+		want += stripStyles(row)
+	}
+	if !strings.HasSuffix(got, "\x1b[0m") {
+		t.Fatalf("frame does not end with a reset")
+	}
+	if stripStyles(got) != want {
+		t.Fatalf("frame rows:\n got %q\nwant %q", stripStyles(got), want)
+	}
+	for y := 0; y < f.Rows; y++ {
+		if !strings.Contains(got, fmt.Sprintf("\x1b[%d;1H", y+1)) {
+			t.Fatalf("row %d is not addressed", y)
+		}
+	}
+
+	// A frame one row shorter than the last one erases the row it lost, so the
+	// terminal keeps no text from the frame before it.
+	m.height = 19
+	if !strings.Contains(string(screen(m).Bytes()), "\x1b[19;1H") {
+		t.Fatal("the last row of the shorter frame is not addressed")
+	}
+}
+
+// WriteFrame is the loop's whole paint step: one write, one frame, no tty, and
+// the same bytes twice for the same model.
+func TestViewFrameWritesInOnePass(t *testing.T) {
+	p := writePlan(t, statusPlan)
+	state := filepath.Join(t.TempDir(), "state.json")
+	m := newTestView(t, p, state)
+	m.width, m.height = 100, 24
+
+	var first, second counter
+	if err := WriteFrame(m, &first); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFrame(m, &second); err != nil {
+		t.Fatal(err)
+	}
+	if first.writes != 1 {
+		t.Fatalf("WriteFrame wrote in %d calls, want 1", first.writes)
+	}
+	if first.n != second.n {
+		t.Fatalf("two frames of one model differ in size: %d and %d", first.n, second.n)
+	}
+	text := stripStyles(string(screen(m).Bytes()))
+	for _, want := range []string{"dungeon", "space actions", "tree ·", "first"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the frame is missing %q", want)
+		}
+	}
+}
+
+// The loop feeds decoded bytes: a stream of keys moves the cursor and opens the
+// detail pane, with no program and no terminal in the way.
+func TestViewTakesDecodedKeysFromAByteStream(t *testing.T) {
+	p := writePlan(t, statusPlan)
+	state := filepath.Join(t.TempDir(), "state.json")
+	m := newTestView(t, p, state)
+
+	// j, an arrow down, and enter, as a terminal sends them.
+	keys, rest := DecodeAll([]byte("j\x1b[B\r"))
+	if len(rest) != 0 {
+		t.Fatalf("left %q undecoded", rest)
+	}
+	var action keyAction
+	for _, k := range keys {
+		m, action = m.key(k)
+		if action == keyQuit {
+			t.Fatal("the stream quit the view")
+		}
+	}
+	if m.overlay != "detail" {
+		t.Fatalf("enter in the stream opened overlay %q, want detail", m.overlay)
+	}
+	if got := len(m.order); got != 3 || m.selectedID() != "C" {
+		t.Fatalf("two moves and an enter left order %d, selected %q, want C", got, m.selectedID())
+	}
+
+	// A half sequence stays in the caller's hands and changes nothing.
+	keys, rest = DecodeAll([]byte("\x1b[5"))
+	if len(keys) != 0 || string(rest) != "\x1b[5" {
+		t.Fatalf("half a sequence decoded to %v with rest %q", keys, rest)
 	}
 }

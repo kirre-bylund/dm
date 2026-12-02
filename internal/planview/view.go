@@ -3,6 +3,7 @@ package planview
 import (
 	"context"
 	"dm/internal/plan"
+	"dm/internal/theme"
 	"fmt"
 	"io"
 	"os"
@@ -11,32 +12,62 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 // The TUI is a renderer over the same Snapshot the plain table uses. It adds no
 // truth: everything on screen comes from the plan, the state, and the
 // multiplexer.
+//
+// The styles are the theme's, not a styling library's: a viewStyle is a settable
+// set of colours and weights, and it paints one run of text. The rows are
+// composed here and written through the runtime's Screen; the box, the centring
+// and the padding the old renderer got from that library are rows and cells in
+// viewrender.go.
+
+// viewStyle is one run's emphasis: a foreground, a ground and the theme's
+// attribute bits. The zero style paints nothing, so prose stays plain.
+type viewStyle struct {
+	fg, bg theme.RGB
+	attrs  uint8
+}
+
+// Render paints text with the style. Every attribute the theme knows is written
+// from the reset state, so a run never inherits the weight of the one before it.
+func (s viewStyle) Render(text string) string {
+	if text == "" || s == (viewStyle{}) {
+		return text
+	}
+	st := theme.Style{Attrs: s.attrs}
+	if s.fg != (theme.RGB{}) {
+		st.Fg = toColor(s.fg)
+	}
+	if s.bg != (theme.RGB{}) {
+		st.Bg = toColor(s.bg)
+	}
+	return st.SGR() + text + "\x1b[0m"
+}
 
 var (
-	titleStyle    = lipgloss.NewStyle().Bold(true)
-	dimStyle      = lipgloss.NewStyle().Faint(true)
-	boldStyle     = lipgloss.NewStyle().Bold(true)
-	sectionStyle  = lipgloss.NewStyle().Bold(true).Faint(true)
-	selectedStyle = lipgloss.NewStyle().Bold(true).Reverse(true)
-	panelStyle    = lipgloss.NewStyle().Border(lipgloss.NormalBorder(), false, false, false, true).PaddingLeft(1)
-	ruleStyle     = lipgloss.NewStyle().Faint(true)
+	titleStyle    = viewStyle{attrs: theme.AttrBold}
+	dimStyle      = viewStyle{attrs: theme.AttrFaint}
+	boldStyle     = viewStyle{attrs: theme.AttrBold}
+	sectionStyle  = viewStyle{attrs: theme.AttrBold | theme.AttrFaint}
+	selectedStyle = viewStyle{attrs: theme.AttrBold | theme.AttrReverse}
+	ruleStyle     = viewStyle{attrs: theme.AttrFaint}
+	// borderStyle paints a box's glyphs; the prefix pane names itself in the
+	// same colour its own border used to take.
+	borderStyle = viewStyle{fg: theme.PaletteRGB(63)}
 
-	statusStyles = map[string]lipgloss.Style{
-		"blocked":  lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("203")),
-		"failed":   lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214")),
-		"working":  lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42")),
-		"ready":    lipgloss.NewStyle().Foreground(lipgloss.Color("220")),
-		"waiting":  lipgloss.NewStyle().Faint(true),
-		"unproven": lipgloss.NewStyle().Foreground(lipgloss.Color("213")),
-		"rejected": lipgloss.NewStyle().Foreground(lipgloss.Color("203")),
-		"done":     lipgloss.NewStyle().Foreground(lipgloss.Color("71")),
-		"canceled": lipgloss.NewStyle().Faint(true),
+	statusStyles = map[string]viewStyle{
+		"blocked":  {fg: theme.PaletteRGB(203), attrs: theme.AttrBold},
+		"failed":   {fg: theme.PaletteRGB(214), attrs: theme.AttrBold},
+		"working":  {fg: theme.PaletteRGB(42), attrs: theme.AttrBold},
+		"ready":    {fg: theme.PaletteRGB(220)},
+		"waiting":  {attrs: theme.AttrFaint},
+		"unproven": {fg: theme.PaletteRGB(213)},
+		"rejected": {fg: theme.PaletteRGB(203)},
+		"done":     {fg: theme.PaletteRGB(71)},
+		"canceled": {attrs: theme.AttrFaint},
 	}
 )
 
@@ -50,6 +81,67 @@ type refreshedMsg struct {
 }
 
 type focusMsg struct{ err error }
+
+// keyAction is what the loop must do after one key. The model never runs a
+// command itself: it reports what the loop should do, so a key can be applied by
+// a test with no program and no terminal.
+type keyAction int
+
+const (
+	keyNone keyAction = iota
+	// keyQuit leaves the view.
+	keyQuit
+	// keyReload re-reads the plan, the state and the multiplexer.
+	keyReload
+	// keyFocus jumps to the selected unit's pane.
+	keyFocus
+)
+
+// key applies one decoded key and reports what the loop must do next.
+func (m viewModel) key(k Key) (viewModel, keyAction) {
+	m.notice = ""
+	if m.choiceMode() {
+		return m.choose(k.Name)
+	}
+	if m.prefix {
+		m.prefix = false
+		return m.prefixKey(k.Name)
+	}
+	if k.Name == " " {
+		m.prefix = true
+		return m, keyNone
+	}
+	if k.Name == "esc" && m.help {
+		m.help = false
+		return m, keyNone
+	}
+	if m.overlay != "" && m.handleOverlayKey(k.Name) {
+		return m, keyNone
+	}
+	switch k.Name {
+	case "esc":
+		return m, keyNone
+	case "ctrl+c":
+		return m, keyQuit
+	case "d", "enter":
+		if l := m.snapLoop(m.selectedID()); l != nil {
+			m.overlay, m.cardID = "loop", ""
+			m.roundIdx = m.currentRoundIndex(*l)
+		} else {
+			m.overlay, m.cardID, m.artIdx = "detail", "", 0
+		}
+	case "j", "down":
+		m.cursor++
+	case "k", "up":
+		m.cursor--
+	case "g", "home":
+		m.cursor = 0
+	case "G", "end":
+		m.cursor = len(m.order) - 1
+	}
+	m.clampCursor()
+	return m, keyNone
+}
 
 // focusCmd jumps the operator to the chosen unit's lane. A live agent is
 // exact; with none, the pane hint recorded at spawn is used.
@@ -173,15 +265,14 @@ func newViewModel(planPath, statePath string, interval time.Duration) viewModel 
 	}
 }
 
-func (m viewModel) Init() tea.Cmd {
-	if m.choiceMode() {
-		return nil
+// resize takes a new terminal size and re-renders what depends on it.
+func (m viewModel) resize(width, height int) viewModel {
+	m.width, m.height = width, height
+	if m.overlay == "reader" {
+		m.renderReader()
+		m.reflowSearch()
 	}
-	return tea.Batch(m.refresh(), tick(m.interval))
-}
-
-func tick(d time.Duration) tea.Cmd {
-	return tea.Tick(d, func(t time.Time) tea.Msg { return tickMsg(t) })
+	return m
 }
 
 // loadSnapshot re-reads the plan, the state, and the multiplexer, letting the
@@ -205,89 +296,9 @@ func loadSnapshotFor(session Session, planPath, statePath, backend string) refre
 	return refreshedMsg{plan: p, state: st, snap: snap}
 }
 
-// refresh is a command so the UI never blocks on a file read or a multiplexer
-// call.
-func (m viewModel) refresh() tea.Cmd {
-	planPath, statePath, backend := m.planPath, m.statePath, m.backend
-	return func() tea.Msg { return loadSnapshotFor(m.session, planPath, statePath, backend) }
-}
-
-func (m viewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.width, m.height = msg.Width, msg.Height
-		if m.overlay == "reader" {
-			m.renderReader()
-			m.reflowSearch()
-		}
-		return m, nil
-
-	case tickMsg:
-		return m, tea.Batch(m.refresh(), tick(m.interval))
-
-	case refreshedMsg:
-		if msg.err != nil {
-			m.err = msg.err
-			return m, nil
-		}
-		m.err = nil
-		keep := m.selectedID()
-		m.plan, m.state, m.snap = msg.plan, msg.state, msg.snap
-		m.rebuildOrder(keep)
-		return m, nil
-
-	case focusMsg:
-		if msg.err != nil {
-			m.notice = "cannot focus: " + msg.err.Error()
-		}
-		return m, nil
-
-	case tea.KeyMsg:
-		m.notice = ""
-		key := msg.String()
-		if m.choiceMode() {
-			return m, m.choose(key)
-		}
-		if m.prefix {
-			m.prefix = false
-			return m, m.runPrefix(key)
-		}
-		if key == " " {
-			m.prefix = true
-			return m, nil
-		}
-		if key == "esc" && m.help {
-			m.help = false
-			return m, nil
-		}
-		if m.overlay != "" && m.handleOverlayKey(key) {
-			return m, nil
-		}
-		switch key {
-		case "esc":
-			return m, nil
-		case "ctrl+c":
-			return m, tea.Quit
-		case "d", "enter":
-			if l := m.snapLoop(m.selectedID()); l != nil {
-				m.overlay, m.cardID = "loop", ""
-				m.roundIdx = m.currentRoundIndex(*l)
-			} else {
-				m.overlay, m.cardID, m.artIdx = "detail", "", 0
-			}
-		case "j", "down":
-			m.cursor++
-		case "k", "up":
-			m.cursor--
-		case "g", "home":
-			m.cursor = 0
-		case "G", "end":
-			m.cursor = len(m.order) - 1
-		}
-		m.clampCursor()
-		return m, nil
-	}
-	return m, nil
+// reload re-reads the plan, the state and the multiplexer.
+func (m viewModel) reload() refreshedMsg {
+	return loadSnapshotFor(m.session, m.planPath, m.statePath, m.backend)
 }
 
 // prefixMenu is the set of actions behind space. Motion, fold, detail and the
@@ -306,38 +317,38 @@ var prefixMenu = []struct{ key, label string }{
 	{"q", "quit"},
 }
 
-// runPrefix executes one prefixed action. esc cancels; an unknown
-// key says so and returns, so a stray press never changes the run.
-func (m *viewModel) runPrefix(key string) tea.Cmd {
-	switch key {
+// prefixKey executes one prefixed action. esc cancels; an unknown key says so
+// and returns, so a stray press never changes the run.
+func (m viewModel) prefixKey(name string) (viewModel, keyAction) {
+	switch name {
 	case "esc":
-		return nil
+		return m, keyNone
 	case "ctrl+c":
-		return tea.Quit
+		return m, keyQuit
 	case " ":
 		m.toggleFold()
 	case "o":
 		u, ok := m.cardRow()
 		if !ok || u.Link == "" {
 			m.notice = "no link on this unit"
-			return nil
+			return m, keyNone
 		}
 		if err := OpenURL(u.Link); err != nil {
 			m.notice = "cannot open: " + err.Error()
 		}
-		return nil
+		return m, keyNone
 	case "f":
 		u, ok := m.focusTarget()
 		if !ok {
-			return nil
+			return m, keyNone
 		}
 		if u.Agent == "" {
 			m.openReport(u)
-			return nil
+			return m, keyNone
 		}
-		return m.focusCmd()
+		return m, keyFocus
 	case "r":
-		return m.refresh()
+		return m, keyReload
 	case "t":
 		m.mode = "tree"
 		m.rebuildOrder(m.selectedID())
@@ -363,12 +374,12 @@ func (m *viewModel) runPrefix(key string) tea.Cmd {
 	case "?":
 		m.help = !m.help
 	case "q":
-		return tea.Quit
+		return m, keyQuit
 	default:
-		m.notice = "no action on " + key
+		m.notice = "no action on " + name
 	}
 	m.clampCursor()
-	return nil
+	return m, keyNone
 }
 
 // prefixBox is the which-key pane: every action the prefix can take, drawn
@@ -394,12 +405,7 @@ func (m viewModel) prefixBox() string {
 		rows = append(rows, row)
 	}
 	head := dimStyle.Render("space") + "   " + dimStyle.Render("esc cancels")
-	body := head + "\n" + strings.Join(rows, "\n")
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("63")).
-		Padding(0, 1).
-		Render(body)
+	return box(head+"\n"+strings.Join(rows, "\n"), 0, borderStyle)
 }
 
 // overlayBottomRight draws box over the last rows of body, flush right. Each
@@ -408,7 +414,7 @@ func (m viewModel) prefixBox() string {
 func overlayBottomRight(body, box string, width int) string {
 	lines := strings.Split(body, "\n")
 	boxLines := strings.Split(box, "\n")
-	pad := width - lipgloss.Width(box)
+	pad := width - displayWidth(box)
 	if pad < 0 {
 		pad = 0
 	}
@@ -427,8 +433,8 @@ func (m viewModel) choiceMode() bool { return len(m.choosing) > 0 }
 
 // choose moves the picker and opens the selected encounter. No plan is loaded
 // until a choice is made.
-func (m *viewModel) choose(key string) tea.Cmd {
-	switch key {
+func (m viewModel) choose(name string) (viewModel, keyAction) {
+	switch name {
 	case "j", "down":
 		m.choice++
 	case "k", "up":
@@ -438,12 +444,12 @@ func (m *viewModel) choose(key string) tea.Cmd {
 		m.choosing = nil
 		if e.Err != nil {
 			m.err = fmt.Errorf("%s: %w", plan.ShortPath(e.Path), e.Err)
-			return nil
+			return m, keyNone
 		}
 		m.planPath, m.statePath = e.Path, plan.StatePath(e.Path)
-		return tea.Batch(m.refresh(), tick(m.interval))
+		return m, keyReload
 	case "q", "esc", "ctrl+c":
-		return tea.Quit
+		return m, keyQuit
 	}
 	if m.choice < 0 {
 		m.choice = 0
@@ -451,7 +457,7 @@ func (m *viewModel) choose(key string) tea.Cmd {
 	if m.choice >= len(m.choosing) {
 		m.choice = len(m.choosing) - 1
 	}
-	return nil
+	return m, keyNone
 }
 
 // choiceView is the encounter picker: one line per plan, most recently touched first.
@@ -475,13 +481,9 @@ func (m viewModel) choiceView() string {
 			b.WriteString("\n")
 		}
 	}
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		Padding(0, 1).
-		Render(b.String())
-	content := titleStyle.Render("dungeon") + "  choose an encounter\n\n" + box + "\n\n" +
+	content := titleStyle.Render("dungeon") + "  choose an encounter\n\n" + box(b.String(), 0, viewStyle{}) + "\n\n" +
 		dimStyle.Render("j/k move · enter open · q quit")
-	return lipgloss.Place(max(40, m.width), max(12, m.height), lipgloss.Center, lipgloss.Center, content)
+	return centerBlock(content, max(40, m.width), max(12, m.height))
 }
 
 // toggleFold folds or unfolds the selected branch. It sits behind the prefix on space.
@@ -649,7 +651,9 @@ func (m viewModel) cardRow() (plan.UnitRow, bool) {
 	return m.selected()
 }
 
-func (m viewModel) render() string {
+// compose is the frame as text: the header, the body and the footer, in that
+// order, at the model's geometry. Screen turns the same lines into rows.
+func (m viewModel) compose() string {
 	if m.choiceMode() {
 		return m.choiceView()
 	}
@@ -719,12 +723,7 @@ func (m viewModel) helpView() string {
 	}
 	b.WriteString("\n" + dimStyle.Render("∧N on a row: it joins N inputs. [+N] on a folded row: N units hidden."))
 	width := min(max(60, m.width/2), m.width-2)
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		Padding(0, 1).
-		Width(width).
-		Render(b.String())
-	return lipgloss.Place(m.width, max(4, m.height-5), lipgloss.Center, lipgloss.Center, box)
+	return centerBlock(box(strings.TrimSuffix(b.String(), "\n"), width, viewStyle{}), m.width, max(4, m.height-5))
 }
 
 func (m viewModel) headerView() string {
@@ -765,7 +764,7 @@ func (m viewModel) bodyView() string {
 	if detailH == 0 {
 		return body
 	}
-	return lipgloss.NewStyle().Height(rows).Render(body) + "\n" + m.detailBox(width, detailH)
+	return padLines(body, rows) + "\n" + m.detailBox(width, detailH)
 }
 
 // listLines renders the left column and returns the line the cursor is on, so
@@ -950,11 +949,9 @@ func (m viewModel) detailBox(width, height int) string {
 	}
 	lines = lines[:max(0, height-2)]
 
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		Padding(0, 1).
-		Width(max(10, inner+2)). // lipgloss counts padding inside Width; +2 keeps the box at the frame width
-		Render(strings.Join(lines, "\n"))
+	// The border and the padding are the box's own cells, so the interior is
+	// height-2 rows and width-2 cells: the box sits exactly on the frame.
+	return box(strings.Join(lines, "\n"), max(10, inner+2), viewStyle{})
 }
 
 // unitDetailLines is the bottom strip for a unit: what it is, what it waits
@@ -1078,7 +1075,7 @@ func whereWidth(s plan.Snapshot) int {
 }
 
 func spread(left, right string, width int) string {
-	gap := width - lipgloss.Width(left) - lipgloss.Width(right)
+	gap := width - displayWidth(left) - displayWidth(right)
 	if gap < 1 {
 		gap = 1
 	}
@@ -1131,8 +1128,6 @@ func orDash(s string) string {
 	return s
 }
 
-// IsTerminal reports whether w is a character device, so view can fall back to
-// a single frame when output is piped.
 // IsTerminal reports whether w is a terminal, so a piped frame is printed
 // once instead of drawn live.
 func IsTerminal(w io.Writer) bool {
@@ -1147,9 +1142,18 @@ func IsTerminal(w io.Writer) bool {
 	return info.Mode()&os.ModeCharDevice != 0
 }
 
+// applyRefresh takes a new snapshot and keeps the cursor on the same unit. A
+// read that failed leaves the last snapshot on screen and shows the error.
 func (m viewModel) applyRefresh(r refreshedMsg) viewModel {
-	next, _ := m.Update(r)
-	return next.(viewModel)
+	if r.err != nil {
+		m.err = r.err
+		return m
+	}
+	m.err = nil
+	keep := m.selectedID()
+	m.plan, m.state, m.snap = r.plan, r.state, r.snap
+	m.rebuildOrder(keep)
+	return m
 }
 
 // loadValidPlan reads a plan the view can draw. plan.LoadPlan already decodes,
@@ -1161,4 +1165,59 @@ func loadValidPlan(path string) (plan.Plan, bool) {
 		return plan.Plan{}, false
 	}
 	return p, true
+}
+
+// The loop that drives this model is still the bubbletea program run.go starts,
+// and fleetview.go hands it the same messages. These five methods are that
+// program's interface: one decoded key in, one model out, and the command the
+// model asked for. They are the last of that library in this file and they go
+// with run.go when the loop moves onto the runtime.
+
+func (m viewModel) Init() tea.Cmd {
+	if m.choiceMode() {
+		return nil
+	}
+	return tea.Batch(m.refresh(), tick(m.interval))
+}
+
+func tick(d time.Duration) tea.Cmd {
+	return tea.Tick(d, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+// refresh is a command so the UI never blocks on a file read or a multiplexer
+// call.
+func (m viewModel) refresh() tea.Cmd {
+	return func() tea.Msg { return m.reload() }
+}
+
+func (m viewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		return m.resize(msg.Width, msg.Height), nil
+
+	case tickMsg:
+		return m, tea.Batch(m.refresh(), tick(m.interval))
+
+	case refreshedMsg:
+		return m.applyRefresh(msg), nil
+
+	case focusMsg:
+		if msg.err != nil {
+			m.notice = "cannot focus: " + msg.err.Error()
+		}
+		return m, nil
+
+	case tea.KeyMsg:
+		next, action := m.key(Key{Name: msg.String()})
+		switch action {
+		case keyQuit:
+			return next, tea.Quit
+		case keyReload:
+			return next, tea.Batch(next.refresh(), tick(next.interval))
+		case keyFocus:
+			return next, next.focusCmd()
+		}
+		return next, nil
+	}
+	return m, nil
 }
