@@ -1,0 +1,14 @@
+# golangci-lint v2. The linter set is pinned, because a later release that
+# widens the default set would change a report the operator reads as this
+# tree's warnings. Everything else lives on the command line in `make lint-go`.
+version: "2"
+
+linters:
+  default: standard
+  exclusions:
+    rules:
+      # fmt.Fprint* writes to a display: a terminal, or a buffer no caller can
+      # make fail. The error says the screen did not take a line, never that a
+      # result is lost, so the operator cannot act on it. Not a finding.
+      - linters: [errcheck]
+        text: "Error return value of `fmt\\.Fprint"

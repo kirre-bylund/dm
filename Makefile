@@ -39,6 +39,9 @@ help:
 		gremlins "mutation-test every package, fail on survivors; records sha, date and packages in $(GREMLINS_MANIFEST)" \
 		gremlins-pkg "mutation-test one package, e.g. PKG=pane; drops the manifest, so the results no longer claim one run" \
 		gremlins-check "$$note" \
+		lint "report golangci-lint and aislop into $(LINT_OUT)/; findings never fail it, LINT_GATE=1 does" \
+		lint-go "golangci-lint, every default linter, uncapped, into $(LINT_OUT)/golangci.*" \
+		lint-slop "aislop $(AISLOP_VERSION) scan, verbose text and JSON, into $(LINT_OUT)/aislop.*" \
 		docs-internals "regenerate docs/internals/generated/package-graph.md" \
 		kit-copy "mirror skills/ into internal/provision/kit, the copy the binary carries with go:embed" \
 		kit-check "fail when the embedded kit differs from skills/ by one byte" \
@@ -127,6 +130,79 @@ gremlins-check:
 		exit 1; \
 	fi; \
 	echo "gremlins-check: results recorded at $$recorded ($$when), current HEAD"
+
+# Reporting only. Two analysers, one directory, no gate: this tree finds far
+# more than it passes today, so both targets run to completion, keep every
+# finding, and exit 0. LINT_GATE=1 is the later switch that fails on findings.
+# A broken tool is not findings: the target reads the JSON report back and fails
+# when there is none, whatever exit code the tool chose. golangci-lint caps
+# issues per linter by default, which would hide most of the list, so both caps
+# are lifted. aislop comes from npm, so the first run of a version needs the
+# network; npx caches it afterwards.
+#
+# One owner per language class. golangci-lint owns the Go linters, with the
+# config above deciding what a Go finding is; aislop's go/* rules are ignored,
+# because they would report the same checks with a second, weaker policy.
+# aislop keeps its own ai-slop rules and the JavaScript ones.
+#
+# docs/assets/asciinema is excluded: PROVENANCE says it is upstream byte for
+# byte, so its unused CSS classes are not this tree's to fix.
+# skills and internal/provision/kit are excluded for the same reason: a pi
+# extension is installed as one file, and provision copies exactly the four
+# kit artefacts byte for byte. Splitting a 700-line extension into modules
+# would change that contract, so its size is a shape, not a finding.
+LINT_OUT       := lint-results
+AISLOP_VERSION ?= 0.24.0
+GOLANGCI_LINT  ?= golangci-lint
+LINT_GATE      ?=
+LINT_MANIFEST  := $(LINT_OUT)/manifest.txt
+
+.PHONY: lint
+lint: lint-go lint-slop
+	@printf 'sha %s\ndate %s\ngolangci-lint %s\naislop %s\n' \
+		"$$(git rev-parse HEAD)" \
+		"$$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+		"$$($(GOLANGCI_LINT) --version | sed 's/^golangci-lint has version //; s/ built with.*//')" \
+		"$(AISLOP_VERSION)" > $(LINT_MANIFEST)
+	@echo "lint: reports and manifest in $(LINT_OUT)/"
+
+.PHONY: lint-go
+lint-go:
+	@rm -f $(LINT_MANIFEST) $(LINT_OUT)/golangci.txt $(LINT_OUT)/golangci.json $(LINT_OUT)/golangci.summary
+	@mkdir -p $(LINT_OUT)
+	@$(GOLANGCI_LINT) run --color never --timeout 10m \
+		--max-issues-per-linter 0 --max-same-issues 0 \
+		--output.text.path $(LINT_OUT)/golangci.txt \
+		--output.json.path $(LINT_OUT)/golangci.json \
+		> $(LINT_OUT)/golangci.summary 2> $(LINT_OUT)/golangci.err; \
+	code=$$?; \
+	n=$$(jq -r '.Issues | length' $(LINT_OUT)/golangci.json 2>/dev/null); \
+	if [ -z "$$n" ]; then \
+		echo "lint-go: golangci-lint wrote no usable JSON report (exit $$code)"; \
+		rm -f $(LINT_OUT)/golangci.txt $(LINT_OUT)/golangci.json; \
+		tail -5 $(LINT_OUT)/golangci.err; \
+		exit 1; \
+	fi; \
+	cat $(LINT_OUT)/golangci.summary; \
+	echo "lint-go: $$n issue(s), full list in $(LINT_OUT)/golangci.txt"; \
+	if [ -n "$(LINT_GATE)" ] && [ "$$n" -ne 0 ]; then exit 1; fi
+
+.PHONY: lint-slop
+lint-slop:
+	@rm -f $(LINT_MANIFEST) $(LINT_OUT)/aislop.txt $(LINT_OUT)/aislop.json
+	@mkdir -p $(LINT_OUT)
+	@npx --yes aislop@$(AISLOP_VERSION) scan --exclude 'docs/assets/asciinema/**,skills/**,internal/provision/kit/**' --ignore 'go/errcheck,go/staticcheck,go/unused,go/ineffassign' --verbose > $(LINT_OUT)/aislop.txt 2> $(LINT_OUT)/aislop.err; \
+	npx --yes aislop@$(AISLOP_VERSION) scan --exclude 'docs/assets/asciinema/**,skills/**,internal/provision/kit/**' --ignore 'go/errcheck,go/staticcheck,go/unused,go/ineffassign' --json > $(LINT_OUT)/aislop.json 2>> $(LINT_OUT)/aislop.err; \
+	n=$$(jq -r '.diagnostics | length' $(LINT_OUT)/aislop.json 2>/dev/null); \
+	if [ -z "$$n" ] || ! grep -q 'Scan result' $(LINT_OUT)/aislop.txt; then \
+		echo "lint-slop: aislop wrote no usable report"; \
+		rm -f $(LINT_OUT)/aislop.txt $(LINT_OUT)/aislop.json; \
+		tail -5 $(LINT_OUT)/aislop.err; \
+		exit 1; \
+	fi; \
+	jq -r '"lint-slop: score \(.score) \(.label), \(.summary.errors) error(s), \(.summary.warnings) warning(s), \(.summary.fixable) fixable"' $(LINT_OUT)/aislop.json; \
+	echo "lint-slop: $$n finding(s), full list in $(LINT_OUT)/aislop.txt"; \
+	if [ -n "$(LINT_GATE)" ] && [ "$$n" -ne 0 ]; then exit 1; fi
 
 # The install is one file. dm answers every plan verb itself when it is started
 # as `dungeon` (main.go reads argv[0]), so the alias is a link, never a second
