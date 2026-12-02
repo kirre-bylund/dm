@@ -1,3 +1,7 @@
+/* global applyReadOnly, closePane, hasSession, noteSeen, pollSession, renderNeeds, renderPaneActions, renderPaneChrome, renderSummary, renderThumbs, renderVisible, syncAsk, thumbsOn */
+/* exported armed, catalogue, el, fleet, HISTORY_MAX, HISTORY_STEP, loadFleet, MARK_MS, needCards, needKey, openShells, pollMarks, REFRESH_MS, repaintTimer, seen, sheetOpen, sheetPending, sheetPushed, shelfOpen, target, TEXT_POLL_MS, timers */
+/* eslint-disable no-unused-vars -- exported to the other classic scripts */
+
 // dm web: the phone's view of a session. The fleet polls, one pane streams.
 // Everything arrives already shaped by the server, so this file only paints.
 

@@ -1,3 +1,7 @@
+/* global $, activeScroll, actRow, agoOf, askRow, clockOf, costText, durText, el, iconOf, markFollow, pane */
+/* exported closeTextStream */
+/* eslint-disable no-unused-vars -- exported to the other classic scripts */
+
 // closeTextStream hangs up one pane's record stream, so a page in a pocket
 // holds no connection.
 function closeTextStream(at = pane) {

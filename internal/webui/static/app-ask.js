@@ -1,3 +1,7 @@
+/* global $, agoOf, applyReply, banner, disarm, el, fetchAPI, fleet, loadFleet, pane, runAction */
+/* exported composePost, syncAsk */
+/* eslint-disable no-unused-vars -- exported to the other classic scripts */
+
 // askState is the form on screen: the ask it belongs to, one entry per
 // question, the preview rows the reader opened, the refusal a refused answer
 // left, and whether this page already answered it. It outlives a poll, so a

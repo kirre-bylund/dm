@@ -1,3 +1,7 @@
+/* global $, closePictures, dirty, dismissSheet, el, fleet, openShells, paneRow, renderBox, renderThumbs, shelfOpen, tab, thumbsOn */
+/* exported applyReadOnly, NEED_STATES, paneHash, setTab */
+/* eslint-disable no-unused-vars -- exported to the other classic scripts */
+
 // applyReadOnly hides the commands that write, so the page never offers a tap
 // that answers 403. Views stay: the view switch, the picture toggle and the
 // fold only read, and a read only page that hid them would hide the session

@@ -1,3 +1,7 @@
+/* global $, api, applyReply, banner, closeTextStream, fetchAPI, HISTORY_MAX, HISTORY_STEP, markFollow, paintScreenText, pane, queryToken, TOKEN */
+/* exported loadOlder, openTextStream */
+/* eslint-disable no-unused-vars -- exported to the other classic scripts */
+
 // XTERM_LEVELS is the 6x6x6 colour cube of the 256 palette, the same one the
 // terminal builds.
 const XTERM_LEVELS = [0, 95, 135, 175, 215, 255];
