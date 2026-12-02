@@ -102,8 +102,35 @@ func PlanFixes(p plan.Plan, st *plan.State, d Digest) []string {
 	return out
 }
 
-func (d Digest) empty() bool {
-	return len(d.Dispatched)+len(d.Would)+len(d.WouldSettle)+len(d.WouldBlock)+len(d.Done)+len(d.Failed)+len(d.Rejected)+len(d.Unproven)+len(d.Blocked)+len(d.NoLane) == 0
+// reportStateWrite names a state write the store refused. The state is the
+// record the fleet is judged by, so the failure is printed rather than dropped:
+// a lane reported as settled while its state still says working is a fleet that
+// disagrees with itself. A nil out writes to stderr, for a caller with no
+// writer of its own.
+func reportStateWrite(out io.Writer, id, status string, err error) {
+	if out == nil {
+		out = os.Stderr
+	}
+	fmt.Fprintf(out, "could not record %s as %s: %v\n", id, status, err)
+}
+
+// setUnit writes one unit status and reports whether the state took it. A
+// caller that gets false must not report the status it asked for.
+func setUnit(out io.Writer, st *plan.State, id, status, note string) bool {
+	if err := st.SetUnit(id, status, note); err != nil {
+		reportStateWrite(out, id, status, err)
+		return false
+	}
+	return true
+}
+
+// setMinion writes one minion status and reports whether the state took it.
+func setMinion(out io.Writer, st *plan.State, id, status, note string) bool {
+	if err := st.SetMinion(id, status, note); err != nil {
+		reportStateWrite(out, id, status, err)
+		return false
+	}
+	return true
 }
 
 func (d Digest) String() string {
@@ -357,9 +384,17 @@ func dispatchUnit(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Pl
 // Settle runs the acceptance command. It is the only path to done.
 func Settle(ctx context.Context, o DispatchOpts, p plan.Plan, st *plan.State, u plan.Unit, m plan.Minion) string {
 	report := ReportPath(o.PlanPath, u.ID)
+	// judge records the outcome it was asked for. A write the state refused
+	// leaves the unit where it was, so nothing is claimed and the next sweep
+	// judges it again.
+	judge := func(status, note string) string {
+		if !setUnit(o.Out, st, u.ID, status, note) {
+			return "held"
+		}
+		return status
+	}
 	if _, err := os.Stat(report); err != nil {
-		st.SetUnit(u.ID, "blocked", "settled with no report at "+report)
-		return "blocked"
+		return judge("blocked", "settled with no report at "+report)
 	}
 	// Dungeon commits the lane's work on the lane branch before the accept runs.
 	// A change outside the unit's paths still blocks the unit and names the files.
@@ -371,8 +406,7 @@ func Settle(ctx context.Context, o DispatchOpts, p plan.Plan, st *plan.State, u 
 		return SettleVerdict(st, u, report)
 	}
 	if u.Accept == "" {
-		st.SetUnit(u.ID, "unproven", "no accept command, so nothing can prove it")
-		return "unproven"
+		return judge("unproven", "no accept command, so nothing can prove it")
 	}
 	cmdCtx, cancel := AcceptContext(ctx, o)
 	defer cancel()
@@ -385,8 +419,7 @@ func Settle(ctx context.Context, o DispatchOpts, p plan.Plan, st *plan.State, u 
 			// settles it.
 			return "held"
 		}
-		st.SetUnit(u.ID, "rejected", fmt.Sprintf("accept failed: %s (%s)", u.Accept, receipt))
-		return "rejected"
+		return judge("rejected", fmt.Sprintf("accept failed: %s (%s)", u.Accept, receipt))
 	}
 	note := fmt.Sprintf("accept: %s ok (%s)", u.Accept, receipt)
 	if laneNote != "" {
@@ -396,8 +429,7 @@ func Settle(ctx context.Context, o DispatchOpts, p plan.Plan, st *plan.State, u 
 		// parent can see what carried them.
 		note += "; " + laneNote
 	}
-	st.SetUnit(u.ID, "done", note)
-	return "done"
+	return judge("done", note)
 }
 
 // AcceptContext bounds one accept command by its own limit and by the sweep's
@@ -461,7 +493,9 @@ func AcceptCutShort(cmdCtx context.Context, o DispatchOpts) bool {
 func SettleVerdict(st *plan.State, u plan.Unit, report string) string {
 	raw, err := os.ReadFile(report)
 	if err != nil {
-		st.SetUnit(u.ID, "blocked", "settled with no readable report at "+report)
+		if !setUnit(nil, st, u.ID, "blocked", "settled with no readable report at "+report) {
+			return "held"
+		}
 		return "blocked"
 	}
 	seen := "none"
@@ -474,12 +508,16 @@ func SettleVerdict(st *plan.State, u plan.Unit, report string) string {
 			seen = line
 		}
 		if line == u.Verdict {
-			st.SetUnit(u.ID, "done", "verdict: "+line)
+			if !setUnit(nil, st, u.ID, "done", "verdict: "+line) {
+				return "held"
+			}
 			return "done"
 		}
 	}
-	st.SetUnit(u.ID, "failed",
-		fmt.Sprintf("wanted verdict %q, last Merge verdict: %s", u.Verdict, seen))
+	if !setUnit(nil, st, u.ID, "failed",
+		fmt.Sprintf("wanted verdict %q, last Merge verdict: %s", u.Verdict, seen)) {
+		return "held"
+	}
 	return "failed"
 }
 
@@ -524,7 +562,9 @@ func Reconcile(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan,
 				d.WouldBlock = append(d.WouldBlock, u.ID)
 				continue
 			}
-			st.SetUnit(u.ID, "blocked", "minion "+m.ID+" has no live agent")
+			if !setUnit(o.Out, st, u.ID, "blocked", "minion "+m.ID+" has no live agent") {
+				continue
+			}
 			d.Blocked = append(d.Blocked, u.ID)
 			progressed = true
 			continue
@@ -555,7 +595,9 @@ func Reconcile(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan,
 				d.WouldBlock = append(d.WouldBlock, u.ID)
 				continue
 			}
-			st.SetUnit(u.ID, "blocked", "lane is waiting on you in "+a.Pane)
+			if !setUnit(o.Out, st, u.ID, "blocked", "lane is waiting on you in "+a.Pane) {
+				continue
+			}
 			d.Blocked = append(d.Blocked, u.ID)
 			progressed = true
 			continue
@@ -592,15 +634,18 @@ func Reconcile(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan,
 		case "unproven":
 			d.Unproven = append(d.Unproven, u.ID)
 		case "held":
-			// The sweep ran out of time inside the accept command. Nothing is
-			// claimed about the unit: it stays working.
+			// The sweep ran out of time inside the accept command, or the state
+			// refused the write. Nothing is claimed about the unit: it stays
+			// working.
 		default:
 			d.Blocked = append(d.Blocked, u.ID)
 		}
 		progressed = true
 	}
 	if progressed && !o.DryRun {
-		plan.SaveState(o.StatePath, *st)
+		if err := plan.SaveState(o.StatePath, *st); err != nil {
+			fmt.Fprintf(o.Out, "could not save the state: %v\n", err)
+		}
 	}
 	d.PlanFix = PlanFixes(p, st, *d)
 	return progressed && !o.DryRun

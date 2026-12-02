@@ -32,7 +32,7 @@ func Down(ctx context.Context, h fleet.Client, o DownOpts) (stopped, refused []s
 		agent := o.State.AgentName(m.ID)
 		a, live := agents[agent]
 		if !live {
-			o.State.SetMinion(m.ID, "absent", "")
+			setMinion(o.Out, o.State, m.ID, "absent", "")
 			continue
 		}
 		// A working lane is refused, and so is one the backend cannot classify:
@@ -48,12 +48,16 @@ func Down(ctx context.Context, h fleet.Client, o DownOpts) (stopped, refused []s
 			fmt.Fprintf(o.Out, "%s: %v\n", m.ID, err)
 			continue
 		}
-		o.State.SetMinion(m.ID, "absent", "")
+		// The pane is closed, so the fleet says stopped whatever the state could
+		// record. A refused write is printed by setMinion.
+		setMinion(o.Out, o.State, m.ID, "absent", "")
 		stopped = append(stopped, m.ID)
 	}
 
 	if len(refused) == 0 {
-		CloseEncounter(ctx, h, o.Plan)
+		if err := CloseEncounter(ctx, h, o.Plan); err != nil {
+			fmt.Fprintf(o.Out, "could not close the %s workspace: %v\n", o.Plan.Encounter, err)
+		}
 	}
 	stopped, refused = VerifyDown(ctx, h, o.State, stopped, refused)
 	return stopped, refused, nil

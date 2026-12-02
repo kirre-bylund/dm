@@ -124,7 +124,9 @@ func Land(ctx context.Context, o DispatchOpts, p plan.Plan, st *plan.State) (Lan
 		if _, err := plan.GitRun(res.Worktree, "merge", "--no-ff", branch, "-m",
 			fmt.Sprintf("land %s: %s", strings.Join(ids, " "), FirstLine(g.Units[0].Goal))); err != nil {
 			res.Conflict, res.Reason = g.Units[0].ID, LastLine(err.Error())
-			plan.GitRun(res.Worktree, "merge", "--abort")
+			if _, abortErr := plan.GitRun(res.Worktree, "merge", "--abort"); abortErr != nil {
+				fmt.Fprintf(o.Out, "could not abort the merge in %s: %v\n", res.Worktree, abortErr)
+			}
 			return res, nil
 		}
 		head, _ := plan.GitRun(res.Worktree, "rev-parse", "--short", "HEAD")

@@ -146,7 +146,7 @@ func SpawnMinions(ctx context.Context, h fleet.Client, in SpawnInput) (SpawnResu
 	for _, m := range p.Minions {
 		name := st.AgentName(m.ID)
 		if a, live := agents[name]; live {
-			st.SetMinion(m.ID, "spawned", "already live")
+			setMinion(in.Out, st, m.ID, "spawned", "already live")
 			st.PinPane(m.ID, a.Pane)
 			res.Already = append(res.Already, m.ID)
 			continue
@@ -215,7 +215,7 @@ func SpawnMinions(ctx context.Context, h fleet.Client, in SpawnInput) (SpawnResu
 			fmt.Fprintf(in.Out, "%s: %v\n", m.ID, err)
 			continue
 		}
-		st.SetMinion(m.ID, "spawned", "")
+		setMinion(in.Out, st, m.ID, "spawned", "")
 		st.PinPane(m.ID, pane)
 		res.Spawned = append(res.Spawned, m.ID)
 	}
