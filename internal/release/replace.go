@@ -23,11 +23,11 @@ func Replace(target, fresh string) error {
 	done := false
 	defer func() {
 		if !done {
-			os.Remove(name)
+			_ = os.Remove(name)
 		}
 	}()
 	if err := fill(tmp, fresh); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("release: replace %s: %w", target, err)
 	}
 	if err := tmp.Close(); err != nil {
@@ -40,8 +40,8 @@ func Replace(target, fresh string) error {
 	// A rename is durable once the directory is synced too. A failure here
 	// leaves the new binary in place, so it is not worth an error.
 	if d, err := os.Open(dir); err == nil {
-		d.Sync()
-		d.Close()
+		_ = d.Sync()
+		_ = d.Close()
 	}
 	return nil
 }
@@ -52,7 +52,7 @@ func fill(dst *os.File, fresh string) error {
 	if err != nil {
 		return err
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	if _, err := io.Copy(dst, src); err != nil {
 		return err
 	}
