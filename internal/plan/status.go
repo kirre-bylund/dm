@@ -1,12 +1,7 @@
 package plan
 
 import (
-	"fmt"
-	"io"
 	"sort"
-	"strings"
-	"time"
-	"unicode/utf8"
 )
 
 // Section is one status band of the table: the status it collects and the
@@ -92,99 +87,144 @@ type Snapshot struct {
 	Loops     []LoopRow      `json:"loops"`
 }
 
+// snapshotter is what every row of one snapshot reads: the plan, its path, the
+// state and the live agents.
+type snapshotter struct {
+	planPath string
+	plan     Plan
+	st       State
+	agents   map[string]Agent
+}
+
 // BuildSnapshot derives readiness from plan.yaml and the state. "ready" and
 // "waiting" are display statuses: a unit that is planned is one or the other,
 // and the difference is whether its deps have landed.
 func BuildSnapshot(plan Plan, planPath string, st State, agents map[string]Agent) Snapshot {
-	roleOf := map[string]string{}
-	for _, m := range plan.Minions {
-		roleOf[m.ID] = m.Role
-	}
-
-	s := Snapshot{
+	s := snapshotter{planPath: planPath, plan: plan, st: st, agents: agents}
+	snap := Snapshot{
 		Encounter: plan.Encounter,
 		PlanPath:  planPath,
 		StateAge:  Age(st.UpdatedAt),
 		Counts:    map[string]int{},
 	}
-
+	roleOf := s.roles()
 	for _, u := range plan.Units {
-		status := st.UnitStatus(u.ID)
-		row := UnitRow{
-			ID:     u.ID,
-			Status: status,
-			Minion: u.Minion,
-			Role:   roleOf[u.Minion],
-			Goal:   u.Goal,
-		}
-		if us, ok := st.Units[u.ID]; ok {
-			row.Note, row.Link = us.Note, us.Link
-			if us.Landed != nil {
-				row.Landed = us.Landed.String()
-			}
-		}
-		if a, ok := agents[st.AgentName(u.Minion)]; ok {
-			row.Pane, row.Agent = a.Pane, string(a.Status)
-		} else if hint := st.Minions[u.Minion].Pane; hint != "" {
-			row.Pane = hint
-		}
-		row.Inputs = DepLabels(u.Deps)
-		for _, d := range u.Deps {
-			row.DepsTotal++
-			if DepSatisfied(planPath, plan, &st, d) {
-				row.DepsDone++
-			} else {
-				row.WaitsOn = append(row.WaitsOn, d.String())
-			}
-		}
-		if status == "planned" {
-			if len(row.WaitsOn) == 0 {
-				row.Status = "ready"
-			} else {
-				row.Status = "waiting"
-			}
-		}
-		s.Counts[row.Status]++
-		s.Units = append(s.Units, row)
+		row := s.unitRow(roleOf[u.Minion], u)
+		snap.Counts[row.Status]++
+		snap.Units = append(snap.Units, row)
 	}
+	sortUnits(snap.Units)
+	snap.Minions = s.minionRows(snap.Units)
+	snap.Loops = buildLoopRows(planPath, plan, &st)
+	return snap
+}
 
-	// Units with work in flight come first inside a section.
+// roles maps a minion id to its role.
+func (s snapshotter) roles() map[string]string {
+	roleOf := map[string]string{}
+	for _, m := range s.plan.Minions {
+		roleOf[m.ID] = m.Role
+	}
+	return roleOf
+}
+
+// place is the pane and agent a row shows for a minion: the live agent when one
+// is up, else the hint the state recorded. live says an agent answered.
+func (s snapshotter) place(minion string) (pane, agent string, live bool) {
+	if a, ok := s.agents[s.st.AgentName(minion)]; ok {
+		return a.Pane, string(a.Status), true
+	}
+	return s.st.Minions[minion].Pane, "", false
+}
+
+// unitRow is one unit's row: its state, its place, its deps and its readiness.
+func (s snapshotter) unitRow(role string, u Unit) UnitRow {
+	status := s.st.UnitStatus(u.ID)
+	row := UnitRow{
+		ID:     u.ID,
+		Status: status,
+		Minion: u.Minion,
+		Role:   role,
+		Goal:   u.Goal,
+	}
+	if us, ok := s.st.Units[u.ID]; ok {
+		row.Note, row.Link = us.Note, us.Link
+		if us.Landed != nil {
+			row.Landed = us.Landed.String()
+		}
+	}
+	row.Pane, row.Agent, _ = s.place(u.Minion)
+	row.Inputs = DepLabels(u.Deps)
+	for _, d := range u.Deps {
+		row.DepsTotal++
+		if DepSatisfied(s.planPath, s.plan, &s.st, d) {
+			row.DepsDone++
+		} else {
+			row.WaitsOn = append(row.WaitsOn, d.String())
+		}
+	}
+	if status == "planned" {
+		if len(row.WaitsOn) == 0 {
+			row.Status = "ready"
+		} else {
+			row.Status = "waiting"
+		}
+	}
+	return row
+}
+
+// minionRows is one row per declared minion, naming the unit it is busy on.
+func (s snapshotter) minionRows(units []UnitRow) []MinionRow {
+	busy := busyMinions(units)
+	var rows []MinionRow
+	for _, m := range s.plan.Minions {
+		rows = append(rows, s.minionRow(m, busy[m.ID]))
+	}
+	return rows
+}
+
+// minionRow is one minion's row: its state, its place and what its worktree
+// head says.
+func (s snapshotter) minionRow(m Minion, busy string) MinionRow {
+	row := MinionRow{ID: m.ID, Role: m.Role, Status: s.st.MinionStatus(m.ID)}
+	pane, agent, live := s.place(m.ID)
+	row.Pane, row.Agent = pane, agent
+	if live && row.Status == "absent" {
+		row.Status = "spawned"
+	}
+	row.Unit = busy
+	ms := s.st.Minions[m.ID]
+	row.Worktree, row.Branch = ms.Worktree, ms.Branch
+	row.Head, row.Subject = ms.Head, ms.Subject
+	row.Ahead, row.Dirty = ms.Ahead, ms.Dirty
+	row.Resumed, row.Recreated = ms.Resumed, ms.Recreated
+	return row
+}
+
+// sortUnits orders the rows by section, so the work that needs a human comes
+// first. Units with work in flight come first inside a section.
+func sortUnits(rows []UnitRow) {
 	order := map[string]int{}
 	for i, sec := range Sections {
 		order[sec.Status] = i
 	}
-	sort.SliceStable(s.Units, func(i, j int) bool {
-		return order[s.Units[i].Status] < order[s.Units[j].Status]
+	sort.SliceStable(rows, func(i, j int) bool {
+		return order[rows[i].Status] < order[rows[j].Status]
 	})
+}
 
-	unitByMinion := map[string]string{}
-	for _, u := range s.Units {
+// busyMinions is the first unit in flight per minion: working or blocked is the
+// unit a minion row names.
+func busyMinions(units []UnitRow) map[string]string {
+	busy := map[string]string{}
+	for _, u := range units {
 		if u.Status == "working" || u.Status == "blocked" {
-			if _, busy := unitByMinion[u.Minion]; !busy {
-				unitByMinion[u.Minion] = u.ID
+			if _, taken := busy[u.Minion]; !taken {
+				busy[u.Minion] = u.ID
 			}
 		}
 	}
-	for _, m := range plan.Minions {
-		row := MinionRow{ID: m.ID, Role: m.Role, Status: st.MinionStatus(m.ID)}
-		if a, ok := agents[st.AgentName(m.ID)]; ok {
-			row.Pane, row.Agent = a.Pane, string(a.Status)
-			if row.Status == "absent" {
-				row.Status = "spawned"
-			}
-		} else if hint := st.Minions[m.ID].Pane; hint != "" {
-			row.Pane = hint
-		}
-		row.Unit = unitByMinion[m.ID]
-		ms := st.Minions[m.ID]
-		row.Worktree, row.Branch = ms.Worktree, ms.Branch
-		row.Head, row.Subject = ms.Head, ms.Subject
-		row.Ahead, row.Dirty = ms.Ahead, ms.Dirty
-		row.Resumed, row.Recreated = ms.Resumed, ms.Recreated
-		s.Minions = append(s.Minions, row)
-	}
-	s.Loops = buildLoopRows(planPath, plan, &st)
-	return s
+	return busy
 }
 
 // buildLoopRows reads the expanded plan, so a generated unit is found by its
@@ -350,144 +390,4 @@ func MarkPlanDrift(s *Snapshot, planPath string, st State) {
 	}
 	s.PlanHash = h
 	s.PlanDrift = h != st.PlanHash
-}
-
-func RenderText(w io.Writer, s Snapshot) {
-	fmt.Fprintf(w, "%s  plan %s  state %s\n", s.Encounter, s.PlanPath, s.StateAge)
-	if s.PlanDrift {
-		fmt.Fprintf(w, "plan changed since dispatch (%s): re-run dm plan up, or pass --force\n", ShortHash(s.PlanHash))
-	}
-	fmt.Fprintf(w, "%d minions  %d units", len(s.Minions), len(s.Units))
-	for _, sec := range Sections {
-		if n := s.Counts[sec.Status]; n > 0 {
-			fmt.Fprintf(w, "  %d %s", n, strings.ToLower(sec.Label))
-		}
-	}
-	fmt.Fprintln(w)
-
-	idW, minW, stW, paneW := 4, 4, 6, 4
-	for _, u := range s.Units {
-		idW = max(idW, len(u.ID))
-		minW = max(minW, len(u.Minion))
-		stW = max(stW, len(u.Status))
-		paneW = max(paneW, len(u.Pane))
-	}
-
-	for _, sec := range Sections {
-		var rows []UnitRow
-		for _, u := range s.Units {
-			if u.Status == sec.Status {
-				rows = append(rows, u)
-			}
-		}
-		if len(rows) == 0 {
-			continue
-		}
-		fmt.Fprintf(w, "\n%s (%d)\n", sec.Label, len(rows))
-		for _, u := range rows {
-			agent := "-"
-			if u.Agent != "" {
-				agent = u.Agent
-			}
-			where := Pad(u.Minion, minW) + "  " + Pad(agent, 8)
-			detail := fmt.Sprintf("deps %d/%d", u.DepsDone, u.DepsTotal)
-			if len(u.WaitsOn) > 0 {
-				detail += ", waits on " + strings.Join(u.WaitsOn, " ")
-			}
-			if u.Note != "" {
-				detail = collapseLine(u.Note)
-			}
-			fmt.Fprintf(w, "  %s  %s  %s  %s  %s\n",
-				Pad(u.ID, idW), where, Pad(u.Pane, paneW), Pad(u.Status, stW),
-				Truncate(detail+": "+collapseLine(u.Goal), 80))
-		}
-	}
-
-	if len(s.Minions) > 0 {
-		mID, mRole, mStat, mPane := 4, 4, 6, 4
-		for _, m := range s.Minions {
-			mID = max(mID, len(m.ID))
-			mRole = max(mRole, len(m.Role))
-			mStat = max(mStat, len(m.Status))
-			mPane = max(mPane, len(m.Pane))
-		}
-		fmt.Fprintf(w, "\nMINIONS (%d)\n", len(s.Minions))
-		for _, m := range s.Minions {
-			line := fmt.Sprintf("  %s  %s  %s  %s",
-				Pad(m.ID, mID), Pad(m.Role, mRole), Pad(m.Status, mStat), Pad(m.Pane, mPane))
-			if m.Unit != "" {
-				line += "  " + m.Unit
-			}
-			fmt.Fprintln(w, strings.TrimRight(line, " "))
-		}
-	}
-
-	if len(s.Loops) > 0 {
-		idW, focW, roundW := 4, 5, 6
-		rounds := make([]string, len(s.Loops))
-		for i, l := range s.Loops {
-			idW = max(idW, len(l.ID))
-			focW = max(focW, len(collapseLine(l.Focus)))
-			rounds[i] = fmt.Sprintf("round %d/%d", l.Round, l.Rounds)
-			roundW = max(roundW, len(rounds[i]))
-		}
-		fmt.Fprintf(w, "\nLOOPS (%d)\n", len(s.Loops))
-		for i, l := range s.Loops {
-			fmt.Fprintf(w, "  %s  %s  %s  %s\n",
-				Pad(l.ID, idW), Pad(collapseLine(l.Focus), focW), Pad(rounds[i], roundW), l.State)
-		}
-	}
-
-	if s.StateAge == "none yet" {
-		fmt.Fprintf(w, "\nnothing recorded yet. start with:\n  dm plan set unit %s working --note \"brief written\"\n",
-			s.Units[0].ID)
-	}
-}
-
-// collapseLine flattens every whitespace run, newlines included, to one space.
-// A goal or note may come from a YAML block scalar, and a table row is one line.
-func collapseLine(s string) string {
-	return strings.Join(strings.Fields(s), " ")
-}
-
-func Age(at string) string {
-	if at == "" {
-		return "none yet"
-	}
-	t, err := time.Parse(time.RFC3339, at)
-	if err != nil {
-		return "unknown"
-	}
-	d := time.Since(t)
-	switch {
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
-	default:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
-	}
-}
-
-// RuneLen counts characters, not bytes: the tree connectors and the ellipsis
-// are multi-byte, and a width measured in bytes truncates them mid-glyph.
-func RuneLen(s string) int { return utf8.RuneCountInString(s) }
-
-func Pad(s string, n int) string {
-	if w := RuneLen(s); w >= n {
-		return s
-	} else {
-		return s + strings.Repeat(" ", n-w)
-	}
-}
-
-func Truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	if n < 2 {
-		return string(r[:n])
-	}
-	return string(r[:n-1]) + "…"
 }
