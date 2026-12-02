@@ -1,9 +1,13 @@
 ---
 name: dungeon
-description: 'Default mode for any task that needs decomposition: if it cannot be fixed inline in one pass, it becomes an encounter. A tracked plan of units, one minion per unit, a graph you watch. Orchestrate and delegate with dungeon, the plan-and-dispatch tool. The parent lane writes the plan, spawns minions, reads the graph and lands the result, and never does the work itself. Use when asked to plan, dispatch, monitor or land work with dungeon, when a .dungeon/plan.yaml exists, or when a task should be split across parallel lanes with a mechanical definition of done.'
+description: 'Default mode for any task that needs decomposition: if it cannot be fixed inline in one pass, it becomes an encounter. A tracked plan of units, one minion per unit, a graph you watch. Orchestrate and delegate with dm plan, the plan-and-dispatch tool; `dungeon <verb>` is the same command under the old name. The parent lane writes the plan, spawns minions, reads the graph and lands the result, and never does the work itself. Use when asked to plan, dispatch, monitor or land work with dm plan or dungeon, when a .dungeon/plan.yaml exists, or when a task should be split across parallel lanes with a mechanical definition of done.'
 ---
 
 # dungeon: the parent orchestrates
+
+Every command on this page is `dm plan <verb>`. `dungeon <verb>` is the same
+command under the old name: `dungeon up` and `dm plan up` are one binary with
+two spellings. The rest of this page writes `dm plan`.
 
 **You do not do the work.** You write the plan, dispatch it, read the graph, and
 land the result. A unit is done by a minion in its own worktree, never by you.
@@ -38,28 +42,28 @@ a branch.
 - **Decompose into small, self-contained units.** Every piece of work must be split into small units. A unit should be one concern that can be finished in one sitting and reviewed in isolation.
 - **Prioritize parallel work.** Identify independent units and dispatch them in parallel. Maximize concurrency while respecting disjoint paths and dependencies.
 - **Define fluid success criteria upfront.** Set success criteria before dispatch. If a unit's tests are expected to fail until a later unit cleans up, mark it as provisional or unproven, or use a verdict instead of an accept command. Do not let a lane block on an expected failure.
-- **Kill and re-dispatch stuck lanes.** It is entirely fine for the orchestrator to stop a lane that is burning context or looping. Cancel the unit or run `dungeon down`, then re-dispatch the work as a new unit or assign it to a fresh lane. A stuck lane must never stall the encounter.
+- **Kill and re-dispatch stuck lanes.** It is entirely fine for the orchestrator to stop a lane that is burning context or looping. Cancel the unit or run `dm plan down`, then re-dispatch the work as a new unit or assign it to a fresh lane. A stuck lane must never stall the encounter.
 
 ## Gate before you start
 
 ```bash
-command -v dungeon          # required
-test -n "${DM_SESSION:-}"   # required: dungeon runs in a dm pane
+command -v dm               # required: the plan group lives in dm
+test -n "${DM_SESSION:-}"   # required: dm plan runs in a dm pane
 ```
 
-Dungeon runs in dm. Its lanes are dm panes in the same session. The dm backend
+dm plan runs in dm. Its lanes are dm panes in the same session. The dm backend
 reads your pane from `$DM_PANE` and the session from `$DM_SESSION`.
 
 What dm gives you:
 
-- Every lane reports OSC 7501 status, so dungeon can tell working from idle.
+- Every lane reports OSC 7501 status, so dm plan can tell working from idle.
 - A unit settles on its report and its accept command, not on lane state.
 - The brief's notify line posts to the session box. The parent reads the box.
 
 ## Write the plan
 
 ```bash
-dungeon init                # writes .dungeon/plan.yaml and .dungeon/.gitignore
+dm plan init                # writes .dungeon/plan.yaml and .dungeon/.gitignore
 ```
 
 One unit is one reviewable change: one concern, one minion, one acceptance
@@ -107,7 +111,7 @@ A dep names a unit in this plan, or a unit in another plan:
 A relative plan path resolves against the directory of the plan that names it.
 Keep it relative: an absolute path breaks every other checkout.
 
-`dungeon check` refuses `E_DEP_PLAN` for a plan that is missing, `E_DEP_UNIT`
+`dm plan check` refuses `E_DEP_PLAN` for a plan that is missing, `E_DEP_UNIT`
 for a unit that is not there, `E_DEP_SELF` for a dep on its own plan, and a
 cycle that crosses plans with `E_CYCLE`.
 
@@ -125,7 +129,7 @@ the response shape there instead of guessing it.
 A dep does not deliver the other repo's code. It orders work and hands over the
 contract. A unit that needs the other repo's source still needs its own merge.
 
-`dungeon status` names a cross-plan dep as `plan#unit` under `waits on`.
+`dm plan status` names a cross-plan dep as `plan#unit` under `waits on`.
 A dep on a unit the other plan marked `failed` never releases. Read that plan
 and re-queue or cancel the unit there.
 
@@ -144,30 +148,30 @@ dm list --json | jq -r '.snapshot.all[].project' | sort -u   # groups already in
 
 A lane in the wrong group is a plan bug. dm inherits the active workspace's
 project when a request names none, so an untagged plan lands wherever the
-operator happened to be. dungeon always names one now, and the plan is where
+operator happened to be. dm plan always names one now, and the plan is where
 the name comes from.
 
 Do not add an integrator unit with an `accept` command. Its worktree is cut
 from base and does not contain the other writers' work, so the gate can never pass.
-`dungeon land` merges the done units and re-runs their accepts against the
+`dm plan land` merges the done units and re-runs their accepts against the
 merged result. It is the merge gate.
 
-Change a plan with `dungeon edit`, never with a heredoc over the yaml. It edits
+Change a plan with `dm plan edit`, never with a heredoc over the yaml. It edits
 one field of one unit or one minion in place, keeps the comments and the blank
 lines, prints the diff, and refuses a change that adds a finding:
 
 ```bash
-dungeon edit unit <id> --paths-add 'apps/api/**'      # widen what it owns
-dungeon edit unit <id> --accept 'go test ./apps/api/...'
-dungeon edit unit <id> --deps-add <unit>              # repeatable, local
-dungeon edit unit <id> --deps-add <plan>#<unit>       # a dep in another plan
-dungeon edit unit <id> --goal '...'                   # long text folds itself
-dungeon edit unit <id> --verdict ''                   # empty deletes the field
-dungeon edit minion <w1> --tools 'read,bash,edit,write'
-dungeon edit unit <id> --paths-add 'x/**' --dry-run    # diff, write nothing
+dm plan edit unit <id> --paths-add 'apps/api/**'      # widen what it owns
+dm plan edit unit <id> --accept 'go test ./apps/api/...'
+dm plan edit unit <id> --deps-add <unit>              # repeatable, local
+dm plan edit unit <id> --deps-add <plan>#<unit>       # a dep in another plan
+dm plan edit unit <id> --goal '...'                   # long text folds itself
+dm plan edit unit <id> --verdict ''                   # empty deletes the field
+dm plan edit minion <w1> --tools 'read,bash,edit,write'
+dm plan edit unit <id> --paths-add 'x/**' --dry-run    # diff, write nothing
 ```
 
-`dungeon check` must pass before anything runs. A plan that does not validate is
+`dm plan check` must pass before anything runs. A plan that does not validate is
 a plan that cannot dispatch.
 
 A minion's `tools` list replaces the role default. The default is `read,bash`
@@ -207,12 +211,12 @@ Good units, in the order that matters:
 - **A small unit.** A unit a lane can finish in one sitting gets a report worth
   reading.
 
-Paths are also the commit guard. At settle dungeon diffs the tree against the
+Paths are also the commit guard. At settle dm plan diffs the tree against the
 commit recorded when the unit was dispatched, so every changed file must sit
 inside the unit's paths, whatever carried it: the lane's own commit, a merge, a
 fast-forward, a rebase, a cherry-pick or the working tree. A unit that merges a
 landed branch therefore declares that branch's files in its own paths. The block
-note names the files and the `dungeon edit unit <id> --paths-add '<glob>'` that
+note names the files and the `dm plan edit unit <id> --paths-add '<glob>'` that
 widens them.
 
 The guard also refuses a worktree set up to report a tree it cannot see, and the
@@ -225,7 +229,7 @@ the same repository, so it can forge git evidence, rewrite the plan or edit the
 state. The boundary that holds is the parent reading the diff and the gate, not
 a check in this tool.
 
-More than one encounter under `.dungeon`: `dungeon view` opens a picker, and
+More than one encounter under `.dungeon`: `dm plan view` opens a picker, and
 every other command needs `--plan`, or `--all` on `up`, `next` and `land` to
 sweep every encounter. Extra encounters live at `.dungeon/<name>/plan.yaml` with
 their own state, briefs and reports. A lane passes the full path; there is no
@@ -296,19 +300,19 @@ fold or unfold wins and survives a refresh.
 current round, pass line, and one row per round with the review and fix state. A
 failed verdict prints its note. `j` and `k` move between rounds, `enter` opens
 the round's live unit card, `esc` goes back to the timeline, and `space f` jumps
-to the round's lane. `dungeon status` ends with a LOOPS block naming each loop
+to the round's lane. `dm plan status` ends with a LOOPS block naming each loop
 and its state.
 
 ## The loop
 
 ```bash
-dungeon up            # spawn a lane per minion, then one round of next
-dungeon next          # settle what landed, dispatch what is ready, wait
-dungeon status        # who is working, who is not, which pane
-dungeon view          # live graph. d detail, space actions. picker when >1
+dm plan up            # spawn a lane per minion, then one round of next
+dm plan next          # settle what landed, dispatch what is ready, wait
+dm plan status        # who is working, who is not, which pane
+dm plan view          # live graph. d detail, space actions. picker when >1
 ```
 
-Run `dungeon next` until it says nothing to do. It is idempotent and safe in a
+Run `dm plan next` until it says nothing to do. It is idempotent and safe in a
 loop, and there is no daemon to keep alive.
 
 Between rounds, watch the box at short intervals. See `## Supervise at short
@@ -323,7 +327,7 @@ minion, so the layout reads like the plan. The workspace lives in the current
 dm session. Panes grow to the right unless the plan says `split: down`, and
 they are equal shares of the window.
 
-`dungeon up` is idempotent too. A minion whose agent is live is left alone, so a
+`dm plan up` is idempotent too. A minion whose agent is live is left alone, so a
 second `up` resumes the fleet instead of doubling it.
 
 ## The fleet loop
@@ -332,15 +336,15 @@ A fleet of encounters is one sweep, not N blocking calls. Do not run one
 blocking `up` or `next` per encounter.
 
 ```bash
-dungeon up --all      # spawn every encounter, then one next --all round
-dungeon next --all    # settle and dispatch every encounter, one mux, one deadline
-dungeon fleet         # watch every encounter in one window
+dm plan up --all      # spawn every encounter, then one next --all round
+dm plan next --all    # settle and dispatch every encounter, one mux, one deadline
+dm plan fleet         # watch every encounter in one window
 ```
 
-Run `dungeon next --all` until it says nothing to do. Keep `dungeon fleet` open
+Run `dm plan next --all` until it says nothing to do. Keep `dm plan fleet` open
 and watch the `lane/` prefix at short intervals between rounds.
 
-A parent must not fan blocking `dungeon up` or `dungeon next` calls, one per
+A parent must not fan blocking `dm plan up` or `dm plan next` calls, one per
 encounter, out of its tool layer. The parent is blind for the whole sweep and
 cannot answer a blocked lane until the last call returns. One `--all` call
 drives every encounter in one loop and its digest names every blocked lane.
@@ -397,9 +401,10 @@ A settled encounter, whose units are all `done` or `canceled`, is left alone:
 settled, no lanes spawned`. That is not a failure. Run it over a repo with
 finished plans and nothing wakes.
 
-An interrupted sweep prints `interrupted: lanes still working, run dungeon next
---all again` and exits 2. Nothing is claimed: the unit stays `working`, because
-a gate cut short was never judged. Run the sweep again.
+An interrupted sweep exits 2 and prints the tool's own wording:
+`interrupted: lanes still working, run dm plan next --all again`. Nothing is
+claimed: the unit stays `working`, because a gate cut short was never judged.
+Run the sweep again.
 
 The stop is prompt. An interrupt during a `--poll` wait returns at once instead
 of waiting the interval out, so a long poll never delays your stop.
@@ -416,14 +421,14 @@ minutes of that. Never block longer than 60 to 90 seconds on a watch.
   the box's newest seq with `dm msg list --limit 1 --json`. A cursor ahead of it
   means the box was reset, or it came from another session; call `dungeon_watch`
   with `reset: true`.
-- A timeout is not a failure. It is a cue to look. Run `dungeon status`, then
+- A timeout is not a failure. It is a cue to look. Run `dm plan status`, then
   read the pane of every `working` lane.
 - Read the pane, not just the state. A lane can be `working` and looping. The
   state only says a lane is alive.
 - Look for the loop: the same command twice, the same file read again, an error
   that does not change, a retry of an accept that already failed, no new tool
   call between two looks.
-- Kill and re-dispatch on the second look at the same loop. `dungeon down`, then
+- Kill and re-dispatch on the second look at the same loop. `dm plan down`, then
   re-queue the unit or write a new one. Do not wait for the lane to recover.
 
 Between looks, do plan work: read reports, split units, answer `blocked` lanes.
@@ -435,10 +440,10 @@ The minion id is your handle. Briefs, reports, worktrees, sessions, state keys
 and every instruction you write use it. The multiplexer sees the derived agent
 name instead: `<minion>-<token>`.
 
-The token is exactly two characters from `[0-9a-z]`. `dungeon up` generates it
+The token is exactly two characters from `[0-9a-z]`. `dm plan up` generates it
 on the first spawn and stores it as `token` in the run's `state.json`. The agent
 name is the minion id truncated to 29 characters, a hyphen, then the token. The
-32 character limit is dungeon's own rule, not a backend's, so every backend
+32 character limit is dm plan's own rule, not a backend's, so every backend
 accepts the name. The minion id alphabet is already lowercase.
 
 Agent names are global within one multiplexer. `up` checks every derived name
@@ -449,14 +454,14 @@ declare the same minion ids; the token is what keeps them on separate agents.
 Consequences for you:
 
 - Never hardcode an agent name in a plan, a brief or a command. Write the
-  minion id; dungeon derives the rest.
-- To reach a lane, use `space f`, `dungeon status`, or the pane recorded in the
+  minion id; dm plan derives the rest.
+- To reach a lane, use `space f`, `dm plan status`, or the pane recorded in the
   state. Do not address a multiplexer with a name you guessed.
 - A run already in flight without a token keeps the bare minion id. `up` leaves
   its live bare agents alone instead of renaming the fleet under it, so do not
   expect a token on an old run.
 
-Two minion ids that collide after truncation fail `dungeon check` with
+Two minion ids that collide after truncation fail `dm plan check` with
 `E_DUPLICATE_AGENT`. Shorten one id.
 
 ## Lanes notify you
@@ -472,7 +477,7 @@ declare `w1`. Watch the `lane/` prefix and you see both.
 
 The parent reads the box. It does not type into your pane.
 
-A box entry is a wake-up, not a verdict. Run `dungeon next` to settle the unit:
+A box entry is a wake-up, not a verdict. Run `dm plan next` to settle the unit:
 the report and the unit's accept command or verdict still decide. Then read the
 report.
 
@@ -483,7 +488,7 @@ the box that wrote it: the tool compares it with the newest entry and resets a
 cursor that sits ahead of the box, which is what a reset box or an earlier
 session leaves behind. The first call starts at the box's newest entry, so a
 new encounter does not replay old events. After a `done` or `error` event, run
-`dungeon next`. After a `blocked` event, read the lane's pane and answer it.
+`dm plan next`. After a `blocked` event, read the lane's pane and answer it.
 
 The extension lives in this repo at `skills/dungeon/dungeon-watch.ts`. Symlink
 it into `~/.pi/agent/extensions/` and reload pi to load it.
@@ -541,17 +546,17 @@ upgrades a claim to a pass.
 
 The lane owns the fix. Your moves, in order:
 
-1. Read the note, then the report: `dungeon view`, then `d` on the unit.
+1. Read the note, then the report: `dm plan view`, then `d` on the unit.
 2. If the note says the work is uncommitted or outside the unit's paths, the
-   brief or the plan is wrong. Fix the plan with `dungeon edit`, never by hand
-   and never the worktree: `dungeon edit unit <id> --paths-add '<glob>'` widens
+   brief or the plan is wrong. Fix the plan with `dm plan edit`, never by hand
+   and never the worktree: `dm plan edit unit <id> --paths-add '<glob>'` widens
    what it owns, `--accept '<cmd>'` gives it a gate. `next` prints a `plan fix:`
    line when a blocked or unproven unit is waiting on a plan edit: out-of-paths
    files want wider `paths`, a missing accept wants an `accept` command. Lead
    your report to the operator with that line. It is a plan change, not a
    stalled watch.
-3. Re-queue: `dungeon set unit <id> planned --note "retry: <why>"`, then
-   `dungeon next --force`: the plan edit moved the plan hash, so `next` refuses
+3. Re-queue: `dm plan set unit <id> planned --note "retry: <why>"`, then
+   `dm plan next --force`: the plan edit moved the plan hash, so `next` refuses
    it without the flag.
 4. If the unit itself is wrong, split it, reassign it, or cancel it. That is
    plan work, and plan work is yours.
@@ -562,12 +567,12 @@ The lane owns the fix. Your moves, in order:
 
 - Implement, fix or "just quickly" adjust a unit yourself. Not even a one-line
   fix. Re-queue it, or write a new unit for it.
-- Dispatch into a lane that does not exist. `no lane` means run `dungeon up`.
+- Dispatch into a lane that does not exist. `no lane` means run `dm plan up`.
 - Edit the plan mid-run to give yourself work. If the plan is wrong, say so and
   fix the plan with the operator watching.
-- Merge by hand. `dungeon land` merges in declaration order and re-runs every
+- Merge by hand. `dm plan land` merges in declaration order and re-runs every
   accept against the merged result.
-- Merge a fleet by hand either. `dungeon land --all` lands every encounter and
+- Merge a fleet by hand either. `dm plan land --all` lands every encounter and
   merges their integration branches under one combined gate. Two `git merge`
   calls in a parent are a fleet land that nothing re-proved.
 - Fan one blocking `up` or `next` out per encounter from a parent's tool layer.
@@ -610,21 +615,21 @@ Only files are rendered. A unit's goal and note are plain text in the card, so
 do not put markdown in them expecting it to be styled.
 
 Attach anything else a unit needs, so the operator can read it from the view:
-`dungeon attach <unit> <path>`.
+`dm plan attach <unit> <path>`.
 
 When a unit has a pull request, link it so the operator can reach it in one
-keystroke: `dungeon link <unit> <url>`. The row is marked `↗` and `space o` opens it.
+keystroke: `dm plan link <unit> <url>`. The row is marked `↗` and `space o` opens it.
 The URL is a plain http(s) link, so any forge works. Do not paste it into chat
 instead.
 
 ## Opening the view
 
-`dungeon view` is a TUI, and it finds the plan by walking up, so it opens from
+`dm plan view` is a TUI, and it finds the plan by walking up, so it opens from
 anywhere in the repo. Run it in its own pane beside the lanes:
 
 ```bash
 dm split <pane> --dir right
-dm write-to <new-pane> --msg "dungeon view" --enter
+dm write-to <new-pane> --msg "dm plan view" --enter
 ```
 
 Rows are a two column table sized to their content, with a two column gap, so a
@@ -634,10 +639,10 @@ from the graph to a lane. Tell the operator to look there when a unit is
 
 ## The fleet view
 
-`dungeon fleet` shows every encounter under `.dungeon` in one window, newest
+`dm plan fleet` shows every encounter under `.dungeon` in one window, newest
 touch first. It takes no plan and needs no argument.
 
-Open it instead of `dungeon view` in two cases:
+Open it instead of `dm plan view` in two cases:
 
 - More than one encounter is live or parked. One window shows them all.
 
@@ -673,15 +678,15 @@ dispatches, settles or edits a lane.
 
 ## The rail
 
-`dungeon rail` is a tmux-only surface. It is not part of the dm path. Use
-`dungeon view` or `dungeon fleet` in a dm pane instead.
+`dm plan rail` is retired: the rail was a tmux-only surface, and it is not part
+of the dm path. Use `dm plan view` or `dm plan fleet` in a dm pane instead.
 
 ## Finishing
 
 ```bash
-dungeon land          # merge done units, re-run every accept against the result
-dungeon down          # close the workspace, keep the run
-dungeon clear         # delete the finished plans, keep the runs
+dm plan land          # merge done units, re-run every accept against the result
+dm plan down          # close the workspace, keep the run
+dm plan clear         # delete the finished plans, keep the runs
 ```
 
 `land` records `landed {ref, commit, at}` for every merged unit whose gate
@@ -691,7 +696,7 @@ releases only after land runs here. Marking a unit done is not enough.
 Report to the operator: what landed, what is blocked and why, and which branch
 holds the result. Name the units, not the files.
 
-`dungeon clear` retires an encounter once every unit is done or canceled and no
+`dm plan clear` retires an encounter once every unit is done or canceled and no
 lane is live. It deletes the plan and nothing else, because a brief and a report
 are the record of what was done. Add `--remove` to delete the state, the briefs,
 the reports and the sessions too, and to sweep the run of a plan cleared earlier.
@@ -699,7 +704,7 @@ Add `--remove-worktrees` to delete the lane worktrees and their
 `<encounter>/<minion>` branches; it is never implied by `--remove`, because a
 lane branch can hold work that never landed. It sweeps every encounter under
 `.dungeon` unless `--plan` names one, and `--dry-run` says what would go without
-touching anything. A plan with a live lane is refused: run `dungeon down` first.
+touching anything. A plan with a live lane is refused: run `dm plan down` first.
 
 ## A worked split
 
@@ -709,7 +714,7 @@ A task that reads like "fix the auth timeouts across the API and the web app":
 2. `api-timeout` on a worker, `deps: [recon]`, `paths: [apps/api/**]`.
 3. `web-timeout` on a second worker, `deps: [recon]`, `paths: [apps/web/**]`.
 4. `review-api` and `review-web` on two reviewers, each paired with its worker.
-5. `dungeon land` after both verdicts: it merges the workers' branches and re-runs the repo gate.
+5. `dm plan land` after both verdicts: it merges the workers' branches and re-runs the repo gate.
 
 Two writing lanes, two verdicts, one merge gate. You dispatch it and read it. The
 parent's only edit in that whole run is the plan.

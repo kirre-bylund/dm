@@ -11,7 +11,7 @@ The model is the layer data in `internal/arch/arch.go#Layers`. Top to bottom:
 that reads the model and the package graph, and no package imports it.
 
 A layer may import itself and the layers below it, never upward. The tree holds
-62 packages, 57 of them under `internal/`, and 192 import edges between them.
+61 packages, 57 of them under `internal/`, and 192 import edges between them.
 
 ```mermaid
 flowchart TD
@@ -29,7 +29,7 @@ no edge, because the model lets a tool read domain types and no tool does.
 
 | Layer | May import | Packages |
 | --- | --- | --- |
-| entry | entry, services, presentation, domain, leaf, tooling | `dm`, `cmd/dm-wasm`, `cmd/dungeon`, `cmd/esctest-harness` |
+| entry | entry, services, presentation, domain, leaf, tooling | `dm`, `cmd/dm-wasm`, `cmd/esctest-harness` |
 | services | services, presentation, domain, leaf | `internal/cli`, `internal/client`, `internal/dispatch`, `internal/dungeon`, `internal/fleet`, `internal/pane`, `internal/proxy`, `internal/server`, `internal/transport`, `internal/viewer`, `internal/websession`, `internal/webui` |
 | presentation | presentation, domain, leaf | `internal/boxview`, `internal/clidoc`, `internal/configdoc`, `internal/esctest`, `internal/hintbar`, `internal/keymapview`, `internal/palette`, `internal/panel`, `internal/planview`, `internal/rail`, `internal/segment`, `internal/shot`, `internal/switcher`, `internal/testutil`, `internal/ui` |
 | domain | domain, leaf | `internal/ask`, `internal/box`, `internal/form`, `internal/keymap`, `internal/layout`, `internal/layoutdoc`, `internal/notify`, `internal/osc`, `internal/plan`, `internal/secrets`, `internal/session`, `internal/theme`, `internal/vt`, `internal/wire` |
@@ -47,12 +47,13 @@ and the generated page counts every one.
 
 ## Layer placement
 
-The entry layer is the composition root. `main.go`, `cmd/dm-wasm`, `cmd/dungeon`
-and `cmd/esctest-harness` decide which process starts and which packages run
-inside it. `cmd/dm-wasm` is the browser build: it runs the client with a fake
-session and nothing native. `cmd/dungeon` is the plan tool's own binary: three
-lines that call `internal/dungeon`. Entry may import anything, so its row lists
-the whole stack.
+The entry layer is the composition root. `main.go`, `cmd/dm-wasm` and
+`cmd/esctest-harness` decide which process starts and which packages run inside
+it. `cmd/dm-wasm` is the browser build: it runs the client with a fake session
+and nothing native. The installer links `dungeon` to the `dm` binary.
+`main.go#invokedAsPlan` reads `argv[0]` and sends that name to the plan group,
+so `dungeon up` and `dm plan up` are one path. Entry may import anything, so its
+row lists the whole stack.
 
 A service owns the things that block. `internal/server` accepts the socket,
 `internal/pane` owns a child process and a pty, and `internal/client` renders
@@ -62,7 +63,7 @@ session: it holds one terminal per pane and never sizes the session.
 `internal/proxy` serves the loopback capability endpoint, and `internal/webui`
 serves the phone page. `internal/fleet` is the multiplexer client, `internal/dispatch`
 is the engine that drives lanes through the client and through `internal/plan`
-(the plan model, a domain package), and `internal/dungeon` is the plan tool's
+(the plan model, a domain package), and `internal/dungeon` is the plan group's
 router. No package below entry imports a service.
 
 A service may not import entry either. `main.go#main` and
