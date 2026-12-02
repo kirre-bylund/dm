@@ -222,6 +222,25 @@ func LLMsText() string {
 	b.WriteString("\n## Layouts\n\n")
 	b.WriteString(LayoutsIntro + " " + LayoutsSeed + " " + LayoutsVerbs + " " + LayoutsLimit + "\n")
 
+	llmsCommands(&b)
+	llmsForms(&b)
+	llmsActions(&b)
+	llmsKeySection(&b)
+	llmsSidebar(&b)
+	llmsConfig(&b)
+	llmsKeymaps(&b)
+	llmsTheme(&b)
+	llmsCopy(&b)
+	llmsPromptMarks(&b)
+	llmsEnv(&b)
+	llmsFiles(&b)
+	llmsRecipes(&b)
+
+	return b.String()
+}
+
+// llmsCommands renders the COMMANDS section and its table.
+func llmsCommands(b *strings.Builder) {
 	b.WriteString("\n## Commands\n\n")
 	b.WriteString("A command is the first word after `dm`. With no command, `dm` attaches to a session, creating it if needed.\n\n")
 	b.WriteString("| Command | Arguments | What it does | Example |\n")
@@ -231,10 +250,13 @@ func LLMsText() string {
 		if args == "" {
 			args = "-"
 		}
-		fmt.Fprintf(&b, "| `%s` | `%s` | %s | `%s` |\n",
+		fmt.Fprintf(b, "| `%s` | `%s` | %s | `%s` |\n",
 			llmsCell(r.line), llmsCell(args), llmsCell(r.summary), llmsCell(r.example))
 	}
+}
 
+// llmsForms renders the FORMS section: the kinds, the payload and the codes.
+func llmsForms(b *strings.Builder) {
 	// The form surface is one section: a caller reads it once and writes a
 	// document. The prose is two paragraphs, not four, so the one-pass page
 	// keeps its line budget; the refusal table lives in the man page and the
@@ -244,7 +266,7 @@ func LLMsText() string {
 	b.WriteString("| Kind | Value | Keys | Answer |\n")
 	b.WriteString("| --- | --- | --- | --- |\n")
 	for _, k := range formKinds {
-		fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", k.kind, k.value, k.keys, k.answer)
+		fmt.Fprintf(b, "| `%s` | %s | %s | %s |\n", k.kind, k.value, k.keys, k.answer)
 	}
 	b.WriteString("\n")
 	b.WriteString(FormsPayload + "\n\n")
@@ -257,13 +279,16 @@ func LLMsText() string {
 		b.WriteString("`" + j.verb + "` " + j.shape)
 	}
 	b.WriteString(". " + formCodesLine() + "\n")
+}
 
+// llmsActions renders the ACTIONS section: the JSON fields and one example per row.
+func llmsActions(b *strings.Builder) {
 	b.WriteString("\n## Actions: `dm exec`\n\n")
 	b.WriteString("`dm exec` takes one JSON object. The fields are:\n\n")
 	b.WriteString("| Field | Meaning |\n")
 	b.WriteString("| --- | --- |\n")
 	for _, f := range manActionFields {
-		fmt.Fprintf(&b, "| `%s` | %s |\n", f.name, f.desc)
+		fmt.Fprintf(b, "| `%s` | %s |\n", f.name, f.desc)
 	}
 
 	b.WriteString("\nThe action field names one of these. Each example is one JSON object, carrying only the fields that action needs.\n\n")
@@ -280,19 +305,31 @@ func LLMsText() string {
 			}
 			examples = append(examples, "`"+llmsCell(ex)+"`")
 		}
-		fmt.Fprintf(&b, "| %s | %s |\n", strings.Join(names, ", "), strings.Join(examples, ", "))
+		fmt.Fprintf(b, "| %s | %s |\n", strings.Join(names, ", "), strings.Join(examples, ", "))
 	}
+}
+
+// llmsKeySection renders the KEYS section.
+func llmsKeySection(b *strings.Builder) {
 
 	b.WriteString("\n## Keys\n\n")
 	b.WriteString("The prefix key is `ctrl+b` by default. A key label is the key pressed after the prefix. The help overlay prints the label; the action name is the one `dm exec` and the config use. " + ToggleSecretsNote + " " + WebNote + "\n\n")
 	b.WriteString("| Keys | Action | Help label |\n")
 	b.WriteString("| --- | --- | --- |\n")
 	for _, k := range llmsKeys() {
-		fmt.Fprintf(&b, "| `%s` | `%s` | %s |\n", k.keys, k.actions, k.label)
+		fmt.Fprintf(b, "| `%s` | `%s` | %s |\n", k.keys, k.actions, k.label)
 	}
+}
+
+// llmsSidebar renders the SIDEBAR section.
+func llmsSidebar(b *strings.Builder) {
 
 	b.WriteString("\n## Sidebar\n\n")
 	b.WriteString("The sidebar is a tree of workspaces, windows and panes. A workspace row is a foldable header. Under an unfolded workspace, each window gets a window row with its fold caret, its rendered window label, branch and dirty counts, and a dim note row when that pane has a commit message. The label falls back to the folder, then the window name, when the template renders empty. The source pane is the focused pane when it carries a branch, else the first pane carrying a branch, else the focused pane, else the window's first pane. The window's pane rows follow when the window is unfolded. A folded workspace hides its windows and panes; a folded window hides only its panes. A left click on a workspace row focuses the first available pane in that workspace. A left click on a workspace caret toggles the workspace fold without changing focus. A left click on a window row focuses the first available pane in that window and makes it the active window. A left click on a window caret toggles the window fold without changing focus. A left click on a pane row focuses that pane. Double-clicking a workspace row opens the workspace rename prompt; double-clicking a window row opens the window rename prompt; double-clicking a pane row opens the pane rename prompt. A right click on any row opens the row menu for that row: rename, close, new, fold and focus, as the row allows. The bottom row of the sidebar is its control: a left click there toggles the rail between full and thin. The `toggle-rail` key cycles full, thin and hidden. A window tab bar sits above the pane area, to the right of the rail. One tab per window in the active workspace. A tab is its label plus one padding cell on each side, clamped to `tab-min-width` and `tab-max-width` from `config.kdl` (defaults 8 and 20 cells); a label wider than the maximum is cut with an ellipsis. The tab label, the window row's leading label and the status bar window chip come from the `window-label` Go template, which defaults to the window name for a named window and the id plus repository folder for an unnamed one. Clicking a tab selects that window; double-clicking opens the window rename prompt.\n")
+}
+
+// llmsConfig renders the CONFIG section and its node table.
+func llmsConfig(b *strings.Builder) {
 
 	b.WriteString("\n## Config\n\n")
 	b.WriteString("`$XDG_CONFIG_HOME/dm/config.kdl`, or `$HOME/.config/dm/config.kdl` when XDG_CONFIG_HOME is unset, is a patch over the built-in values: a node the file leaves out keeps its built-in value, and an action left out of a `keymap` block keeps its built-in key. dm writes a default file on first run.\n\n")
@@ -303,9 +340,13 @@ func LLMsText() string {
 		if n.Default != "" {
 			def = "`" + llmsCell(n.Default) + "`"
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n",
+		fmt.Fprintf(b, "| `%s` | %s | %s | %s |\n",
 			n.Name, llmsCell(n.Value), def, llmsCell(n.Desc))
 	}
+}
+
+// llmsKeymaps renders the KEYMAPS section.
+func llmsKeymaps(b *strings.Builder) {
 
 	b.WriteString("\n## Keymaps\n\n")
 	b.WriteString("Each mode is a table of actions. The table lists the built-in binding; `dm exec` and a `keymap` node use the action name.\n\n")
@@ -313,17 +354,25 @@ func LLMsText() string {
 	b.WriteString("| --- | --- | --- |\n")
 	for _, m := range configdoc.KeymapModes() {
 		for _, a := range m.Actions {
-			fmt.Fprintf(&b, "| `%s` | `%s` | `%s` |\n", m.Name, a.Name, llmsCell(a.Key))
+			fmt.Fprintf(b, "| `%s` | `%s` | `%s` |\n", m.Name, a.Name, llmsCell(a.Key))
 		}
 	}
+}
+
+// llmsTheme renders the THEME section and its block table.
+func llmsTheme(b *strings.Builder) {
 
 	b.WriteString("\n## Theme\n\n")
 	b.WriteString("A theme file is `$XDG_CONFIG_HOME/dm/themes/<name>.kdl`, named by the `theme` node; no node keeps the built-in theme. Every block and every key is optional, because the file reads over the built-in theme. A colour is `#rrggbb`; a glyph is one rune one cell wide. The built-in values are:\n\n")
 	b.WriteString("| Block | Keys and built-in defaults | What it carries |\n")
 	b.WriteString("| --- | --- | --- |\n")
 	for _, blk := range llmsThemeBlocks() {
-		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", blk.name, llmsCell(blk.keys), llmsCell(blk.desc))
+		fmt.Fprintf(b, "| `%s` | %s | %s |\n", blk.name, llmsCell(blk.keys), llmsCell(blk.desc))
 	}
+}
+
+// llmsCopy renders the COPY AND PASTE section.
+func llmsCopy(b *strings.Builder) {
 
 	b.WriteString("\n## Copy and paste\n\n")
 	b.WriteString(CopyDrag + "\n")
@@ -332,6 +381,10 @@ func LLMsText() string {
 	b.WriteString(CopyClipboard + "\n")
 	b.WriteString(CopyPaste + "\n")
 	b.WriteString(CopyIterm2 + "\n")
+}
+
+// llmsPromptMarks renders the PROMPT MARKS section.
+func llmsPromptMarks(b *strings.Builder) {
 
 	b.WriteString("\n## Prompt marks\n\n")
 	b.WriteString(PromptMarkIntro + "\n")
@@ -340,6 +393,10 @@ func LLMsText() string {
 	b.WriteString(PromptMarkLine + "\n")
 	b.WriteString(PromptMarkLanes + "\n")
 	b.WriteString("The marks are defined by the semantic prompts proposal: " + PromptMarkSpec + "\n")
+}
+
+// llmsEnv renders the ENVIRONMENT section.
+func llmsEnv(b *strings.Builder) {
 
 	b.WriteString("\n## Environment\n\n")
 	b.WriteString("| Variable | What it sets |\n")
@@ -348,15 +405,23 @@ func LLMsText() string {
 		if e.TestOnly {
 			continue
 		}
-		fmt.Fprintf(&b, "| `%s` | %s |\n", e.Name, llmsCell(e.Desc))
+		fmt.Fprintf(b, "| `%s` | %s |\n", e.Name, llmsCell(e.Desc))
 	}
+}
+
+// llmsFiles renders the FILES section.
+func llmsFiles(b *strings.Builder) {
 
 	b.WriteString("\n## Files\n\n")
 	b.WriteString("| Path | What it holds |\n")
 	b.WriteString("| --- | --- |\n")
 	for _, f := range docsFiles() {
-		fmt.Fprintf(&b, "| `%s` | %s |\n", llmsCell(f.Path), llmsCell(f.Desc))
+		fmt.Fprintf(b, "| `%s` | %s |\n", llmsCell(f.Path), llmsCell(f.Desc))
 	}
+}
+
+// llmsRecipes renders the RECIPES and GOTCHAS sections.
+func llmsRecipes(b *strings.Builder) {
 
 	b.WriteString("\n## Recipes\n\n")
 	// Two recipes are left out, attach and split: the command table already
@@ -376,8 +441,6 @@ func LLMsText() string {
 	b.WriteString("- `dm reset` discards a session and its panes for a full restart. It needs `--force`; `--all` resets every session.\n")
 	b.WriteString("- `toggle-fold` takes a workspace id, a window id, or `project:<name>` to fold a whole project group.\n")
 	b.WriteString("- A bare word is a session name: `dm work` attaches to `work`, it does not run a command called `work`.\n")
-
-	return b.String()
 }
 
 // llmsThemeBlock is one theme block row in llms.txt: its name, every key with
