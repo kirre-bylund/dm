@@ -2,12 +2,8 @@ package session
 
 import (
 	"encoding/json"
-	"fmt"
-	"log"
 	"os"
-	"sort"
 	"strconv"
-	"strings"
 
 	"dm/internal/ask"
 	"dm/internal/box"
@@ -170,151 +166,6 @@ type State struct {
 	ShelfFolded bool     `json:"shelfFolded,omitempty"`
 }
 
-// NewAskID hands out the next ask id: a1, a2, and so on. The counter only
-// moves forward, so a closed ask's id is never handed out again.
-func (st *State) NewAskID() string {
-	st.AskSeq++
-	return "a" + strconv.Itoa(st.AskSeq)
-}
-
-// NewFormID hands out the next form id: f1, f2, and so on. The counter only
-// moves forward, so a closed form's id is never handed out again.
-func (st *State) NewFormID() string {
-	st.FormSeq++
-	return "f" + strconv.Itoa(st.FormSeq)
-}
-
-// AskIndex is the index of the ask with this id, or -1 when the store has none.
-func (st *State) AskIndex(id string) int {
-	for i := range st.Ask {
-		if st.Ask[i].ID == id {
-			return i
-		}
-	}
-	return -1
-}
-
-// FormIndex is the index of the form with this id, or -1 when the store has
-// none.
-func (st *State) FormIndex(id string) int {
-	for i := range st.Form {
-		if st.Form[i].ID == id {
-			return i
-		}
-	}
-	return -1
-}
-
-// ShelfIndex is the index of id in the shelf, or -1 when it is not a member.
-func (st *State) ShelfIndex(id string) int {
-	if id == "" {
-		return -1
-	}
-	for i, sid := range st.Shelf {
-		if sid == id {
-			return i
-		}
-	}
-	return -1
-}
-
-// Shelved reports whether id is a shelf member.
-func (st *State) Shelved(id string) bool { return st.ShelfIndex(id) >= 0 }
-
-// AddShelf appends id to the shelf and reports false when id is already a
-// member. An empty shelf puts the active index on the member it just gained.
-func (st *State) AddShelf(id string) bool {
-	if id == "" || st.Shelved(id) {
-		return false
-	}
-	if len(st.Shelf) == 0 {
-		st.ShelfActive = 0
-	}
-	st.Shelf = append(st.Shelf, id)
-	return true
-}
-
-// DropShelf removes id from the shelf, keeping the active index on the member
-// it named where it can, and reports whether id was a member. After a removal
-// the index points at the member that took the removed one's place, else the
-// last member.
-func (st *State) DropShelf(id string) bool {
-	at := st.ShelfIndex(id)
-	if at < 0 {
-		return false
-	}
-	st.Shelf = append(st.Shelf[:at], st.Shelf[at+1:]...)
-	if at < st.ShelfActive {
-		st.ShelfActive--
-	}
-	st.ClampShelfActive()
-	return true
-}
-
-// ClampShelfActive puts ShelfActive back inside the shelf: zero for an empty
-// shelf, the last member for an index past the end, and zero below the start.
-// A clamp alone never reorders or drops a member.
-func (st *State) ClampShelfActive() {
-	if len(st.Shelf) == 0 {
-		st.ShelfActive = 0
-		return
-	}
-	if st.ShelfActive < 0 {
-		st.ShelfActive = 0
-	}
-	if st.ShelfActive >= len(st.Shelf) {
-		st.ShelfActive = len(st.Shelf) - 1
-	}
-}
-
-// PruneShelf drops members the session no longer carries a PaneState for and
-// keeps the active index on the member it named, the way DropShelf does: every
-// member removed before it steps the index back one. It then clamps. It reports
-// whether it dropped anything. A shelf row naming a dead id would point at a
-// pane nothing can adopt.
-func (st *State) PruneShelf() bool {
-	kept := st.Shelf[:0]
-	active := st.ShelfActive
-	for i, id := range st.Shelf {
-		if st.Panes[id] != nil {
-			kept = append(kept, id)
-			continue
-		}
-		// The member is gone. One dropped before the active member takes the
-		// index with it, so the same pane stays active.
-		if i < active {
-			active--
-		}
-	}
-	changed := len(kept) != len(st.Shelf)
-	for i := len(kept); i < len(st.Shelf); i++ {
-		st.Shelf[i] = ""
-	}
-	if changed {
-		st.Shelf = kept
-	}
-	if len(st.Shelf) == 0 {
-		st.Shelf = nil
-	}
-	st.ShelfActive = active
-	st.ClampShelfActive()
-	return changed
-}
-
-// numericName reports whether a window label is a plain number, the old
-// positional default.
-func numericName(name string) bool {
-	if name == "" {
-		return false
-	}
-	for _, c := range name {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 // NewStateAt builds a fresh state for name under the state tree rooted at
 // root. Save and every path the session derives later come from root.
 func NewStateAt(root, name string) *State {
@@ -417,263 +268,18 @@ func (st *State) Save() error {
 	return nil
 }
 
-// checkLoadedTree refuses a nil workspace, window or pane. A JSON null in a
-// hand-edited or foreign-written state file unmarshals to a nil pointer, and
-// every pass that follows (the repair drops, the id migration, the grouping,
-// the numeric window rename) dereferences the tree. The check therefore runs
-// once here, where the file is accepted, not at each use. Naming the collection
-// and the index turns a panic into a diagnostic the operator can act on.
-func (st *State) checkLoadedTree() error {
-	for i, ws := range st.Workspaces {
-		if ws == nil {
-			return fmt.Errorf("%s: workspaces[%d] is null", st.StatePath(), i)
-		}
-		for j, w := range ws.Windows {
-			if w == nil {
-				return fmt.Errorf("%s: workspaces[%d].windows[%d] is null", st.StatePath(), i, j)
-			}
-		}
-	}
-	var nullPanes []string
-	for id, ps := range st.Panes {
-		if ps == nil {
-			nullPanes = append(nullPanes, id)
-		}
-	}
-	if len(nullPanes) > 0 {
-		sort.Strings(nullPanes)
-		return fmt.Errorf("%s: panes[%q] is null", st.StatePath(), nullPanes[0])
-	}
-	return nil
-}
-
 // LoadStateAt reads the state file for name from the state tree rooted at
 // root. The returned state carries root, so its own Save and path methods
 // stay inside that tree.
 func LoadStateAt(root, name string) (*State, error) {
-	st := &State{root: root, Name: name}
-	b, err := os.ReadFile(st.StatePath())
+	st, err := readStateAt(root, name)
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, st); err != nil {
-		return nil, err
-	}
-	if st.Panes == nil {
-		st.Panes = map[string]*PaneState{}
-	}
-	st.Name = name
-	if err := st.checkLoadedTree(); err != nil {
-		return nil, err
-	}
-	if n := st.dropBadBoxEntries(); n > 0 {
-		log.Printf("box: dropped %d invalid entries on load", n)
-	}
-	st.TrimBox()
-	for _, e := range st.Box {
-		if e.Seq > st.BoxSeq {
-			st.BoxSeq = e.Seq
-		}
-	}
-	changed := false
-	if n := st.dropBadAsks(); n > 0 {
-		log.Printf("ask: dropped %d invalid requests on load", n)
-		changed = true
-	}
-	// A hand-edited file can carry an ask id the counter never reached. Bump
-	// the counter past it, so the next open cannot reuse a listed id.
-	for _, a := range st.Ask {
-		if n, err := strconv.Atoi(strings.TrimPrefix(a.ID, "a")); err == nil && n > st.AskSeq {
-			st.AskSeq = n
-			changed = true
-		}
-	}
-	if n := st.dropBadForms(); n > 0 {
-		log.Printf("form: dropped %d invalid requests on load", n)
-		changed = true
-	}
-	// A hand-edited file can carry a form id the counter never reached. Bump
-	// the counter past it, so the next open cannot reuse a listed id.
-	for _, f := range st.Form {
-		if n, err := strconv.Atoi(strings.TrimPrefix(f.ID, "f")); err == nil && n > st.FormSeq {
-			st.FormSeq = n
-			changed = true
-		}
-	}
-	if n := st.dropBadSecrets(); n > 0 {
-		logDroppedSecrets(n)
-		changed = true
-	}
-	if !st.RailSet {
-		st.Rail = layout.DefaultRail
-		st.RailSet = true
-		changed = true
-	}
-	if st.IDVersion < 2 {
-		st.MigrateIDs()
-		st.IDVersion = 2
-		changed = true
-	}
-	// A shelf names panes that live outside every tree, so the tree walk
-	// above never reaches them: prune them against the pane map here, after a
-	// migration has renumbered the panes a tree still holds.
-	if st.PruneShelf() {
-		changed = true
-	}
-	// A hand-edited or interleaved state file loads grouped, because the rail
-	// and the cycle keys both read the slice order.
-	st.GroupWorkspaces()
-	for _, ws := range st.Workspaces {
-		for _, w := range ws.Windows {
-			if !numericName(w.Name) {
-				continue
-			}
-			ps := st.Panes[w.Focus]
-			if ps == nil {
-				continue
-			}
-			if name := paths.FolderName(ps.Cwd); name != "" && name != w.Name {
-				w.Name = name
-				changed = true
-			}
-		}
-	}
-	if changed {
+	if st.repairOnLoad() {
 		_ = st.Save()
 	}
 	return st, nil
-}
-
-// LoadState reads the state file for name from the default state tree.
-func LoadState(name string) (*State, error) { return LoadStateAt(paths.StateDir(), name) }
-
-// GroupWorkspaces stable-sorts st.Workspaces so workspaces that share a project
-// are contiguous. The first appearance of a project decides the group's
-// position, and the order inside a group is preserved. A workspace with no
-// project is its own group of one, keyed by its id, so untagged workspaces
-// never merge with each other. Active follows the workspace it named before the
-// sort. An out-of-range Active stays out of range.
-func (st *State) GroupWorkspaces() {
-	// Active is an index into the slice, so it has to survive the reorder.
-	var activeID string
-	activeOK := st.Active >= 0 && st.Active < len(st.Workspaces)
-	if activeOK {
-		activeID = st.Workspaces[st.Active].ID
-	}
-	key := func(ws *Workspace) string {
-		if ws.Project == "" {
-			return "\x00" + ws.ID
-		}
-		return "p" + ws.Project
-	}
-	rank := make(map[string]int, len(st.Workspaces))
-	for _, ws := range st.Workspaces {
-		k := key(ws)
-		if _, ok := rank[k]; !ok {
-			rank[k] = len(rank)
-		}
-	}
-	sort.SliceStable(st.Workspaces, func(i, j int) bool {
-		return rank[key(st.Workspaces[i])] < rank[key(st.Workspaces[j])]
-	})
-	if !activeOK {
-		return
-	}
-	for i, ws := range st.Workspaces {
-		if ws.ID == activeID {
-			st.Active = i
-			return
-		}
-	}
-}
-
-// dropBadBoxEntries removes entries that fail the box contract and reports how
-// many went, so LoadState can name them in one log line. A hand-edited or
-// truncated state file costs its bad entries, not the whole box.
-func (st *State) dropBadBoxEntries() int {
-	if len(st.Box) == 0 {
-		return 0
-	}
-	kept := st.Box[:0]
-	for _, e := range st.Box {
-		if e.Validate() == nil {
-			kept = append(kept, e)
-		}
-	}
-	bad := len(st.Box) - len(kept)
-	if bad > 0 {
-		for i := len(kept); i < len(st.Box); i++ {
-			st.Box[i] = box.Entry{}
-		}
-	}
-	st.Box = kept
-	return bad
-}
-
-// dropBadAsks removes requests that fail the ask contract and reports how many
-// went, so LoadState can name them in one log line. A hand-edited or truncated
-// state file costs its bad requests, not the whole store.
-func (st *State) dropBadAsks() int {
-	if len(st.Ask) == 0 {
-		return 0
-	}
-	kept := st.Ask[:0]
-	for i := range st.Ask {
-		if st.Ask[i].Validate() == nil {
-			kept = append(kept, st.Ask[i])
-		}
-	}
-	bad := len(st.Ask) - len(kept)
-	st.Ask = kept
-	if len(st.Ask) == 0 {
-		st.Ask = nil
-	}
-	return bad
-}
-
-// dropBadForms removes requests that fail the form contract and reports how
-// many went, so LoadState can name them in one log line. A hand-edited or
-// truncated state file costs its bad requests, not the whole store.
-func (st *State) dropBadForms() int {
-	if len(st.Form) == 0 {
-		return 0
-	}
-	kept := st.Form[:0]
-	for i := range st.Form {
-		if st.Form[i].Validate() == nil {
-			kept = append(kept, st.Form[i])
-		}
-	}
-	bad := len(st.Form) - len(kept)
-	st.Form = kept
-	if len(st.Form) == 0 {
-		st.Form = nil
-	}
-	return bad
-}
-
-// TrimBox drops the oldest entries until the log is inside both caps. The byte
-// measure is the compact JSON of the entries, so the cap bounds the log itself;
-// the state file's indentation is the file's, not the box's.
-func (st *State) TrimBox() {
-	kept := st.Box
-	if len(kept) > box.MaxEntries {
-		kept = kept[len(kept)-box.MaxEntries:]
-	}
-	for len(kept) > 0 {
-		b, err := json.Marshal(kept)
-		if err != nil || len(b) <= box.MaxBytes {
-			break
-		}
-		kept = kept[1:]
-	}
-	if len(kept) != len(st.Box) {
-		kept = append([]box.Entry(nil), kept...)
-	}
-	if len(kept) == 0 {
-		kept = nil
-	}
-	st.Box = kept
 }
 
 // ActiveWorkspace returns the active workspace. A teardown that has emptied
@@ -702,6 +308,65 @@ func (st *State) ActiveWindow() *Window {
 		return &Window{}
 	}
 	return ws.Windows[ws.Active]
+}
+
+// NewAskID hands out the next ask id: a1, a2, and so on. The counter only
+// moves forward, so a closed ask's id is never handed out again.
+func (st *State) NewAskID() string {
+	st.AskSeq++
+	return "a" + strconv.Itoa(st.AskSeq)
+}
+
+// NewFormID hands out the next form id: f1, f2, and so on. The counter only
+// moves forward, so a closed form's id is never handed out again.
+func (st *State) NewFormID() string {
+	st.FormSeq++
+	return "f" + strconv.Itoa(st.FormSeq)
+}
+
+// AskIndex is the index of the ask with this id, or -1 when the store has none.
+func (st *State) AskIndex(id string) int {
+	for i := range st.Ask {
+		if st.Ask[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// FormIndex is the index of the form with this id, or -1 when the store has
+// none.
+func (st *State) FormIndex(id string) int {
+	for i := range st.Form {
+		if st.Form[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// TrimBox drops the oldest entries until the log is inside both caps. The byte
+// measure is the compact JSON of the entries, so the cap bounds the log itself;
+// the state file's indentation is the file's, not the box's.
+func (st *State) TrimBox() {
+	kept := st.Box
+	if len(kept) > box.MaxEntries {
+		kept = kept[len(kept)-box.MaxEntries:]
+	}
+	for len(kept) > 0 {
+		b, err := json.Marshal(kept)
+		if err != nil || len(b) <= box.MaxBytes {
+			break
+		}
+		kept = kept[1:]
+	}
+	if len(kept) != len(st.Box) {
+		kept = append([]box.Entry(nil), kept...)
+	}
+	if len(kept) == 0 {
+		kept = nil
+	}
+	st.Box = kept
 }
 
 // Identifiers are addressable. A window is w<N>; a pane in it is w<N>p<M>,

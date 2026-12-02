@@ -401,80 +401,116 @@ func (m fleetViewModel) detailOverlay() [][]segment.Seg {
 	}
 	inner := max(30, min(m.width-6, 110))
 	var rows [][]segment.Seg
-	if it.broken {
-		rows = append(rows, []segment.Seg{
-			fleetBold(it.label), fleetPlain("  "), fleetStatus("blocked", "unreadable"),
-		})
-		rows = append(rows, nil)
-		for _, line := range strings.Split(wrap(it.err, inner), "\n") {
-			rows = append(rows, []segment.Seg{fleetPlain(plan.Truncate(line, inner))})
-		}
-	} else if it.summary {
-		noun := fleetFoldedNoun(it)
-		rows = append(rows, []segment.Seg{
-			fleetBold(it.label), fleetPlain("  "), fleetStatus(it.status, noun),
-		})
-		rows = append(rows, nil)
-		rows = append(rows, []segment.Seg{
-			fleetPlain(plan.Truncate(fmt.Sprintf("%d %s units · newest %s", it.count, noun, fleetAge(it.lastTouch)), inner)),
-		})
-		if it.live {
-			rows = append(rows, []segment.Seg{fleetDim("the encounter still has units outside this fold")})
-		} else {
-			rows = append(rows, []segment.Seg{fleetDim("nothing live in this encounter")})
-		}
+	switch {
+	case it.broken:
+		rows = detailBrokenRows(it, inner)
+	case it.summary:
+		rows = detailSummaryRows(it, inner)
+	default:
+		rows = m.detailUnitRows(it, inner)
+	}
+	rows = append(rows, m.detailPreviewRows(inner)...)
+	// The text the card is built from ends on a newline, and the box it was
+	// drawn in kept that last empty line.
+	rows = append(rows, nil)
+	return fleetBox(rows, inner, fleetTheme.Palette.RailDim)
+}
+
+// detailBrokenRows is the card for a unit whose plan could not be read: the
+// reason is the whole card.
+func detailBrokenRows(it fleetItem, inner int) [][]segment.Seg {
+	rows := [][]segment.Seg{
+		{fleetBold(it.label), fleetPlain("  "), fleetStatus("blocked", "unreadable")},
+		nil,
+	}
+	for _, line := range strings.Split(wrap(it.err, inner), "\n") {
+		rows = append(rows, []segment.Seg{fleetPlain(plan.Truncate(line, inner))})
+	}
+	return rows
+}
+
+// detailSummaryRows is the card for a folded encounter: what the fold holds,
+// how much of it, and whether anything in it is still live.
+func detailSummaryRows(it fleetItem, inner int) [][]segment.Seg {
+	noun := fleetFoldedNoun(it)
+	rows := [][]segment.Seg{
+		{fleetBold(it.label), fleetPlain("  "), fleetStatus(it.status, noun)},
+		nil,
+		{fleetPlain(plan.Truncate(fmt.Sprintf("%d %s units · newest %s", it.count, noun, fleetAge(it.lastTouch)), inner))},
+	}
+	if it.live {
+		rows = append(rows, []segment.Seg{fleetDim("the encounter still has units outside this fold")})
 	} else {
-		row := it.row
-		rows = append(rows, []segment.Seg{
+		rows = append(rows, []segment.Seg{fleetDim("nothing live in this encounter")})
+	}
+	return rows
+}
+
+// detailUnitRows is the card for one unit: its id and state, then the fields a
+// reader needs, then the source the numbers came from.
+func (m fleetViewModel) detailUnitRows(it fleetItem, inner int) [][]segment.Seg {
+	row := it.row
+	rows := [][]segment.Seg{
+		{
 			fleetBold(row.ID), fleetPlain("  "), fleetStatus(row.Status, row.Status),
 			fleetDim(fmt.Sprintf("  %s %s", row.Role, row.Minion)),
-		})
-		rows = append(rows, nil)
-		fields := [][2]string{
-			{"encounter", row.Encounter},
-			{"pane", fleetPane(row)},
-			{"branch", fleetBranch(row)},
-			{"worktree", orUnknown(row.Worktree)},
-			{"changed", fleetChanged(row)},
-			{"ahead / dirty", fleetAheadDirty(row)},
-			{"accept", orDash(row.Accept)},
-			{"last report", "-"},
-			{"last touch", fleetAge(fleetRowTouch(row))},
-		}
-		if row.LastReport != nil {
-			fields[7][1] = fleetAge(*row.LastReport)
-		}
-		if row.Worktree != "" {
-			switch {
-			case row.Review != nil && row.Review.Session != "":
-				fields = append(fields, [2]string{"hunk session", row.Review.Session})
-			case !m.model.Sources.Hunk.Available:
-				fields = append(fields, [2]string{"hunk session", "unknown, hunk could not be asked"})
-			default:
-				fields = append(fields, [2]string{"hunk session", "none open"})
-			}
-		}
-		if row.WT != nil {
-			fields = append(fields, [2]string{"checks", fleetChecks(row.WT.Checks)})
-			if row.WT.PR != nil {
-				fields = append(fields, [2]string{"pull request", fleetPR(row.WT.PR)})
-			}
-		} else if row.Worktree != "" {
-			fields = append(fields, [2]string{"wt", "no fact for this worktree, changed and checks unknown"})
-		}
-		if fleetStateMissing(m.model, row.Encounter) {
-			fields = append(fields, [2]string{"state", "no state.json, this unit reads as planned"})
-		}
-		for _, field := range fields {
-			rows = append(rows, []segment.Seg{
-				fleetDim(fmt.Sprintf("%-14s", field[0])),
-				fleetPlain(plan.Truncate(field[1], max(1, inner-14))),
-			})
-		}
-		rows = append(rows, []segment.Seg{fleetDim(plan.Truncate(fleetSourceLine(m.model, m.modelAt), max(1, inner)))})
+		},
+		nil,
 	}
+	for _, field := range m.detailFields(row) {
+		rows = append(rows, []segment.Seg{
+			fleetDim(fmt.Sprintf("%-14s", field[0])),
+			fleetPlain(plan.Truncate(field[1], max(1, inner-14))),
+		})
+	}
+	return append(rows, []segment.Seg{fleetDim(plan.Truncate(fleetSourceLine(m.model, m.modelAt), max(1, inner)))})
+}
+
+// detailFields is the labelled facts one unit contributes to its card.
+func (m fleetViewModel) detailFields(row plan.FleetRow) [][2]string {
+	fields := [][2]string{
+		{"encounter", row.Encounter},
+		{"pane", fleetPane(row)},
+		{"branch", fleetBranch(row)},
+		{"worktree", orUnknown(row.Worktree)},
+		{"changed", fleetChanged(row)},
+		{"ahead / dirty", fleetAheadDirty(row)},
+		{"accept", orDash(row.Accept)},
+		{"last report", "-"},
+		{"last touch", fleetAge(fleetRowTouch(row))},
+	}
+	if row.LastReport != nil {
+		fields[7][1] = fleetAge(*row.LastReport)
+	}
+	if row.Worktree != "" {
+		switch {
+		case row.Review != nil && row.Review.Session != "":
+			fields = append(fields, [2]string{"hunk session", row.Review.Session})
+		case !m.model.Sources.Hunk.Available:
+			fields = append(fields, [2]string{"hunk session", "unknown, hunk could not be asked"})
+		default:
+			fields = append(fields, [2]string{"hunk session", "none open"})
+		}
+	}
+	if row.WT != nil {
+		fields = append(fields, [2]string{"checks", fleetChecks(row.WT.Checks)})
+		if row.WT.PR != nil {
+			fields = append(fields, [2]string{"pull request", fleetPR(row.WT.PR)})
+		}
+	} else if row.Worktree != "" {
+		fields = append(fields, [2]string{"wt", "no fact for this worktree, changed and checks unknown"})
+	}
+	if fleetStateMissing(m.model, row.Encounter) {
+		fields = append(fields, [2]string{"state", "no state.json, this unit reads as planned"})
+	}
+	return fields
+}
+
+// detailPreviewRows is the report preview under the card: the lane's own text,
+// or the reason there is none.
+func (m fleetViewModel) detailPreviewRows(inner int) [][]segment.Seg {
 	if m.preview != "" {
-		rows = append(rows, nil, []segment.Seg{fleetSection("PREVIEW")})
+		rows := [][]segment.Seg{nil, {fleetSection("PREVIEW")}}
 		if m.previewErr != "" {
 			rows = append(rows, []segment.Seg{fleetStatus("blocked", plan.Truncate("! "+m.previewErr, inner))})
 		}
@@ -485,13 +521,12 @@ func (m fleetViewModel) detailOverlay() [][]segment.Seg {
 		for _, line := range preview {
 			rows = append(rows, []segment.Seg{fleetPlain(plan.Truncate(line, inner))})
 		}
-	} else if m.previewErr != "" {
-		rows = append(rows, nil, []segment.Seg{fleetDim(plan.Truncate(m.previewErr, inner))})
+		return rows
 	}
-	// The text the card is built from ends on a newline, and the box it was
-	// drawn in kept that last empty line.
-	rows = append(rows, nil)
-	return fleetBox(rows, inner, fleetTheme.Palette.RailDim)
+	if m.previewErr != "" {
+		return [][]segment.Seg{nil, {fleetDim(plan.Truncate(m.previewErr, inner))}}
+	}
+	return nil
 }
 
 func (m fleetViewModel) actionBox() [][]segment.Seg {

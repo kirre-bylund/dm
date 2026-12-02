@@ -421,11 +421,14 @@ func drawLayoutSwitcher(buf *bytes.Buffer, th theme.Theme, win *wire.Snapshot, l
 		return
 	}
 	inner := layout.Rect{X: g.rect.X + 1, Y: g.rect.Y + 1, W: g.rect.W - 2, H: g.rect.H - 2}
-	panel.PaintPanel(buf, th, inner, panel.PanelTitle{
-		Text:  th.Glyphs.BorderHorizontal + layoutTitle(g.preview.W > 0, len(l.panes)),
-		Style: "\x1b[0m\x1b[90m" + groundSGR(th.Palette.RailBG),
-		Fill:  th.Glyphs.BorderHorizontal,
-	}, layoutHint(km), false, func(b *bytes.Buffer, r layout.Rect) {
+	panel.PaintPanel(buf, panel.Box{
+		Theme: th, Rect: inner, Hint: layoutHint(km),
+		Title: panel.PanelTitle{
+			Text:  th.Glyphs.BorderHorizontal + layoutTitle(g.preview.W > 0, len(l.panes)),
+			Style: "\x1b[0m\x1b[90m" + groundSGR(th.Palette.RailBG),
+			Fill:  th.Glyphs.BorderHorizontal,
+		},
+	}, func(b *bytes.Buffer, r layout.Rect) {
 		// PaintPanel fills the interior with the rail ground; the boxes and
 		// rows paint their own grounds on top of it.
 		if g.preview.W > 0 {

@@ -362,11 +362,14 @@ func drawCommandPalette(buf *bytes.Buffer, th theme.Theme, cp *commandPalette, w
 		return 0, 0
 	}
 	inner := layout.Rect{X: g.X + 1, Y: g.Y + 1, W: g.W - 2, H: g.H - 2}
-	panel.PaintPanel(buf, th, inner, panel.PanelTitle{
-		Text:  th.Glyphs.BorderHorizontal + " palette ",
-		Style: "\x1b[0m\x1b[90m" + groundSGR(th.Palette.RailBG),
-		Fill:  th.Glyphs.BorderHorizontal,
-	}, nil, false, func(b *bytes.Buffer, r layout.Rect) {
+	panel.PaintPanel(buf, panel.Box{
+		Theme: th, Rect: inner,
+		Title: panel.PanelTitle{
+			Text:  th.Glyphs.BorderHorizontal + " palette ",
+			Style: "\x1b[0m\x1b[90m" + groundSGR(th.Palette.RailBG),
+			Fill:  th.Glyphs.BorderHorizontal,
+		},
+	}, func(b *bytes.Buffer, r layout.Rect) {
 		// PaintPanel fills the interior with the rail ground; the query and
 		// the rows paint their own grounds on top of it.
 		hint := 0
@@ -428,11 +431,14 @@ func paintPaletteHelp(buf *bytes.Buffer, th theme.Theme, cp *commandPalette, g l
 		H: h,
 	}
 	inner := layout.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
-	panel.PaintPanel(buf, th, inner, panel.PanelTitle{
-		Text:  th.Glyphs.BorderHorizontal + " " + cmd.Name + " ",
-		Style: "\x1b[0m\x1b[90m" + groundSGR(th.Palette.RailBG),
-		Fill:  th.Glyphs.BorderHorizontal,
-	}, nil, false, func(b *bytes.Buffer, r layout.Rect) {
+	panel.PaintPanel(buf, panel.Box{
+		Theme: th, Rect: inner,
+		Title: panel.PanelTitle{
+			Text:  th.Glyphs.BorderHorizontal + " " + cmd.Name + " ",
+			Style: "\x1b[0m\x1b[90m" + groundSGR(th.Palette.RailBG),
+			Fill:  th.Glyphs.BorderHorizontal,
+		},
+	}, func(b *bytes.Buffer, r layout.Rect) {
 		fmt.Fprintf(b, "\x1b[%d;%dH", r.Y+1, r.X+1)
 		b.WriteString("\x1b[0m")
 		b.WriteString(th.Palette.RailBG.BG())

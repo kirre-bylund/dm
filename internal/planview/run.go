@@ -283,6 +283,20 @@ func fleetCmds(cmds []fleetCmd) []loopCmd {
 	return out
 }
 
+// liveRun is the state one live loop carries between frames: the terminal it
+// holds, the view it drives, and the first key or tick that asked to quit.
+type liveRun struct {
+	ctx     context.Context
+	in      *os.File
+	out     io.Writer
+	errOut  io.Writer
+	view    live
+	answers chan any
+	term    *Terminal
+	quit    bool
+	failed  error
+}
+
 // runLive draws one view on the terminal until it quits. The terminal is
 // restored on every path out, including the ones the operator did not choose.
 func runLive(ctx context.Context, in *os.File, out, errOut io.Writer, interval time.Duration, view live) int {
@@ -294,11 +308,15 @@ func runLive(ctx context.Context, in *os.File, out, errOut io.Writer, interval t
 		fmt.Fprintf(errOut, "dungeon: %v\n", err)
 		return 2
 	}
+	r := &liveRun{
+		ctx: ctx, in: in, out: out, errOut: errOut,
+		view: view, answers: make(chan any, 16), term: term,
+	}
 	// Close the terminal the loop is holding when it leaves, which is not always
 	// the one it opened: a program that took the terminal gives it back.
-	defer func() { _ = term.Close() }()
+	defer func() { _ = r.term.Close() }()
 
-	if cols, rows := term.Size(); cols > 0 && rows > 0 {
+	if cols, rows := r.term.Size(); cols > 0 && rows > 0 {
 		view.resize(cols, rows)
 	}
 	if err := Enter(out); err != nil {
@@ -309,72 +327,37 @@ func runLive(ctx context.Context, in *os.File, out, errOut io.Writer, interval t
 
 	keys := make(chan []byte, 64)
 	go readKeys(in, keys)
-	answers := make(chan any, 16)
 	// SIGWINCH re-reads the size; a stop signal ends the loop with the terminal
 	// restored, which an unhandled signal would not.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(stop)
 
-	// A frame that cannot be written means the terminal is gone: there is
-	// nothing left to draw on, so the loop ends.
-	paint := func() bool { return view.paint(out) == nil }
-
-	// run does the work one key or tick asked for. quit ends the loop; a failure
-	// to take the terminal back after a program is fatal to it.
-	quit := false
-	var failed error
-	run := func(cmds []loopCmd) {
-		for _, cmd := range cmds {
-			switch {
-			case cmd.quit:
-				quit = true
-			case cmd.read != nil:
-				read := cmd.read
-				go func() { answers <- read() }()
-			case cmd.exec != nil:
-				// The program needs the terminal: give it back, run it, and
-				// take the screen again. Its notice is the next thing the model
-				// sees, so a failure is reported where the keys are.
-				_ = Leave(out)
-				_ = term.Close()
-				msg := runProcess(cmd.exec, in, out, errOut)
-				term, err = OpenTerminal(in)
-				if err == nil {
-					err = Enter(out)
-				}
-				if err != nil {
-					failed = err
-					quit = true
-					return
-				}
-				if cols, rows := term.Size(); cols > 0 && rows > 0 {
-					view.resize(cols, rows)
-				}
-				view.apply(msg)
-			}
-			if quit {
-				return
-			}
-		}
-	}
-
 	// The view's own start work, then the first frame: a slow read is one frame
 	// behind the operator instead of one frame in front of them.
-	run(view.start())
-	if quit {
-		return liveExit(failed, errOut)
+	r.exec(view.start())
+	if r.quit {
+		return liveExit(r.failed, errOut)
 	}
-	if !paint() {
+	if !r.paint() {
 		return 0
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
+	return r.loop(keys, stop, ticker)
+}
+
+// paint draws one frame. A frame that cannot be written means the terminal is
+// gone: there is nothing left to draw on, so the loop ends.
+func (r *liveRun) paint() bool { return r.view.paint(r.out) == nil }
+
+// loop reads keys, answers and ticks until the view quits or the terminal goes.
+func (r *liveRun) loop(keys <-chan []byte, stop <-chan os.Signal, ticker *time.Ticker) int {
 	var pending []byte
 	for {
 		select {
-		case <-ctx.Done():
+		case <-r.ctx.Done():
 			return 0
 
 		case <-stop:
@@ -388,40 +371,82 @@ func runLive(ctx context.Context, in *os.File, out, errOut io.Writer, interval t
 			var decoded []Key
 			decoded, pending = DecodeAll(pending)
 			for _, k := range decoded {
-				run(view.key(k))
-				if quit {
-					return liveExit(failed, errOut)
+				r.exec(r.view.key(k))
+				if r.quit {
+					return liveExit(r.failed, r.errOut)
 				}
 			}
-			if !paint() {
+			if !r.paint() {
 				return 0
 			}
 
-		case msg := <-answers:
-			view.apply(msg)
-			if !paint() {
+		case msg := <-r.answers:
+			r.view.apply(msg)
+			if !r.paint() {
 				return 0
 			}
 
 		case <-ticker.C:
-			run(view.tick())
-			if quit {
-				return liveExit(failed, errOut)
+			r.exec(r.view.tick())
+			if r.quit {
+				return liveExit(r.failed, r.errOut)
 			}
-			if !paint() {
+			if !r.paint() {
 				return 0
 			}
 
-		case <-term.Resized():
-			// A pty that reports no size is not a terminal size: the model
-			// keeps the geometry it was built with rather than drawing a frame
-			// one cell wide.
-			if cols, rows := term.Size(); cols > 0 && rows > 0 {
-				view.resize(cols, rows)
-			}
-			if !paint() {
+		case <-r.term.Resized():
+			r.resize()
+			if !r.paint() {
 				return 0
 			}
+		}
+	}
+}
+
+// resize fits the view to the terminal. A pty that reports no size is not a
+// terminal size: the model keeps the geometry it was built with rather than
+// drawing a frame one cell wide.
+func (r *liveRun) resize() {
+	if cols, rows := r.term.Size(); cols > 0 && rows > 0 {
+		r.view.resize(cols, rows)
+	}
+}
+
+// exec does the work one key or tick asked for. quit ends the loop; a failure
+// to take the terminal back after a program is fatal to it.
+func (r *liveRun) exec(cmds []loopCmd) {
+	for _, cmd := range cmds {
+		switch {
+		case cmd.quit:
+			r.quit = true
+		case cmd.read != nil:
+			read := cmd.read
+			go func() { r.answers <- read() }()
+		case cmd.exec != nil:
+			// The program needs the terminal: give it back, run it, and take
+			// the screen again. Its notice is the next thing the model sees, so
+			// a failure is reported where the keys are.
+			_ = Leave(r.out)
+			_ = r.term.Close()
+			msg := runProcess(cmd.exec, r.in, r.out, r.errOut)
+			term, err := OpenTerminal(r.in)
+			if err == nil {
+				// The loop holds the terminal the program just gave back, so
+				// the close on the way out restores that one.
+				r.term = term
+				err = Enter(r.out)
+			}
+			if err != nil {
+				r.failed = err
+				r.quit = true
+				return
+			}
+			r.resize()
+			r.view.apply(msg)
+		}
+		if r.quit {
+			return
 		}
 	}
 }

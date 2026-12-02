@@ -27,27 +27,6 @@ func MaxInt(a, b int) int {
 	return b
 }
 
-// Walk calls f for every pane id in the tree.
-func Walk(n *Node, f func(string)) {
-	if n == nil {
-		return
-	}
-	if n.Pane != "" {
-		f(n.Pane)
-		return
-	}
-	for _, k := range n.Kids {
-		Walk(k, f)
-	}
-}
-
-// AllPanes returns every pane id in the tree, in tree order.
-func AllPanes(n *Node) []string {
-	var out []string
-	Walk(n, func(id string) { out = append(out, id) })
-	return out
-}
-
 // SplitLeaf replaces the leaf holding target with a split, keeping z-order.
 // ratio is the share the existing pane keeps; 0 or 1 falls back to half.
 func SplitLeaf(root *Node, target, dir, newID string, ratio float64) bool {
@@ -347,35 +326,6 @@ func NodeRect(n, target *Node, area Rect, pad int) (Rect, bool) {
 	return Rect{}, false
 }
 
-// AncestorPath returns the nodes from root to id, inclusive.
-func AncestorPath(n *Node, id string, path []*Node) []*Node {
-	if n == nil {
-		return nil
-	}
-	path = append(path, n)
-	if n.Pane == id {
-		return path
-	}
-	for _, k := range n.Kids {
-		if p := AncestorPath(k, id, path); p != nil {
-			return p
-		}
-	}
-	return nil
-}
-
-// LowestCommonAncestor returns the deepest node on both paths.
-func LowestCommonAncestor(a, b []*Node) *Node {
-	var lca *Node
-	for i := 0; i < len(a) && i < len(b); i++ {
-		if a[i] != b[i] {
-			break
-		}
-		lca = a[i]
-	}
-	return lca
-}
-
 // DefaultRail is the width a session asks for when it has none yet. It leaves
 // room for a window label and its right-aligned git stats.
 const DefaultRail = 34
@@ -573,41 +523,6 @@ func SplitSizes(n *Node, space int) []int {
 	return out
 }
 
-// FindLeaf reports whether the tree holds the pane id.
-func FindLeaf(n *Node, id string) bool {
-	if n == nil {
-		return false
-	}
-	if n.Pane == id {
-		return true
-	}
-	for _, k := range n.Kids {
-		if FindLeaf(k, id) {
-			return true
-		}
-	}
-	return false
-}
-
-// Perpendicular is the gap between the two rectangles' centres along the axis
-// they must overlap on. It breaks ties between panes in the same column or row.
-func Perpendicular(from, r Rect, dir string) int {
-	switch dir {
-	case "left", "right":
-		d := (r.Y + r.H/2) - (from.Y + from.H/2)
-		if d < 0 {
-			return -d
-		}
-		return d
-	default:
-		d := (r.X + r.W/2) - (from.X + from.W/2)
-		if d < 0 {
-			return -d
-		}
-		return d
-	}
-}
-
 // Neighbor returns the pane whose rectangle lies in dir from target.
 func Neighbor(rects map[string]Rect, target, dir string) string {
 	from, ok := rects[target]
@@ -645,23 +560,6 @@ func Neighbor(rects map[string]Rect, target, dir string) string {
 		}
 	}
 	return best
-}
-
-// TieLess breaks a neighbour tie between panes equidistant from the target.
-// It picks the upper pane for a sideways move and the leftmost for a vertical
-// one, so a target spanning a whole column or row resolves the same way every
-// time instead of following map order.
-func TieLess(a, b Rect, dir string) bool {
-	if dir == "left" || dir == "right" {
-		if a.Y != b.Y {
-			return a.Y < b.Y
-		}
-		return a.X < b.X
-	}
-	if a.X != b.X {
-		return a.X < b.X
-	}
-	return a.Y < b.Y
 }
 
 // MiniRects lays panes out at a miniature scale over area. A preset name runs

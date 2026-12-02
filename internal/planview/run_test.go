@@ -141,6 +141,74 @@ func TestLoopPaintsQuitsAndRestores(t *testing.T) {
 	}
 }
 
+// execOnceView is a view whose first key runs a program: the loop gives the
+// terminal up, the program holds it, and the loop must take the screen back
+// before it paints again.
+type execOnceView struct {
+	planLive
+	ran bool
+}
+
+func (v *execOnceView) key(k Key) []loopCmd {
+	if !v.ran {
+		v.ran = true
+		return []loopCmd{{exec: &fleetProcess{args: []string{"true"}, doneText: "program done"}}}
+	}
+	return v.planLive.key(k)
+}
+
+// TestLoopTakesTheScreenBackAfterAProgram drives the branch where a key asks
+// for a program: the loop leaves the screen, runs it, enters the screen again,
+// and paints the frame the answer belongs to. A loop that kept the closed
+// terminal, or that never re-entered, paints nothing after the program.
+func TestLoopTakesTheScreenBackAfterAProgram(t *testing.T) {
+	ptmx, tty := openPTY(t)
+	v := &execOnceView{planLive: planLive{m: planFixture(t)}}
+
+	out := &sink{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() { done <- runLive(ctx, tty, out, io.Discard, time.Hour, v) }()
+
+	out.waitFor(t, "space actions")
+	if _, err := ptmx.Write([]byte("j")); err != nil {
+		t.Fatal(err)
+	}
+	// The program ran when the loop left the screen and entered it again.
+	deadline := time.Now().Add(3 * time.Second)
+	for strings.Count(out.String(), enterScreen) < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := strings.Count(out.String(), enterScreen); n != 2 {
+		t.Fatalf("the loop entered the screen %d times, want 2: %q", n, out.String())
+	}
+	if !v.ran {
+		t.Fatal("the key never asked for the program")
+	}
+	if n := strings.Count(out.String(), leaveScreen); n != 1 {
+		t.Fatalf("the loop left the screen %d times, want 1 before it closes: %q", n, out.String())
+	}
+	// The last frame after the program is a whole frame, not a stray escape.
+	after := out.String()[strings.LastIndex(out.String(), enterScreen):]
+	if !strings.Contains(after, "space actions") {
+		t.Fatalf("no frame after the program: %q", after)
+	}
+
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("the loop left %d, want 0", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("a cancelled context did not end the loop")
+	}
+	// The terminal the loop held last is the one it gives back.
+	if n := strings.Count(out.String(), leaveScreen); n != 2 {
+		t.Fatalf("the loop left the screen %d times, want the program's and the exit's: %q", n, out.String())
+	}
+}
+
 // TestLoopStopsWhenTheContextIsCancelled: a cancelled context ends the loop and
 // leaves the screen the same way a quit does.
 func TestLoopStopsWhenTheContextIsCancelled(t *testing.T) {

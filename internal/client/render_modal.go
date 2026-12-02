@@ -48,11 +48,14 @@ func drawSessions(buf *bytes.Buffer, th theme.Theme, m sessionsModal) {
 		y = 0
 	}
 	inner := layout.Rect{X: x + 1, Y: y + 1, W: w - 2, H: len(sessions) + 1}
-	panel.PaintPanel(buf, th, inner, panel.PanelTitle{
-		Text:  g.BorderHorizontal + " switch session ",
-		Style: "\x1b[0m\x1b[90m",
-		Fill:  " ",
-	}, sessionsHint(km), false, func(b *bytes.Buffer, r layout.Rect) {
+	panel.PaintPanel(buf, panel.Box{
+		Theme: th, Rect: inner, Hint: sessionsHint(km),
+		Title: panel.PanelTitle{
+			Text:  g.BorderHorizontal + " switch session ",
+			Style: "\x1b[0m\x1b[90m",
+			Fill:  " ",
+		},
+	}, func(b *bytes.Buffer, r layout.Rect) {
 		for i, s := range sessions {
 			mark := " "
 			if i == sel {

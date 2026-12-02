@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -285,7 +284,26 @@ func (m viewModel) detailOverlay() string {
 	}
 	inner := max(20, min(m.width-6, 110))
 	var lines []string
+	lines = append(lines, m.detailHead(u, inner)...)
+	lines = append(lines, m.detailFiles(u, inner)...)
+	lines = append(lines, m.detailHistory(u, inner)...)
+	// The card closes on one empty row: the pane built its body as text ending
+	// in a newline, so the box has always held that last row.
+	lines = append(lines, "")
 
+	back := "d close"
+	if m.cardID != "" {
+		back = "esc back"
+	}
+	box := ovFrame(inner, lines)
+	hint := ovPaint(ovDimStyle, "j/k file · enter read · "+back)
+	return ovPlace(box, m.width, max(4, m.height-5)) + "\n" + hint
+}
+
+// detailHead is the card's opening: the unit as a name and a state, its goal,
+// the counts it waits on, and its note.
+func (m viewModel) detailHead(u plan.UnitRow, inner int) []string {
+	var lines []string
 	lines = append(lines,
 		ovPaint(ovBoldStyle, u.ID)+"  "+ovPaint(ovStatusOf(u.Status), u.Status)+
 			ovPaint(ovDimStyle, fmt.Sprintf("  %s %s", u.Role, u.Minion)),
@@ -307,677 +325,74 @@ func (m viewModel) detailOverlay() string {
 	if u.Note != "" {
 		lines = append(lines, ovWrapLines("note: "+u.Note, inner)...)
 	}
+	return lines
+}
 
+// detailFiles is the link and the files the unit keeps, with the cursor row
+// drawn as one inverse bar.
+func (m viewModel) detailFiles(u plan.UnitRow, inner int) []string {
+	var lines []string
 	files := m.artifacts(u)
 	if u.Link != "" {
 		lines = append(lines, "", ovPaint(ovSectionStyle, "LINK"), plan.Truncate(u.Link, inner))
 	}
 	lines = append(lines, "", ovPaint(ovSectionStyle, fmt.Sprintf("FILES %d", len(files))))
 	for i, a := range files {
-		mark := " "
-		if i == m.artIdx {
-			mark = "▸"
-		}
-		meta := a.Err
-		if meta == "" {
-			meta = fmt.Sprintf("%s  %s", humanSize(a.Size), plan.Age(a.Mod.UTC().Format(time.RFC3339)))
-		}
-		label := fmt.Sprintf("%s %s", mark, a.Label)
-		line := label + "  " + meta
-		switch {
-		case i == m.artIdx:
-			// The cursor's row is one inverse bar: the metadata loses its own
-			// weight so the ground holds the whole line.
-			line = ovPaint(ovSelectedStyle, plan.Truncate(line, inner))
-		case ovCells(line) <= inner:
-			line = label + "  " + ovPaint(ovDimStyle, meta)
-		default:
-			line = plan.Truncate(line, inner)
-		}
-		lines = append(lines, line)
+		lines = append(lines, m.detailFileRow(i, a, inner))
 	}
 	if len(files) == 0 {
 		lines = append(lines, ovPaint(ovDimStyle, "none. attach one with: dm plan attach "+u.ID+" <path>"))
 	}
-
-	if us, ok := m.state.Units[u.ID]; ok && len(us.History) > 0 {
-		lines = append(lines, "", ovPaint(ovSectionStyle, "HISTORY"))
-		start := max(0, len(us.History)-5)
-		for _, c := range us.History[start:] {
-			when := c.At
-			if t, err := time.Parse(time.RFC3339, c.At); err == nil {
-				when = t.Local().Format("15:04")
-			}
-			line := fmt.Sprintf("%s %s → %s", when, orDash(c.From), c.To)
-			if c.Note != "" {
-				line += "  " + c.Note
-			}
-			for _, wrapped := range ovWrapLines(line, inner) {
-				lines = append(lines, ovPaint(ovDimStyle, wrapped))
-			}
-		}
-	}
-
-	// The card closes on one empty row: the pane built its body as text ending
-	// in a newline, so the box has always held that last row.
-	lines = append(lines, "")
-
-	back := "d close"
-	if m.cardID != "" {
-		back = "esc back"
-	}
-	box := ovFrame(inner, lines)
-	hint := ovPaint(ovDimStyle, "j/k file · enter read · "+back)
-	return ovPlace(box, m.width, max(4, m.height-5)) + "\n" + hint
+	return lines
 }
 
-// readerDisplay is what the reader draws: rendered markdown when the file was
-// rendered at this width, else the source lines. Nothing here renders.
-func (m viewModel) readerDisplay() []string {
-	if len(m.readerRendered) > 0 {
-		return m.readerRendered
+// detailFileRow is one file line: the cursor mark, the label, and the size and
+// age or the reason the file is not there.
+func (m viewModel) detailFileRow(i int, a artifact, inner int) string {
+	mark := " "
+	if i == m.artIdx {
+		mark = "▸"
 	}
-	return m.readerLines
-}
-
-// renderReader turns the source into display lines once, when the file is
-// opened and again only when the pane's width changes. Rendering in the frame
-// path made every keystroke pay for a full markdown parse.
-func (m *viewModel) renderReader() {
-	m.readerRendered = nil
-	if !isMarkdown(m.reader) || len(m.readerLines) == 0 || len(m.readerLines) > 2000 {
-		m.readerWidth = 0
-		return
+	meta := a.Err
+	if meta == "" {
+		meta = fmt.Sprintf("%s  %s", humanSize(a.Size), plan.Age(a.Mod.UTC().Format(time.RFC3339)))
 	}
-	width := max(40, m.width-8)
-	if width == m.readerWidth && len(m.readerRendered) > 0 {
-		return
-	}
-	m.readerRendered = renderMarkdown(strings.Join(m.readerLines, "\n"), width)
-	m.readerWidth = width
-}
-
-func (m viewModel) readerView() string {
-	inner := max(20, m.width-6)
-	rows := max(3, m.height-8)
-	lines := m.readerDisplay()
-	body := []string{ovPaint(ovDimStyle, "empty file")}
-	if len(lines) > 0 {
-		end := min(len(lines), m.readerTop+rows)
-		body = m.paintedLines(lines, end)
-	}
-	title := fmt.Sprintf("%s  %d lines", filepath.Base(m.reader), len(lines))
-	box := append([]string{ovPaint(ovBoldStyle, title)}, body...)
-	for len(box) < rows {
-		box = append(box, "")
-	}
-	return ovPlace(ovFrame(inner, box), m.width, max(4, m.height-5)) + "\n" +
-		ovPaint(ovDimStyle, m.readerHint())
-}
-
-// readerHint is the reader footer. The search prompt takes it over while the
-// operator types, and the match count stays after enter so n and N make sense.
-func (m viewModel) readerHint() string {
-	count := "no match"
-	if len(m.matches) > 0 {
-		count = fmt.Sprintf("%d/%d", m.matchIdx+1, len(m.matches))
-	}
+	label := fmt.Sprintf("%s %s", mark, a.Label)
+	line := label + "  " + meta
 	switch {
-	case m.searching:
-		return "/" + m.query + "▏  " + count + " · enter keep · esc cancel"
-	case m.query != "":
-		return "/" + m.query + "  " + count + " · n next · N prev · esc back"
-	}
-	return "j/k scroll · esc back · d close"
-}
-
-// paintedLines is the visible slice of the reader, with the search painted in.
-// A hit is painted on the display line the matches point at, so what the
-// operator scrolls to and what lights up are the same line.
-func (m viewModel) paintedLines(lines []string, end int) []string {
-	out := append([]string(nil), lines[m.readerTop:end]...)
-	if m.query == "" || len(m.matches) == 0 {
-		return out
-	}
-	current := -1
-	if m.matchIdx >= 0 && m.matchIdx < len(m.matches) {
-		current = m.matches[m.matchIdx]
-	}
-	for i := range out {
-		line := m.readerTop + i
-		if !holdsLine(m.matches, line) {
-			continue
-		}
-		style := ovMatchStyle
-		if line == current {
-			style = ovCurrentMatchStyle
-		}
-		out[i] = highlightANSI(out[i], m.query, style)
-	}
-	return out
-}
-
-// holdsLine reports whether line is one of the sorted match lines.
-func holdsLine(matches []int, line int) bool {
-	i := sort.SearchInts(matches, line)
-	return i < len(matches) && matches[i] == line
-}
-
-// highlightANSI paints every case-insensitive occurrence of query in style. It
-// matches the visible text only: an escape sequence is never a hit, so a query
-// such as "m" cannot land inside a colour code.
-func highlightANSI(line, query string, style theme.Style) string {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return line
-	}
-	// plain is the visible text and at maps each of its bytes to the byte it
-	// starts at in line, escapes included.
-	var plain strings.Builder
-	var at []int
-	for i := 0; i < len(line); {
-		if n := escapeLen(line[i:]); n > 0 {
-			i += n
-			continue
-		}
-		at = append(at, i)
-		plain.WriteByte(line[i])
-		i++
-	}
-	vis := plain.String()
-	lower := strings.ToLower(vis)
-	if len(lower) != len(vis) {
-		// Case folding changed the byte count, so offsets no longer map. Leave
-		// the line alone rather than paint the wrong span.
-		return line
-	}
-	var b strings.Builder
-	from, prev := 0, 0
-	for {
-		j := strings.Index(lower[from:], q)
-		if j < 0 {
-			break
-		}
-		start, finish := from+j, from+j+len(q)
-		rawStart := at[start]
-		rawEnd := len(line)
-		if finish < len(at) {
-			rawEnd = at[finish]
-		}
-		b.WriteString(line[prev:rawStart])
-		b.WriteString(ovPaint(style, vis[start:finish]))
-		prev = rawEnd
-		from = finish
-	}
-	if prev == 0 {
-		return line
-	}
-	b.WriteString(line[prev:])
-	return b.String()
-}
-
-// escapeLen is the byte length of the escape sequence line starts with, or 0
-// when it starts with none. The markdown renderer emits SGR, and the reader
-// must not read a parameter as text.
-func escapeLen(line string) int {
-	if len(line) == 0 || line[0] != 0x1b {
-		return 0
-	}
-	if len(line) == 1 {
-		return 1
-	}
-	switch line[1] {
-	case '[': // CSI: parameters, then one final byte in @ to ~
-		for i := 2; i < len(line); i++ {
-			if line[i] >= 0x40 && line[i] <= 0x7e {
-				return i + 1
-			}
-		}
-		return len(line)
-	case ']': // OSC ends at BEL or ST
-		for i := 2; i < len(line); i++ {
-			if line[i] == 0x07 {
-				return i + 1
-			}
-			if line[i] == 0x1b && i+1 < len(line) && line[i+1] == '\\' {
-				return i + 2
-			}
-		}
-		return len(line)
-	}
-	return 2
-}
-
-// readerMatches lists the display lines holding the query, case folded. The
-// display is what the operator sees, so a hit is a line on screen, not a source
-// line: the rendered line numbers are the ones the reader scrolls by.
-func readerMatches(lines []string, query string) []int {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return nil
-	}
-	var out []int
-	for i, line := range lines {
-		if strings.Contains(strings.ToLower(ovPlain(line)), q) {
-			out = append(out, i)
-		}
-	}
-	return out
-}
-
-// searchReader recomputes the matches and jumps to the first one at or after
-// the line the search started on, so refining a query keeps its place in the
-// file instead of snapping back to the top.
-func (m *viewModel) searchReader() {
-	m.matches = readerMatches(m.readerDisplay(), m.query)
-	if len(m.matches) == 0 {
-		m.matchIdx = 0
-		return
-	}
-	m.matchIdx = 0
-	for i, line := range m.matches {
-		if line >= m.searchTop {
-			m.matchIdx = i
-			break
-		}
-	}
-	m.readerTop = m.matches[m.matchIdx]
-}
-
-// jumpMatch moves to a match and wraps at either end.
-func (m *viewModel) jumpMatch(i int) {
-	if len(m.matches) == 0 {
-		return
-	}
-	n := len(m.matches)
-	m.matchIdx = ((i % n) + n) % n
-	m.readerTop = m.matches[m.matchIdx]
-}
-
-// reflowSearch re-finds the query after a re-render, which changes the display
-// lines the matches point into. The match index survives.
-func (m *viewModel) reflowSearch() {
-	if m.query == "" {
-		return
-	}
-	m.matches = readerMatches(m.readerDisplay(), m.query)
-	m.jumpMatch(m.matchIdx)
-}
-
-// searchKey drives the reader's search prompt. Typing refines the query and
-// previews the first hit; enter keeps it, esc puts the reader back where the
-// search started.
-func (m *viewModel) searchKey(key string) {
-	switch key {
-	case "esc":
-		m.searching = false
-		m.query, m.matches, m.matchIdx = "", nil, 0
-		m.readerTop = m.searchTop
-	case "enter":
-		m.searching = false
-		if len(m.matches) == 0 && m.query != "" {
-			m.notice = "no match for " + m.query
-		}
-	case "ctrl+u":
-		m.query, m.matches, m.matchIdx = "", nil, 0
-		m.readerTop = m.searchTop
-	case "backspace":
-		if r := []rune(m.query); len(r) > 0 {
-			m.query = string(r[:len(r)-1])
-			m.searchReader()
-		}
+	case i == m.artIdx:
+		// The cursor's row is one inverse bar: the metadata loses its own
+		// weight so the ground holds the whole line.
+		return ovPaint(ovSelectedStyle, plan.Truncate(line, inner))
+	case ovCells(line) <= inner:
+		return label + "  " + ovPaint(ovDimStyle, meta)
 	default:
-		if len([]rune(key)) == 1 {
-			m.query += key
-			m.searchReader()
-		}
+		return plan.Truncate(line, inner)
 	}
 }
 
-func (m *viewModel) openArtifact() {
-	u, ok := m.cardRow()
-	if !ok {
-		return
-	}
-	files := m.artifacts(u)
-	if len(files) == 0 || m.artIdx >= len(files) {
-		return
-	}
-	a := files[m.artIdx]
-	if a.Err != "" {
-		return
-	}
-	data, err := os.ReadFile(a.Path)
-	if err != nil {
-		m.reader, m.readerLines = a.Path, []string{"error: " + err.Error()}
-	} else {
-		m.reader = a.Path
-		m.readerLines = strings.Split(strings.ReplaceAll(string(data), "\t", "    "), "\n")
-		if len(m.readerLines) > 5000 {
-			m.readerLines = m.readerLines[:5000]
-		}
-	}
-	m.readerTop = 0
-	m.searching, m.query, m.matches, m.matchIdx = false, "", nil, 0
-	m.overlay = "reader"
-	m.renderReader()
-}
-
-func (m *viewModel) handleOverlayKey(key string) bool {
-	switch m.overlay {
-	case "detail":
-		switch key {
-		case "d":
-			m.closeCard()
-		case "esc":
-			m.closeCard()
-		case "j", "down", "tab", "l", "right":
-			if n := len(m.artifacts(m.mustSelected())); n > 0 {
-				m.artIdx = (m.artIdx + 1) % n
-			}
-		case "k", "up", "shift+tab", "h", "left":
-			if n := len(m.artifacts(m.mustSelected())); n > 0 {
-				m.artIdx = (m.artIdx + n - 1) % n
-			}
-		case "enter":
-			m.openArtifact()
-		default:
-			return false
-		}
-		return true
-	case "loop":
-		rows := m.selectedLoopRounds()
-		switch key {
-		case "esc", "d":
-			m.overlay, m.cardID = "", ""
-		case "j", "down":
-			if len(rows) > 0 {
-				m.roundIdx = (m.roundIdx + 1) % len(rows)
-			}
-		case "k", "up":
-			if len(rows) > 0 {
-				m.roundIdx = (m.roundIdx + len(rows) - 1) % len(rows)
-			}
-		case "g", "home":
-			m.roundIdx = 0
-		case "G", "end":
-			if len(rows) > 0 {
-				m.roundIdx = len(rows) - 1
-			}
-		case "enter":
-			m.openRoundCard()
-		default:
-			return false
-		}
-		return true
-	case "reader":
-		if m.searching {
-			m.searchKey(key)
-			return true
-		}
-		switch key {
-		case "/":
-			m.searching = true
-			m.searchTop = m.readerTop
-		case "n":
-			m.jumpMatch(m.matchIdx + 1)
-		case "N":
-			m.jumpMatch(m.matchIdx - 1)
-		case "j", "down":
-			if m.readerTop+1 < len(m.readerDisplay()) {
-				m.readerTop++
-			}
-		case "k", "up":
-			if m.readerTop > 0 {
-				m.readerTop--
-			}
-		case "g", "home":
-			m.readerTop = 0
-		case "G", "end":
-			m.readerTop = max(0, len(m.readerDisplay())-1)
-		case "esc", "d", "enter":
-			m.query, m.matches, m.matchIdx = "", nil, 0
-			m.overlay = "detail"
-		default:
-			return false
-		}
-		return true
-	}
-	return false
-}
-
-func (m viewModel) mustSelected() plan.UnitRow {
-	u, _ := m.cardRow()
-	return u
-}
-
-// closeCard closes a card. A card opened from the loop timeline goes back to
-// the timeline; every other card returns to the list.
-func (m *viewModel) closeCard() {
-	if m.cardID != "" {
-		m.cardID = ""
-		m.overlay = "loop"
-		return
-	}
-	m.overlay = ""
-}
-
-// A loop round pairs a review with the fix it judges. The final review has no
-// fix of its own: it judges the last round's fix.
-type loopRoundRow struct {
-	Round     int
-	Final     bool
-	Review    plan.UnitRow
-	Fix       plan.UnitRow
-	hasReview bool
-	hasFix    bool
-}
-
-// loopRounds is one row per round, plus the final review when the loop has
-// generated units. A loop with no generated units has no timeline rows.
-func (m viewModel) loopRounds(l plan.LoopRow) []loopRoundRow {
-	if len(l.Units) == 0 || l.Rounds < 1 {
+// detailHistory is the last few status changes, oldest first, wrapped.
+func (m viewModel) detailHistory(u plan.UnitRow, inner int) []string {
+	us, ok := m.state.Units[u.ID]
+	if !ok || len(us.History) == 0 {
 		return nil
 	}
-	rows := make([]loopRoundRow, l.Rounds)
-	for i := range rows {
-		rows[i].Round = i + 1
-	}
-	var final *loopRoundRow
-	for _, id := range l.Units {
-		kind, round, ok := plan.LoopChildKind(l.ID, id)
-		if !ok {
-			continue
+	lines := []string{"", ovPaint(ovSectionStyle, "HISTORY")}
+	start := max(0, len(us.History)-5)
+	for _, c := range us.History[start:] {
+		when := c.At
+		if t, err := time.Parse(time.RFC3339, c.At); err == nil {
+			when = t.Local().Format("15:04")
 		}
-		u := m.unitByID(id)
-		if u.ID == "" {
-			continue
+		line := fmt.Sprintf("%s %s → %s", when, orDash(c.From), c.To)
+		if c.Note != "" {
+			line += "  " + c.Note
 		}
-		if kind == "review" && round == l.Rounds+1 {
-			final = &loopRoundRow{Round: round, Final: true, Review: u, hasReview: true}
-			continue
-		}
-		if round < 1 || round > l.Rounds {
-			continue
-		}
-		switch kind {
-		case "review":
-			rows[round-1].Review, rows[round-1].hasReview = u, true
-		case "fix":
-			rows[round-1].Fix, rows[round-1].hasFix = u, true
+		for _, wrapped := range ovWrapLines(line, inner) {
+			lines = append(lines, ovPaint(ovDimStyle, wrapped))
 		}
 	}
-	if final != nil {
-		rows = append(rows, *final)
-	}
-	return rows
-}
-
-func (m viewModel) selectedLoop() *plan.LoopRow {
-	return m.snapLoop(m.selectedID())
-}
-
-func (m viewModel) selectedLoopRounds() []loopRoundRow {
-	l := m.selectedLoop()
-	if l == nil {
-		return nil
-	}
-	return m.loopRounds(*l)
-}
-
-// currentRoundIndex opens the timeline on the loop's current round.
-func (m viewModel) currentRoundIndex(l plan.LoopRow) int {
-	rows := m.loopRounds(l)
-	if len(rows) == 0 {
-		return 0
-	}
-	for i, r := range rows {
-		if !r.Final && r.Round == l.Round {
-			return i
-		}
-	}
-	return min(max(l.Round-1, 0), len(rows)-1)
-}
-
-// roundPick is the unit a round's card and lane mean: the live one when there
-// is one, else the review that judges the round.
-func (m viewModel) roundPick(r loopRoundRow) (plan.UnitRow, bool) {
-	candidates := make([]plan.UnitRow, 0, 2)
-	if r.hasReview {
-		candidates = append(candidates, r.Review)
-	}
-	if r.hasFix {
-		candidates = append(candidates, r.Fix)
-	}
-	if len(candidates) == 0 {
-		return plan.UnitRow{}, false
-	}
-	for _, working := range []bool{true, false} {
-		for _, u := range candidates {
-			if u.Status == "working" && (!working || u.Pane != "") {
-				return u, true
-			}
-		}
-	}
-	for _, u := range candidates {
-		if u.Pane != "" {
-			return u, true
-		}
-	}
-	return candidates[0], true
-}
-
-func (m viewModel) roundUnit() (plan.UnitRow, bool) {
-	rows := m.selectedLoopRounds()
-	if m.roundIdx < 0 || m.roundIdx >= len(rows) {
-		return plan.UnitRow{}, false
-	}
-	return m.roundPick(rows[m.roundIdx])
-}
-
-// liveLoopUnit is the loop's live lane, used when space f is pressed on the
-// summary row itself.
-func (m viewModel) liveLoopUnit(l plan.LoopRow) (plan.UnitRow, bool) {
-	var any plan.UnitRow
-	for _, id := range l.Units {
-		u := m.unitByID(id)
-		if u.ID == "" {
-			continue
-		}
-		if any.ID == "" {
-			any = u
-		}
-		if u.Status == "working" && u.Pane != "" {
-			return u, true
-		}
-	}
-	for _, id := range l.Units {
-		u := m.unitByID(id)
-		if u.Status == "working" {
-			return u, true
-		}
-	}
-	for _, id := range l.Units {
-		u := m.unitByID(id)
-		if u.Pane != "" {
-			return u, true
-		}
-	}
-	return any, any.ID != ""
-}
-
-func (m *viewModel) openRoundCard() {
-	u, ok := m.roundUnit()
-	if !ok {
-		return
-	}
-	m.cardID = u.ID
-	m.artIdx = 0
-	m.overlay = "detail"
-}
-
-// loopOverlay is the round timeline: what the loop is, where it is, and one
-// line per round with the review and the fix that round produced.
-func (m viewModel) loopOverlay() string {
-	l := m.selectedLoop()
-	if l == nil {
-		return ovPaint(ovDimStyle, "no loop")
-	}
-	inner := max(20, min(m.width-6, 110))
-	var lines []string
-
-	lines = append(lines,
-		ovPaint(ovBoldStyle, l.ID)+"  "+ovPaint(ovStatusOf(l.State), l.State)+ovPaint(ovDimStyle, "  loop"),
-		"")
-	lines = append(lines, ovWrapLines("focus: "+collapseSpace(l.Focus), inner-7)...)
-	lines = append(lines, fmt.Sprintf("cap: %d · current round: %d of %d", l.Rounds, l.Round, l.Rounds))
-	lines = append(lines, ovWrapLines("pass: "+collapseSpace(l.Pass), inner-6)...)
-
-	rows := m.loopRounds(*l)
-	lines = append(lines, "", ovPaint(ovSectionStyle, fmt.Sprintf("ROUNDS %d", len(rows))))
-	if len(rows) == 0 {
-		lines = append(lines, ovPaint(ovDimStyle, "no rounds yet. the loop expands when it is dispatched."))
-	}
-	for i, r := range rows {
-		mark := "  "
-		if i == m.roundIdx {
-			mark = "▸ "
-		}
-		label := fmt.Sprintf("round %d", r.Round)
-		if r.Final {
-			label = "final"
-		}
-		review, fix := "-", "-"
-		if r.hasReview {
-			review = r.Review.Status
-		}
-		if r.hasFix {
-			fix = r.Fix.Status
-		}
-		line := plan.Truncate(fmt.Sprintf("%s%s  review %-9s  fix %-9s", mark, plan.Pad(label, 7), review, fix), inner)
-		if i == m.roundIdx {
-			lines = append(lines, ovPaint(ovSelectedStyle, line))
-		} else {
-			lines = append(lines, line)
-		}
-		// A failed verdict carries the reason in the unit's note. Name it under
-		// the round, so the operator sees what the reviewer actually saw.
-		note := ""
-		if r.hasReview && r.Review.Status == "failed" {
-			note = r.Review.Note
-		}
-		if note == "" && r.hasFix && r.Fix.Status == "failed" {
-			note = r.Fix.Note
-		}
-		if note != "" {
-			for _, noteline := range ovWrapLines("note: "+collapseSpace(note), max(10, inner-4)) {
-				lines = append(lines, ovPaint(ovDimStyle, "    "+noteline))
-			}
-		}
-	}
-
-	hint := ovPaint(ovDimStyle, "j/k round · enter card · space f lane · esc close")
-	return ovPlace(ovFrame(inner, lines), m.width, max(4, m.height-5)) + "\n" + hint
+	return lines
 }
 
 func humanSize(n int64) string {

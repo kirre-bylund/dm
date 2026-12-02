@@ -27,11 +27,14 @@ func drawMenu(buf *bytes.Buffer, th theme.Theme, m *menu) {
 		return
 	}
 	inner := layout.Rect{X: m.x + 1, Y: m.y + 1, W: m.w - 2, H: len(m.items)}
-	panel.PaintPanel(buf, th, inner, panel.PanelTitle{
-		Text:  th.Glyphs.BorderHorizontal + " " + m.title + " ",
-		Style: "\x1b[0m\x1b[90m",
-		Fill:  th.Glyphs.BorderHorizontal,
-	}, nil, false, func(b *bytes.Buffer, r layout.Rect) {
+	panel.PaintPanel(buf, panel.Box{
+		Theme: th, Rect: inner,
+		Title: panel.PanelTitle{
+			Text:  th.Glyphs.BorderHorizontal + " " + m.title + " ",
+			Style: "\x1b[0m\x1b[90m",
+			Fill:  th.Glyphs.BorderHorizontal,
+		},
+	}, func(b *bytes.Buffer, r layout.Rect) {
 		for i, it := range m.items {
 			line := cells.Pad(" "+cells.Pad(it.label, 22)+" "+cells.Pad(it.key, 4), r.W)
 			colour := "\x1b[0m\x1b[90m"
