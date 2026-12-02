@@ -1394,41 +1394,86 @@ func (m fleetViewModel) listLines(width int) ([][]segment.Seg, int) {
 
 // --- the frame --------------------------------------------------------------
 
+// fleetRow is one row of the frame. runs are what the fleet paints, on the rail
+// ground the table uses; painted says text is a row another renderer already
+// painted, escapes and all, and the frame must not repaint it. The two never
+// mix on a row: the plan pane is a block of its own rows.
+type fleetRow struct {
+	runs    []segment.Seg
+	text    string
+	painted bool
+}
+
+// fleetRuns wraps rows the table painted, so a block of them can stand in a
+// frame that also carries rows handed in already painted.
+func fleetRuns(rows [][]segment.Seg) []fleetRow {
+	out := make([]fleetRow, len(rows))
+	for i, row := range rows {
+		out[i] = fleetRow{runs: row}
+	}
+	return out
+}
+
+// fit clips the row to width and pads it to it. A row the fleet paints reaches
+// the frame edge on the rail ground; a row another renderer painted keeps its
+// own SGR and takes plain spaces after it, so no ground is forced on it.
+func (r fleetRow) fit(width int) fleetRow {
+	if r.painted {
+		r.text = padVisible(clipVisible(r.text, width), width)
+		return r
+	}
+	r.runs = segment.ClipSegs(r.runs, width)
+	if pad := width - segment.SegCells(r.runs); pad > 0 {
+		r.runs = append(r.runs, fleetPlain(strings.Repeat(" ", pad)))
+	}
+	return r
+}
+
+// write hands the row to the screen: a painted row goes in as it was painted, a
+// table row as runs the screen paints.
+func (r fleetRow) write(s *Screen, y int) {
+	if r.painted {
+		s.Raw(0, y, r.text)
+		return
+	}
+	s.Row(0, y, r.runs)
+}
+
 // render is the whole frame, top down, before the frame is clipped to the
 // window. View paints it as text; fill writes it into the runtime's Screen.
-func (m fleetViewModel) render() [][]segment.Seg {
+func (m fleetViewModel) render() []fleetRow {
 	if m.err != nil {
-		return [][]segment.Seg{
+		return fleetRuns([][]segment.Seg{
 			{fleetBold("dungeon fleet")},
 			nil,
 			{fleetPlain(m.err.Error())},
 			nil,
 			{fleetDim("r retry · q quit")},
 			nil,
-		}
+		})
 	}
 	if m.overlay == "detail" {
 		// The card is a full frame: a card squeezed into the top third is
 		// unreadable, and esc brings the split back.
 		out := m.header()
 		out = append(out, m.detailOverlay()...)
-		return append(out, m.footer()...)
+		return fleetRuns(append(out, m.footer()...))
 	}
 	if m.plan != nil {
 		return m.splitView()
 	}
 	out := m.header()
 	if m.overlay == "actions" {
-		return append(out, append(fleetOverlay(m.listBody(), m.actionBox(), m.width), m.footer()...)...)
+		return fleetRuns(append(out, append(fleetOverlay(m.listBody(), m.actionBox(), m.width), m.footer()...)...))
 	}
-	return append(out, append(m.listBody(), m.footer()...)...)
+	return fleetRuns(append(out, append(m.listBody(), m.footer()...)...))
 }
 
 // rows is the frame clipped to the window: a frame one line taller than the
 // screen scrolls the alt screen and pushes the header off the top, and the
 // operator then loses the counts they were reading. The clamp is the guarantee:
 // the renderer may be wrong about its budget, the frame still fits.
-func (m fleetViewModel) rows() [][]segment.Seg {
+func (m fleetViewModel) rows() []fleetRow {
 	out := m.render()
 	if m.height > 0 && len(out) > m.height {
 		out = out[:m.height]
@@ -1438,10 +1483,7 @@ func (m fleetViewModel) rows() [][]segment.Seg {
 			// Every row reaches the frame edge: the block's rule is the full
 			// width, and a row that stopped short would leave the ground behind
 			// it to the terminal.
-			out[i] = segment.ClipSegs(out[i], m.width)
-			if pad := m.width - segment.SegCells(out[i]); pad > 0 {
-				out[i] = append(out[i], fleetPlain(strings.Repeat(" ", pad)))
-			}
+			out[i] = out[i].fit(m.width)
 		}
 	}
 	return out
@@ -1458,7 +1500,7 @@ func (m fleetViewModel) fill(s *Screen) {
 		if y >= s.Rows {
 			break
 		}
-		s.Row(0, y, row)
+		row.write(s, y)
 	}
 }
 
@@ -1471,7 +1513,11 @@ func (m fleetViewModel) View() string {
 		if i > 0 {
 			buf.WriteByte('\n')
 		}
-		for _, s := range row {
+		if row.painted {
+			buf.WriteString(row.text)
+			continue
+		}
+		for _, s := range row.runs {
 			segment.Write(&buf, s)
 		}
 	}
@@ -1481,12 +1527,12 @@ func (m fleetViewModel) View() string {
 // splitView puts the fleet on top and the open plan underneath. The plan keeps
 // its own header, its own footer and its own keys: the split is a geometry,
 // not a second renderer.
-func (m fleetViewModel) splitView() [][]segment.Seg {
+func (m fleetViewModel) splitView() []fleetRow {
 	if m.height < 16 {
 		// Too short for two panes: the plan takes the frame, and the fleet keeps
 		// only the footer hint that names it.
 		out := m.planPane(max(4, m.height-2))
-		return append(out, m.footer()...)
+		return append(out, fleetRuns(m.footer())...)
 	}
 	fleetH, planH := m.splitHeights()
 	if m.overlay == "actions" {
@@ -1498,8 +1544,8 @@ func (m fleetViewModel) splitView() [][]segment.Seg {
 	if m.overlay == "actions" {
 		top = fleetOverlay(top, m.actionBox(), m.width)
 	}
-	out := append(top, m.planPane(planH)...)
-	return append(out, m.footer()...)
+	out := append(fleetRuns(top), m.planPane(planH)...)
+	return append(out, fleetRuns(m.footer())...)
 }
 
 // fleetPane draws the list without the preview, sized to the split.
@@ -1516,27 +1562,27 @@ func (m fleetViewModel) fleetPane(height int) [][]segment.Seg {
 
 // planPane draws the open plan at the height the split gives it. The plan
 // renders to its own size, so the split hands it one before every frame. Its
-// lines keep the escapes the encounter view painted; each is one run on the
-// theme's ground, so the plan's own colours stand and its plain text reads on
-// the theme's background rather than black.
-func (m fleetViewModel) planPane(height int) [][]segment.Seg {
+// rows come from the same frameLines the standalone loop paints, not from
+// View(): the plan's spans keep their own SGR and reach the screen verbatim, so
+// the embed cannot drift from the view it embeds.
+func (m fleetViewModel) planPane(height int) []fleetRow {
 	if m.plan == nil {
 		return nil
 	}
 	if m.planLoading {
-		return [][]segment.Seg{{fleetDim(plan.Truncate("loading "+m.planName+" …", max(1, m.width)))}}
+		return fleetRuns([][]segment.Seg{{fleetDim(plan.Truncate("loading "+m.planName+" …", max(1, m.width)))}})
 	}
 	m.plan.width, m.plan.height = m.width, height
-	lines := strings.Split(m.plan.View(), "\n")
+	lines := frameLines(*m.plan)
 	if len(lines) > height {
 		lines = lines[:height]
 	}
-	for len(lines) < height {
-		lines = append(lines, "")
-	}
-	out := make([][]segment.Seg, 0, len(lines))
+	out := make([]fleetRow, 0, height)
 	for _, line := range lines {
-		out = append(out, []segment.Seg{fleetPlain(line)})
+		out = append(out, fleetRow{text: line, painted: true})
+	}
+	for len(out) < height {
+		out = append(out, fleetRow{painted: true})
 	}
 	return out
 }

@@ -3,6 +3,7 @@ package planview
 import (
 	"dm/internal/cells"
 	"dm/internal/plan"
+	"dm/internal/theme"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -496,4 +497,117 @@ func TestFleetRowsReachTheFrameEdge(t *testing.T) {
 			t.Fatalf("row is %d cells, want %d: %q", n, m.width, line)
 		}
 	}
+}
+
+// fleetPlanColourFixture opens a real plan under the fleet with one done unit
+// the fleet rows do not carry, so the pane has a colour of its own to prove.
+func fleetPlanColourFixture(t *testing.T) fleetViewModel {
+	t.Helper()
+	planPath := writePlan(t, statusPlan)
+	if err := plan.SaveState(plan.StatePath(planPath), plan.State{
+		Encounter: "st",
+		Units: map[string]plan.UnitState{
+			"A": {Status: "done", At: plan.Now()},
+			"B": {Status: "ready", At: plan.Now()},
+		},
+		Minions: map[string]plan.MinionState{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	model := plan.FleetModel{
+		Encounters: []plan.FleetEncounter{{Name: "st", Path: planPath, LastTouch: now}},
+		Rows: []plan.FleetRow{
+			{Encounter: "st", ID: "A", Minion: "w1", Role: "worker", Status: "done", LastTouch: now},
+			{Encounter: "st", ID: "B", Minion: "w1", Role: "worker", Status: "ready", LastTouch: now},
+		},
+		Sources: plan.FleetSources{Worktrunk: plan.FleetSource{Available: true}, Hunk: plan.FleetSource{Available: true}},
+	}
+	m := newFleetViewModel(time.Second, "no-such-mux")
+	m.width, m.height = 100, 36
+	m.model = model
+	// The cursor lands on the unit the fleet was on, so A stays unselected in
+	// the plan and its done row keeps the status colour.
+	m.rebuildOrder(fleetRowKey(model.Rows[1]))
+	cmds := fleetPress(&m, "enter")
+	if m.plan == nil {
+		t.Fatal("enter must open the plan")
+	}
+	m = fleetRun(t, m, cmds)
+	if m.plan == nil || m.planLoading {
+		t.Fatal("the drained load must leave the plan open and drawn")
+	}
+	return m
+}
+
+// The plan pane in the fleet split carries the plan's own colours. The pale
+// embed painted every plan line in the rail's one colour, so the done status
+// lost the green the standalone view gives it.
+func TestFleetPlanPaneKeepsThePlansColours(t *testing.T) {
+	old := theme.CurrentDepth()
+	theme.SetDepth(theme.TrueColor)
+	defer theme.SetDepth(old)
+
+	m := fleetPlanColourFixture(t)
+	f := NewScreen(m.width, m.height)
+	m.fill(f)
+	frame := string(f.Bytes())
+	rows := rowChunks(frame)
+
+	// The plan pane opens on the plan view's own header: its title and the
+	// encounter name, which the fleet header never prints.
+	start := -1
+	for i, row := range rows {
+		if strings.HasPrefix(stripStyles(row), "dungeon  st") {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("the frame has no plan pane:\n%s", stripStyles(frame))
+	}
+	pane, fleet := strings.Join(rows[start:], ""), strings.Join(rows[:start], "")
+
+	// statusStyles paints a done unit with xterm palette 71 at 24-bit colour.
+	const doneGreen = "38;2;95;175;95"
+	if !strings.Contains(pane, doneGreen) {
+		t.Fatalf("the plan pane lost the done status colour %s:\n%s", doneGreen, stripStyles(pane))
+	}
+	// One flat colour is what the embed did: one run per row, rail text on rail
+	// ground. A pane that keeps the plan's spans paints several.
+	if codes := sgrCodes(pane); len(codes) < 2 {
+		t.Fatalf("the plan pane is one colour: %v", codes)
+	}
+	// The fleet's own rows keep the rail's colours.
+	rail := theme.Style{
+		Fg: toColor(fleetTheme.Palette.RailText),
+		Bg: toColor(fleetTheme.Palette.RailBG),
+	}.SGR()
+	if !strings.Contains(fleet, rail) {
+		t.Fatalf("the fleet rows lost the rail colours %q", rail)
+	}
+}
+
+// sgrCodes is the distinct SGR sequences of s, the final reset left out, so a
+// test can say a block paints more than one colour.
+func sgrCodes(s string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for i := 0; i < len(s); {
+		j := strings.Index(s[i:], "\x1b[")
+		if j < 0 {
+			break
+		}
+		k := strings.IndexByte(s[i+j:], 'm')
+		if k < 0 {
+			break
+		}
+		code := s[i+j : i+j+k+1]
+		if code != "\x1b[0m" && !seen[code] {
+			seen[code] = true
+			out = append(out, code)
+		}
+		i += j + k + 1
+	}
+	return out
 }
