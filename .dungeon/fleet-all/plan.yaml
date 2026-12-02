@@ -1,0 +1,176 @@
+# `dm plan fleet --all`: one view of every plan in the session, across repos.
+#   dm plan check --plan .dungeon/fleet-all/plan.yaml
+#   dm plan up    --plan .dungeon/fleet-all/plan.yaml
+#
+# Today `dm plan fleet` gathers the nearest .dungeon/ only. `--all` gathers
+# every repo a live pane works in, dedupes by the plan's repo: field, and hides
+# a plan with nothing working, blocked, ready or failed.
+#
+# One writer, one reviewer. The three units share the fleet model and the view
+# file, so they run in a chain. w1 keeps its worktree for all three, so each
+# unit starts on the commit the dispatcher made for the one before it.
+encounter: fleet-all
+repo: /home/b/Code/Personal/dm
+base: main
+project: dm
+concurrency: 1
+
+minions:
+  - {id: w1, role: worker, worktree: w1, tools: "read,bash,edit,write"}
+  - {id: r1, role: reviewer, of: w1, tools: "read,bash,edit,write"}
+
+units:
+  - id: fleet-roots
+    minion: w1
+    paths:
+      - internal/plan/fleet.go
+      - internal/plan/fleet_test.go
+    goal: |-
+      Add the model `--all` needs. Nothing in this unit renders or parses a
+      flag.
+
+      1. internal/plan/fleet.go: FleetOptions gains `Roots []string` and
+         `RunningOnly bool`.
+         - Roots == nil keeps today's behaviour: DiscoverPlans() from the cwd.
+         - A non-nil Roots, including an empty slice, reads `<root>/.dungeon`
+           with discoverPlansFrom for each root. An empty slice means no plans,
+           not the cwd.
+         - Dedupe by the loaded plan's Repo plus the encounter name. A lane
+           worktree carries the tracked plan.yaml, so the same encounter
+           appears under the main checkout and every lane worktree. It must
+           appear once.
+         - RunningOnly drops an encounter whose units are all outside working,
+           blocked, ready and failed. A plan with no state.json reads as
+           planned and is dropped too.
+      2. FleetEncounter gains Repo and Project. FleetRow gains Repo. Both are
+         the loaded Plan's fields, not a guess from the path.
+      3. FleetModel gains Summary FleetSummary: plans, repos, units, working,
+         blocked, ready, failed, settled. Count it from the encounters and rows
+         you kept, after the filter.
+      4. Tests in internal/plan/fleet_test.go:
+         - two temp repos, one plan each, and a lane worktree copy of one plan;
+           Roots lists both roots and the model has two encounters, not three;
+         - RunningOnly drops a fully settled plan and keeps one with a working
+           unit;
+         - Roots == nil still discovers the cwd's .dungeon;
+         - the summary counts match the rows.
+
+      Do not touch internal/planview, internal/dungeon or internal/fleet. Do not
+      rename DiscoverPlans or discoverPlansFrom. Do not commit. Write
+      .dungeon/fleet-all/reports/fleet-roots.md: the new fields, the dedupe key,
+      the filter statuses and the test names.
+    accept: go build ./... && go vet ./... && go test -count=1 ./internal/plan/
+
+  - id: fleet-view
+    minion: w1
+    deps: [fleet-roots]
+    paths:
+      - internal/planview/run.go
+      - internal/planview/fleetview.go
+      - internal/planview/fleetview_test.go
+      - internal/planview/fleetplan_test.go
+      - internal/planview/run_test.go
+    goal: |-
+      Render the aggregate and hand the model its roots.
+
+      1. internal/planview/run.go: FleetOptionsVM gains `Roots func() []string`
+         and `RunningOnly bool`. RunFleet passes them to
+         plan.BuildFleetModel on the synchronous path. A nil Roots means the
+         model's default (the cwd). The function is called per refresh, so a
+         repo that starts a plan after the view opens appears without a
+         restart.
+      2. internal/planview/fleetview.go: fleetViewModel holds roots and running;
+         newFleetViewModel keeps them; refresh calls m.roots() (nil-safe) and
+         passes plan.FleetOptions{Roots: roots, RunningOnly: m.running,
+         Run: run, Cache: cache}.
+      3. The header names the repo count when there is more than one:
+         `N encounters · M units · R repos`, and the chips keep working,
+         blocked, ready, failed and settled. The repo label is the plan's
+         Project when set, else filepath.Base(Repo).
+      4. The list gains a repo column, painted only when the model spans more
+         than one repo, so today's single-repo frame is byte-identical. Put it
+         after the encounter column and before the unit. A row takes its repo
+         from FleetRow.Repo.
+      5. Tests: a two-repo model renders the repo column and the `· R repos`
+         header; a one-repo model is byte-identical to the frame on main at
+         f043a47; a nil roots function still reads the cwd.
+
+      Do not touch internal/plan, internal/dungeon or internal/fleet. Do not
+      commit. Write .dungeon/fleet-all/reports/fleet-view.md: the VM fields, the
+      header rule, the column placement and the frame tests.
+    accept: go build ./... && go vet ./... && go test -count=1 ./internal/planview/
+
+  - id: fleet-all
+    minion: w1
+    deps: [fleet-view]
+    paths:
+      - internal/fleet/client.go
+      - internal/fleet/client_test.go
+      - internal/dungeon/viewcmd.go
+      - internal/dungeon/viewcmd_test.go
+      - internal/dungeon/main.go
+      - internal/dungeon/main_test.go
+      - internal/dungeon/peer_test.go
+      - internal/clidoc/clidoc.go
+      - docs/dm.1
+      - docs/llms.txt
+      - docs/dm.html
+      - docs/guide/plan.md
+    goal: |-
+      Wire `--all` to the live panes and document it.
+
+      1. internal/fleet/client.go: paneStatus gains Root (json:"root"). Add
+         `func (d Client) Roots(ctx context.Context) ([]string, error)`: call
+         list-panes, keep every non-empty Root, dedupe, sort. It reads every
+         pane, not only named agents: the parent pane is the one in the main
+         checkout.
+      2. internal/dungeon/viewcmd.go: fleetCmd gains `--all`, described as
+         "gather every plan in the session, across repos". When set, build a
+         roots closure that opens the backend and calls Roots with a short
+         timeout. Pass it as FleetOptionsVM.Roots and set RunningOnly true. A
+         roots read that fails prints a notice and passes an empty non-nil
+         slice, so the view shows no plans instead of falling back to the cwd.
+      3. internal/dungeon/main.go: the fleet usage line gains --all.
+      4. internal/clidoc/clidoc.go: the `plan fleet` row args gain [--all] and
+         the summary names the session aggregate.
+      5. Regenerate the three snapshots: `dm man -o docs/dm.1`,
+         `dm llms -o docs/llms.txt`, `dm html -o docs/dm.html`. Add the flag to
+         docs/guide/plan.md's fleet row and the paragraph under the loop table.
+      6. Tests: internal/fleet/client_test.go or internal/dungeon/peer_test.go
+         proves Roots dedupes and sorts a list-panes reply with two roots and a
+         duplicate; viewcmd_test.go proves --all parses and passes a non-nil
+         roots function; the docs snapshot tests pass.
+
+      Do not change fleet without --all: it must keep today's nearest-.dungeon
+      behaviour. Do not rename the skill or the tool. Do not commit. Write
+      .dungeon/fleet-all/reports/fleet-all.md: the flag, the Roots method, the
+      discovery rule, the docs files and the test names.
+    accept: go build ./... && go vet ./... && go test -count=1 ./internal/fleet/ ./internal/dungeon/ ./internal/cli/ ./internal/clidoc/
+
+  - id: review-all
+    minion: r1
+    deps: [fleet-all]
+    verdict: "Verdict: PASS"
+    goal: |-
+      Review the three reports and the final tree against the base the lane was
+      cut from. The reports name the paths.
+
+      1. The model: Roots == nil is the cwd; a non-nil list reads each root; a
+         lane worktree does not duplicate a plan; RunningOnly keeps working,
+         blocked, ready and failed, and drops settled; Summary matches the rows.
+      2. The view: one repo is byte-identical to main at f043a47; two repos add
+         the repo column and the repo count; a nil roots function still reads
+         the cwd.
+      3. The CLI: `dm plan fleet --all` in a session with two repos shows one
+         view, no duplicates, no settled history; `dm plan fleet` without --all
+         is unchanged; a roots failure shows no plans, not the cwd.
+      4. Docs: the fleet row carries --all in dm.1, llms.txt, dm.html and the
+         guide; the snapshot tests pass.
+      5. Nothing outside the units' paths moved. A change outside is a finding.
+
+      Run go build ./... && go vet ./... && go test ./... yourself. Allowed
+      red, all red on unmodified main: internal/pane hangup, internal/server
+      lane record, internal/lesson two goroutines. Any other red is a finding.
+
+      Write .dungeon/fleet-all/reports/review-all.md. End with the verdict line
+      alone.
