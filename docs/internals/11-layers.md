@@ -11,7 +11,7 @@ The model is the layer data in `internal/arch/arch.go#Layers`. Top to bottom:
 that reads the model and the package graph, and no package imports it.
 
 A layer may import itself and the layers below it, never upward. The tree holds
-61 packages, 57 of them under `internal/`, and 192 import edges between them.
+61 packages, 57 of them under `internal/`, and 195 import edges between them.
 
 ```mermaid
 flowchart TD
@@ -83,11 +83,13 @@ command palette rows, and `internal/shot` rasterises a cell grid to a PNG.
 
 No presentation package imports a service. A view that would dial the socket is
 a build failure, not a review comment. `internal/planview` names the
-plan model (`internal/plan`, a domain package) and nothing below it: the fleet
-handle and the focus function arrive as values declared in the view and handed in
-by the router, so the keys that spawn, stop and focus a lane cross the line as
-calls, not as imports. Services may import presentation, because
-`internal/client` paints the rows that `internal/palette` filters
+plan model (`internal/plan`, a domain package), the palette and styles
+(`internal/theme`, also domain), the segment vocabulary (`internal/segment`, a
+presentation package) and the cell measure (`internal/cells`, a leaf), and no
+service: the fleet handle and the focus function arrive as values declared in
+the view and handed in by the router, so the keys that spawn, stop and focus a
+lane cross the line as calls, not as imports. Services may import presentation,
+because `internal/client` paints the rows that `internal/palette` filters
 (`internal/client/command_palette.go#paintPaletteRows`) and renders with
 `internal/boxview` and `internal/ui`.
 
