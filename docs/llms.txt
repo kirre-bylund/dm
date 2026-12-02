@@ -78,6 +78,20 @@ A command is the first word after `dm`. With no command, `dm` attaches to a sess
 | `dm secret hydrate` | `<name> --to P` | fetch a secret and write it to a file at 0600 | `dm secret hydrate <name> --to P` |
 | `dm secret type` | `<name> --to PANE` | fetch a secret and type it into a pane | `dm secret type gh-cli --to w1p1` |
 | `dm secret sync` | `[--from M] [--trust]` | apply a .dm-secrets.kdl mapping: register its secrets, ingest its files, redact everywhere | `dm secret sync` |
+| `dm plan init` | `[--dir path] [--encounter name] [--base branch] [--force]` | write a starter .dungeon/plan.yaml and a .dungeon/.gitignore that keeps the run out of git | `dm plan init [--dir path] [--encounter name] [--base branch] [--force]` |
+| `dm plan check` | `[--json] [--plan path] [path]` | validate a plan: exit 0 clean, 1 findings, 2 unreadable | `dm plan check [--json] [--plan path] [path]` |
+| `dm plan status` | `[--json] [--plan path] [--state path]` | who is working, who is not, and which pane they are in | `dm plan status [--json] [--plan path] [--state path]` |
+| `dm plan set` | `unit\|minion <id> <status> [--note text]` | record a change to a unit or a minion | `dm plan set unit\|minion <id> <status> [--note text]` |
+| `dm plan edit` | `unit\|minion <id> [--goal text] [--accept cmd] [--paths-add glob]...` | change the plan without hand-editing yaml, printing the diff | `dm plan edit unit\|minion <id> [--goal text] [--accept cmd] [--paths-add glob]...` |
+| `dm plan view` | `[--once] [--interval 2s] [--plan path] [--state path]` | the live table: j/k move, g/G ends, d detail, space actions | `dm plan view [--once] [--interval 2s] [--plan path] [--state path]` |
+| `dm plan fleet` | `[--once] [--json] [--interval 2s]` | every encounter in one pane, with the selected lane's live output | `dm plan fleet [--once] [--json] [--interval 2s]` |
+| `dm plan attach` | `<unit> <path>` | keep a file with a unit: a brief, a report, a handoff note | `dm plan attach <unit> <path>` |
+| `dm plan link` | `<unit> <url> \| --clear` | pin a pull request, a review or any link to a unit | `dm plan link <unit> <url> \| --clear` |
+| `dm plan up` | `[--all [--only name]] [--no-dispatch] [--split right\|down\|left\|up]` | spawn a workspace, a tab per role and a pane per minion | `dm plan up [--all [--only name]] [--no-dispatch] [--split right\|down\|left\|up]` |
+| `dm plan next` | `[--all [--only name]] [--timeout 30m] [--dry-run] [--force]` | settle the lanes that stopped and dispatch the units whose deps landed | `dm plan next [--all [--only name]] [--timeout 30m] [--dry-run] [--force]` |
+| `dm plan land` | `[--all [--only name] [--branch name]] [--no-gate] [--force]` | merge the done units into the encounter's integration branch and run their accept | `dm plan land [--all [--only name] [--branch name]] [--no-gate] [--force]` |
+| `dm plan down` | `[--force] [--plan path] [--state path]` | close the lanes and the encounter tab | `dm plan down [--force] [--plan path] [--state path]` |
+| `dm plan clear` | `[--plan path] [--remove] [--remove-worktrees] [--dry-run]` | delete the plan of every encounter whose units are all done or canceled | `dm plan clear [--plan path] [--remove] [--remove-worktrees] [--dry-run]` |
 | `dm config` | `[--json]` | report whether the config file parses, or print the whole error | `dm config` |
 | `dm version` | `[--json]` | print the version, commit and platform | `dm version [--json]` |
 | `dm man` | `[-o path]` | print the man page, or write it to a file | `dm man -o dm.1` |
