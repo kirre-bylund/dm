@@ -16,10 +16,6 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// push shows one notification for the message dm sent: {title, body, pane, tag,
-// url}. The tag defaults to the pane, so a second notice about the same pane
-// replaces the first instead of stacking on the lock screen. The body is
-// optional: a notice with no message is still worth a line.
 self.addEventListener("push", (event) => {
   let msg = {};
   try {

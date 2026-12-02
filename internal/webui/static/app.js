@@ -234,12 +234,6 @@ function applyReadOnly(ro) {
   if (ro) dismissSheet();
 }
 
-// --- the tabs ------------------------------------------------------------
-//
-// Panes and Box are two views of one fleet reply. The tab on screen owns the
-// header's count line, and the address bar carries the tab, so a reload or a
-// shared link lands on the same one.
-
 // STATE_WORDS are the five words a row paints. A pane with any other state, an
 // idle shell or one that never reported, has no word this page can print.
 const STATE_WORDS = ["note", "working", "blocked", "done", "error"];
@@ -649,11 +643,6 @@ function renderBox(f) {
   }
 }
 
-// --- the actions ---------------------------------------------------------
-//
-// Every command is a row the server published at /api/commands, sent back to
-// /api/action by id. This file names no action of its own.
-
 // runAction sends one catalogue command. A refusal paints the daemon's message
 // in the banner and changes nothing else; a success refreshes the fleet at
 // once, so the page never waits for the poll to show what it just did.
@@ -733,8 +722,6 @@ async function dispatch(btn, body, question) {
   disarm();
   arm(btn, question, body);
 }
-
-// --- the sheet -----------------------------------------------------------
 
 // loadCommands fetches the catalogue once.
 async function loadCommands() {
@@ -942,8 +929,6 @@ async function sheetSend(btn, cmd, extra) {
   await dispatch(btn, body, question);
 }
 
-// --- the pane view -------------------------------------------------------
-
 // paneActions are the pane's own commands, under its header. Each acts on the
 // open pane, so the phone never has to open the sheet for them.
 //
@@ -1035,14 +1020,6 @@ async function stopPane() {
   banner("");
 }
 
-// --- the command bar -----------------------------------------------------
-//
-// Three rows sit above the text: the view switch, the six pane commands, and
-// the line that says why the screen is showing. On a phone that is still most
-// of the pane, so a chevron in the title row folds them onto that one row.
-// The device remembers the answer: a reader who wants the text wants it on
-// the next visit too.
-
 // COLLAPSE_KEY is where this device keeps its answer.
 const COLLAPSE_KEY = "dm.paneCollapsed";
 
@@ -1070,12 +1047,6 @@ function setCollapsed(on) {
     // A refused write costs the memory, not the fold.
   }
 }
-
-// --- notifications -------------------------------------------------------
-//
-// One switch for this device's push subscription. iOS grants push only to a
-// page installed on the home screen, and it asks for permission only inside a
-// tap, so the whole subscribe sequence starts from the button and nowhere else.
 
 // NOTIFY_KEY is where this device remembers whether it subscribed. The
 // subscription itself is the truth: the load path reads the device and repairs
@@ -1223,9 +1194,6 @@ async function dropSubscription(sub) {
   }
 }
 
-// postSubscription hands one subscription to dm and returns the reply, or null
-// when the request never landed. The endpoint is idempotent by endpoint, so a
-// second POST for the same phone replaces the row instead of adding one.
 async function postSubscription(sub) {
   try {
     return await fetchAPI("/api/push/subscribe", {
@@ -1344,13 +1312,6 @@ async function toggleNotify() {
     paintNotify();
   }
 }
-
-// --- the three views -----------------------------------------------------
-//
-// One tap apart, and the address bar carries the one on screen. The transcript
-// is the agent's own session reshaped as turns, the activity is the same steps
-// as one row each, newest first, and the screen is the text the pane printed.
-// A pane whose session cannot be read has the screen only.
 
 // VIEWS are the three view names the address bar carries.
 const VIEWS = ["transcript", "activity", "screen"];
@@ -1842,13 +1803,6 @@ async function loadOlder() {
   markFollow();
 }
 
-// --- the record lane -----------------------------------------------------
-//
-// A shell pane is drawn from the record lane: the pane's content as lines with
-// their wrap flags, so a line the pty wrapped at its own width is joined here
-// and wrapped again at the page's width. The read poll cannot do that, because
-// a read reply is rows with the pty's wrap already baked in.
-
 // RECORD_LINES_MAX bounds the rows this page keeps for one pane, and
 // RECORD_LINE_MAX bounds one row that soft lines were joined into. A program
 // that prints without a newline never commits a row, so without the second
@@ -2081,8 +2035,6 @@ function closeTextStream(at = pane) {
   at.recSource.close();
   at.recSource = null;
 }
-
-// --- the session views ---------------------------------------------------
 
 // paintTurns rebuilds both session views from the turns on hand, so switching
 // between them costs no request. A reader who scrolled up keeps their place; a
@@ -2495,13 +2447,6 @@ function closePane(updateHash = true) {
   }
 }
 
-// --- the ask form --------------------------------------------------------
-//
-// A pane whose agent asked a question wears the form above its views: one block
-// per question, the options as rows, a field for something else, and the two
-// answers the daemon takes, send and decline. The form is the pane's own, so it
-// is drawn only while the pane it belongs to is open.
-
 // askState is the form on screen: the ask it belongs to, one entry per
 // question, the preview rows the reader opened, the refusal a refused answer
 // left, and whether this page already answered it. It outlives a poll, so a
@@ -2865,8 +2810,6 @@ function entriesOf(at) {
   });
 }
 
-// --- the box compose -----------------------------------------------------
-
 function focusCompose() {
   const key = $("compose-key");
   key.scrollIntoView({ block: "center" });
@@ -2989,12 +2932,6 @@ async function post(path, body) {
     return false;
   }
 }
-
-// --- the pictures ---------------------------------------------------------
-//
-// A tile is the pane's screen painted as blocks: text in the foreground
-// colour, background where a cell has one. Glyphs at this size are noise, but
-// a diff's colour, a progress bar or an error still read at a glance.
 
 // BASE is the 16-colour ANSI palette a terminal starts from.
 const BASE = [
@@ -3244,8 +3181,6 @@ function setThumbs(on) {
   // The grid only exists in the panes view, so the box tab opens no stream.
   if (fleet && tab === "panes") renderThumbs(fleet);
 }
-
-// --- the clock -----------------------------------------------------------
 
 // startTimers arms the polls the visible view needs, and only those: the screen
 // reads the pane's text, the two session views read its session. A hidden page
