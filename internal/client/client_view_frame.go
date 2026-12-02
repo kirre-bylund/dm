@@ -63,7 +63,7 @@ func (t *tui) renderFrame(win *wire.Snapshot, th theme.Theme, panes []wire.PaneI
 	drawBar(&f.bar, barFrame{snap: win, th: th, set: t.glyphSet(), armed: t.armed, info: t.barInfo(), badge: badge})
 	drawToasts(&f.toasts, th, win, t.toasts)
 	if t.sw != nil {
-		t.swX, t.swY = switcher.DrawSwitcher(&f.pal, th, t.sw, win, t.previewTerms(), paintPaneFrom, t.glyphSet(), t.km())
+		t.swX, t.swY = switcher.DrawSwitcher(switcher.DrawInput{Buf: &f.pal, Theme: th, Sw: t.sw, Snap: win, Terms: t.previewTerms(), Paint: paintPaneFrom, Glyphs: t.glyphSet(), Keys: t.km()})
 		t.askPreview()
 	}
 	if t.cp != nil {
