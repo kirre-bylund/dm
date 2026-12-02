@@ -210,12 +210,12 @@ new one. A missing, unreadable or corrupt cache reads as no cache at all
 (`internal/client/update.go#readUpdateCache`).
 
 `RunWithLayout` runs the check on every attach, after the tty check and before
-the alternate screen (`internal/client/client_model.go#RunWithLayout`). It
+the alternate screen (`internal/client/client_model_run.go#RunWithLayout`). It
 prints the notice to stderr, so the line survives the frame that follows and
 remains after the client exits. It hands the same line to the client as
-`Harness.Notice` (`internal/client/client_model.go#Harness.Notice`), which the
+`Harness.Notice` (`internal/client/client_model_run.go#Harness.Notice`), which the
 first frame raises as a toast
-(`internal/client/client_model.go#tui.announceUpdate`). The stderr line is the
+(`internal/client/client_model_toast.go#tui.announceUpdate`). The stderr line is the
 history, and the toast is the ping. A line written above the alternate screen is
 easy to miss while a session starts.
 

@@ -35,13 +35,13 @@ channel that reader already watches.
 | --- | --- |
 | A record holds an address and tool configuration, so a `state.json` reader learns where a value lives, never the value. | `internal/session/secret.go#Secret`, `internal/session/secret.go#secretEnvKeys` |
 | A fetch passes one fixed argument template and named configuration, so argv and the child's environment yield no value. | `internal/secrets/secrets.go#Fetch` |
-| A warning names the secret, the tool and a byte length, so a log a program reads yields no value. | `internal/server/server_secrets.go#secretBoundsWarning` |
+| A warning names the secret, the tool and a byte length, so a log a program reads yields no value. | `internal/server/server_secrets_cover.go#secretBoundsWarning` |
 | A pane inherits an allowlisted environment, so a shell never receives a credential the server holds. | `internal/pane/env.go#Env`, `internal/pane/env.go#paneEnvKeep` |
 | A hydrate writes a fresh 0600 regular file through a rename, so a planted symlink cannot hand the value away. | `internal/secrets/secrets.go#Hydrate` |
-| Redaction runs before publish, so the screen, the scrollback buffer and every read-back hold the replacement. | `internal/pane/pane.go#paneProc.publishLocked`, `internal/pane/pane.go#paneProc.readLoop` |
-| A value under 4 bytes or over 4096 bytes stays out of the list, and the server names that secret. | `internal/pane/scrub.go#MinSecretLen`, `internal/server/server_secrets.go#secretBoundsWarning` |
+| Redaction runs before publish, so the screen, the scrollback buffer and every read-back hold the replacement. | `internal/pane/stream.go#paneProc.publishLocked`, `internal/pane/stream.go#paneProc.readLoop` |
+| A value under 4 bytes or over 4096 bytes stays out of the list, and the server names that secret. | `internal/pane/scrub.go#MinSecretLen`, `internal/server/server_secrets_cover.go#secretBoundsWarning` |
 | The list holds 256 values, registered names first, so a repo mapping cannot push a live value out. | `internal/secrets/redact.go#MaxRedactValues`, `internal/server/server_secrets.go#server.secretValuesLocked` |
-| A typed value refuses a newline and every control byte, so no part of it runs as a command. | `internal/server/server_secrets.go#secretTypeShape` |
+| A typed value refuses a newline and every control byte, so no part of it runs as a command. | `internal/server/server_secrets_req.go#secretTypeShape` |
 | The proxy fills one header for a pinned upstream and follows no redirect, so a 3xx carries the value nowhere. | `internal/proxy/proxy.go#Proxy.Register` |
 | An untrusted mapping registers no secret and reads only under its own directory, so a repo file cannot pin an upstream. | `internal/server/server_sync.go#secretSyncTrusted`, `internal/server/server_sync.go#checkFileConfined` |
 | The toggle gates the interactive socket only, so any program that sends the attach frame can reveal a pane. | `internal/server/server_rpc.go#server.handleReq` |
@@ -82,15 +82,15 @@ env entries are the configuration a store reads to find itself, such as
 
 | verb | action | what it leaves behind |
 | --- | --- | --- |
-| `dm secret register` | `secret-register` (`internal/server/server_secrets.go#server.secretRegister`) | one record in `state.json` |
-| `dm secret list` | `secret-list` (`internal/server/server_secrets.go#server.secretList`) | a reply of name and reference, no value |
-| `dm secret revoke` | `secret-revoke` (`internal/server/server_secrets.go#server.secretRevoke`) | one record and every live copy of its value, gone |
-| `dm secret use` | `secret-use` (`internal/server/server_secrets.go#server.secretUse`) | a live value in the registry and every pane's list, and an endpoint when the record names an upstream |
-| `dm secret hydrate` | `secret-hydrate` (`internal/server/server_secrets.go#server.secretHydrate`) | a 0600 file at `--to`, and the same live value |
-| `dm secret type` | `secret-type` (`internal/server/server_secrets.go#server.secretType`) | keystrokes in a pane's pty, and nothing durable |
+| `dm secret register` | `secret-register` (`internal/server/server_secrets_req.go#server.secretRegister`) | one record in `state.json` |
+| `dm secret list` | `secret-list` (`internal/server/server_secrets_req.go#server.secretList`) | a reply of name and reference, no value |
+| `dm secret revoke` | `secret-revoke` (`internal/server/server_secrets_req.go#server.secretRevoke`) | one record and every live copy of its value, gone |
+| `dm secret use` | `secret-use` (`internal/server/server_secrets_req.go#server.secretUse`) | a live value in the registry and every pane's list, and an endpoint when the record names an upstream |
+| `dm secret hydrate` | `secret-hydrate` (`internal/server/server_secrets_req.go#server.secretHydrate`) | a 0600 file at `--to`, and the same live value |
+| `dm secret type` | `secret-type` (`internal/server/server_secrets_req.go#server.secretType`) | keystrokes in a pane's pty, and nothing durable |
 | `dm secret sync` | `secret-sync` (`internal/server/server_sync.go#server.secretSync`) | records and values from a `.dm-secrets.kdl` mapping |
 
-`checkSecretShape` (`internal/server/server_secrets.go#checkSecretShape`) runs
+`checkSecretShape` (`internal/server/server_secrets_req.go#checkSecretShape`) runs
 `session.Secret.Validate` and `proxy.Validate` before anything is stored. It
 refuses a bad reference, a missing `{}` slot in the header template, and a
 one-sided upstream and header. A bad shape costs no fetch. A sync block answers
@@ -107,9 +107,9 @@ and never starts the proxy.
 
 Redaction is a stage in the pane's output path: the last filter a chunk passes
 before publish. A chunk is one read of the pty of at most 32 KiB
-(`internal/pane/pane.go#paneProc.readLoop`). The OSC filter runs first and
+(`internal/pane/stream.go#paneProc.readLoop`). The OSC filter runs first and
 decodes the terminal escapes (`internal/osc/osc.go#Filter`). The redaction stage
-runs next, and publish follows (`internal/pane/pane.go#paneProc.publishLocked`).
+runs next, and publish follows (`internal/pane/stream.go#paneProc.publishLocked`).
 The screen, the scrollback buffer, a broadcast and a read-back all draw replaced
 bytes.
 
@@ -135,7 +135,7 @@ do.
 
 The server also pushes the list to every sibling session's server. The proxy
 answers on loopback, so a pane in any session can echo the value
-(`internal/server/server_secrets.go#server.coverSiblings`). A surface outside
+(`internal/server/server_secrets_cover.go#server.coverSiblings`). A surface outside
 that push holds the value.
 
 ## The proxy
@@ -147,8 +147,8 @@ header template names its slot, `Authorization: Bearer {}`.
 
 The upstream is pinned: a request goes only to the base URL stored at register
 time. No code puts the endpoint into a child. `secret-use` replies with the URL
-(`internal/server/server_secrets.go#server.secretUse`), and `dm secret use`
-prints it on the operator's stdout (`internal/cli/cli.go#secretUseVerb`). The
+(`internal/server/server_secrets_req.go#server.secretUse`), and `dm secret use`
+prints it on the operator's stdout (`internal/cli/cli_secret.go#secretUseVerb`). The
 operator exports it into a shell under a name the program reads.
 
 A request to that URL is the proxied request. `forward`
@@ -166,10 +166,10 @@ one header, exactly one `{}` and no CR or LF (`fillTemplate`,
 `dm secret sync` reads `./.dm-secrets.kdl` unless `--from` names a path. It
 sends the server an absolute path plus a trust verdict: a boolean saying the
 mapping may register secrets and read files anywhere
-(`internal/cli/cli.go#secretSyncVerb`).
+(`internal/cli/cli_secret.go#secretSyncVerb`).
 
 The CLI computes the verdict with `mappingTrusted`
-(`internal/cli/cli.go#mappingTrusted`). It is true when the operator typed
+(`internal/cli/cli_secret.go#mappingTrusted`). It is true when the operator typed
 `--trust`, or when the mapping resolves under the config directory. That
 directory is `$XDG_CONFIG_HOME/dm` when set and `~/.config/dm` otherwise
 (`mappingUnderConfigDir`, `internal/server/server_sync.go#mappingUnderConfigDir`).
@@ -190,7 +190,7 @@ own directory (`checkFileConfined`,
 ## What a pane inherits
 
 The server builds a pane's environment once, in `paneCmd`
-(`internal/pane/pane.go#paneCmd`), from an allowlist (`Env`,
+(`internal/pane/args.go#paneCmd`), from an allowlist (`Env`,
 `internal/pane/env.go#Env`). A name passes when it is on the keep list
 (`paneEnvKeep`, `internal/pane/env.go#paneEnvKeep`): PATH, HOME, USER, LOGNAME,
 SHELL, TERM, TERM_PROGRAM, COLORTERM, LANG, TZ, TMPDIR, WAYLAND_DISPLAY,
@@ -206,8 +206,8 @@ Everything else is dropped. A pane never inherits `OP_SERVICE_ACCOUNT_TOKEN`,
 the 1Password token the server reads from its own environment to run `op`, nor
 any registered value. A plugin pane is the exception. [PLUGINS.md](../../PLUGINS.md)
 declares a plugin, a program the server starts, and its env pairs are appended
-after the allowlist (`internal/pane/pane.go#paneCmd`). Only a `DM_` name is
-refused (`internal/keymap/config_parse.go#checkPluginEnv`).
+after the allowlist (`internal/pane/args.go#paneCmd`). Only a `DM_` name is
+refused (`internal/keymap/config_checks.go#checkPluginEnv`).
 
 A pane never inherits `DM_PANE` or `DM_SESSION` either. `Env` drops both and
 appends the pane's own ids last (`internal/pane/env.go#Env`), so the shell reads
@@ -222,7 +222,7 @@ and the pane's, `$DM_STATE/sessions/<name>/panes/<id>.sock`.
 
 The server's case (`internal/server/server_rpc.go#server.handleReq`) refuses a
 client that has not sent the attach frame, the interactive client's first
-request (`internal/server/server_core.go#client`). It resolves the focused pane,
+request (`internal/server/server_client.go#client`). It resolves the focused pane,
 the pane a window marks as focus, where a window is a layout of panes
 (`internal/session/state.go#Window`). It forwards the request to the pane and
 answers with the state the pane landed on.
@@ -232,7 +232,7 @@ The pane flips the stage's `off` switch (`scrubber.toggle`,
 through untouched and the list stays. A push during the reveal updates the list
 without turning the stage back on. On is the repair: the stage redacts from the
 next chunk, and `scrubPaintedLocked`
-(`internal/pane/pane.go#paneProc.scrubPaintedLocked`) rewrites what the reveal
+(`internal/pane/stream.go#paneProc.scrubPaintedLocked`) rewrites what the reveal
 published. It re-redacts the scrollback buffer and flushes the pending cluster,
 the last grapheme the terminal has not placed yet. It redacts the grid and
 broadcasts one `scrub` frame with a fresh screen snapshot, so every client
