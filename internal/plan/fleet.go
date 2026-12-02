@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"sync"
 	"time"
 )
@@ -189,92 +187,12 @@ func BuildFleetModel(ctx context.Context, opts FleetOptions) FleetModel {
 		Encounters: []FleetEncounter{},
 		Rows:       []FleetRow{},
 	}
-	var candidates []fleetCandidate
-	seen := map[string]int{}
-
-	for _, e := range fleetDiscover(opts.Roots) {
-		c := fleetCandidate{row: FleetEncounter{
-			Name:      e.Name,
-			Path:      e.Path,
-			LastTouch: lastTouched(e.Path),
-		}}
-		switch {
-		case e.Err != nil:
-			c.row.Err = e.Err.Error()
-		default:
-			plan, findings, err := LoadPlan(e.Path)
-			switch {
-			case err != nil:
-				c.row.Err = err.Error()
-			case len(findings) > 0:
-				c.row.Err = findings[0].String()
-			default:
-				statePath := StatePath(e.Path)
-				state, err := LoadState(statePath)
-				if err != nil {
-					c.row.Err = err.Error()
-					break
-				}
-				c.row.Repo, c.row.Project = plan.Repo, plan.Project
-				name := plan.Encounter
-				if name == "" {
-					name = e.Name
-				}
-				_, statErr := os.Stat(statePath)
-				c.load = &fleetLoad{name: name, plan: plan, state: state, hasState: statErr == nil}
-			}
-		}
-		if c.load == nil {
-			candidates = append(candidates, c)
-			continue
-		}
-		key := fleetDedupeKey(c.load.plan.Repo, c.load.name, c.row.Path)
-		if i, ok := seen[key]; ok {
-			if c.outranks(candidates[i]) {
-				candidates[i] = c
-			}
-			continue
-		}
-		seen[key] = len(candidates)
-		candidates = append(candidates, c)
-	}
-
-	// Newest touch first, so the picker opens on the encounter last worked,
-	// whichever root it came from.
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if !candidates[i].row.LastTouch.Equal(candidates[j].row.LastTouch) {
-			return candidates[i].row.LastTouch.After(candidates[j].row.LastTouch)
-		}
-		return candidates[i].row.Path < candidates[j].row.Path
-	})
-
-	repos := map[string]bool{}
-	var encounters []fleetCandidate
-	for _, c := range candidates {
-		if c.load != nil && opts.RunningOnly && !fleetInPlay(c.load.plan, c.load.state) {
-			continue
-		}
-		model.Encounters = append(model.Encounters, c.row)
-		if c.load == nil {
-			continue
-		}
-		encounters = append(encounters, c)
-		if c.load.plan.Repo != "" {
-			repos[c.load.plan.Repo] = true
-		}
-	}
-	// A plan is an encounter whose plan and state loaded. A broken one is named
-	// above the list, not counted as a plan.
+	encounters := fleetKeep(&model, fleetCandidates(opts.Roots), opts.RunningOnly)
+	repos := fleetRepos(encounters)
 	model.Summary.Plans = len(encounters)
 	model.Summary.Repos = len(repos)
 
-	repoList := make([]string, 0, len(repos))
-	for repo := range repos {
-		repoList = append(repoList, repo)
-	}
-	sort.Strings(repoList)
-
-	facts, wtSource := loadFleetWT(ctx, run, opts.Cache, now, repoList)
+	facts, wtSource := loadFleetWT(ctx, run, opts.Cache, now, repos)
 	model.Sources.Worktrunk = wtSource
 	reviews := map[string]string{}
 	hunkSource := FleetSource{Err: "no encounter to join"}
@@ -282,47 +200,7 @@ func BuildFleetModel(ctx context.Context, opts FleetOptions) FleetModel {
 		reviews, hunkSource = loadFleetReviews(ctx, run)
 	}
 	model.Sources.Hunk = hunkSource
-
-	for _, enc := range encounters {
-		roleOf := map[string]string{}
-		for _, m := range enc.load.plan.Minions {
-			roleOf[m.ID] = m.Role
-		}
-		for _, u := range enc.load.plan.Units {
-			ms := enc.load.state.Minions[u.Minion]
-			row := FleetRow{
-				Encounter: enc.load.name,
-				Repo:      enc.load.plan.Repo,
-				ID:        u.ID,
-				Minion:    u.Minion,
-				Role:      roleOf[u.Minion],
-				Status:    enc.load.state.UnitStatus(u.ID),
-				Pane:      ms.Pane,
-				Worktree:  ms.Worktree,
-				Branch:    ms.Branch,
-				Ahead:     ms.Ahead,
-				Dirty:     ms.Dirty,
-				Accept:    u.Accept,
-				LastTouch: enc.row.LastTouch,
-			}
-			if row.Worktree != "" {
-				if fact, ok := facts[fleetPath(row.Worktree)]; ok {
-					row.WT = copyFleetWT(fact)
-				}
-				if session, ok := reviews[fleetPath(row.Worktree)]; ok {
-					row.Review = &FleetReview{Session: session}
-				}
-			}
-			report := filepath.Join(filepath.Dir(enc.row.Path), "reports", u.ID+".md")
-			if info, err := os.Stat(report); err == nil {
-				at := info.ModTime()
-				row.LastReport = &at
-			}
-			row.UnitTouch = fleetUnitTouch(enc.load.state, u.ID, row.LastReport)
-			model.Rows = append(model.Rows, row)
-			model.Summary.count(row.Status)
-		}
-	}
+	model.Rows = fleetRows(encounters, facts, reviews, &model.Summary)
 	return model
 }
 

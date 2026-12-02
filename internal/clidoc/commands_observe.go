@@ -1,0 +1,191 @@
+package clidoc
+
+var observeCommands = []cliCommand{
+	// Observe: read a pane or the tree without touching it.
+	{
+		name:    "status",
+		args:    "[pane]",
+		summary: "show OSC 7501 agent status",
+		flags:   []cliFlag{{"s", "name", "session name"}},
+		group:   groupObserve,
+	},
+	{
+		name:    "list",
+		summary: "print panes as a table, or the raw tree with --json",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"json", "", "print JSON"},
+		},
+		group: groupObserve,
+	},
+	{
+		name:    "dash",
+		args:    "[-s name]",
+		summary: "print the palette rows",
+		flags:   []cliFlag{{"s", "name", "session name"}},
+		group:   groupObserve,
+	},
+	{
+		name:    "peek",
+		args:    "<id> [--lines N]",
+		summary: "print the screen a palette row lands on",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"lines", "N", "number of screen lines"},
+		},
+		group: groupObserve,
+	},
+	{
+		name:    "wait",
+		args:    "<pane> [--timeout D]",
+		summary: "stream a pane's output until a command ends, the next one when nothing runs, then name the exit code",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"timeout", "D", "quiet-idle limit, not total"},
+			{"json", "", "print JSON"},
+		},
+		example: `dm wait w1p1 --timeout 10m`,
+		group:   groupObserve,
+	},
+	{
+		name:    "watch",
+		args:    "[session] [--raw]",
+		summary: "stream the session as NDJSON on stdout: one pane record per line, the whole session on --raw",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"raw", "", "print the session frames, not the records"},
+		},
+		extra: []cliExtra{
+			{args: "session --raw", summary: "print the snapshot, screen, bytes and exit frames"},
+		},
+		example: `dm watch -s main | jq .t`,
+		group:   groupObserve,
+	},
+	{
+		name:    "read",
+		args:    "<pane> [--lines N]",
+		summary: "print a pane's screen",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"lines", "N", "number of screen lines"},
+			{"scrollback", "N", "history rows above the screen"},
+		},
+		extra: []cliExtra{
+			{args: "<pane> --scrollback N", summary: "print N rows above the screen"},
+		},
+		group: groupObserve,
+	},
+	{
+		name:    "yank",
+		args:    "<pane> [--lines N]",
+		summary: "print a pane's output since the last Enter",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"lines", "N", "number of output lines"},
+		},
+		example: `dm yank w1p1`,
+		group:   groupObserve,
+	},
+
+	// The box, under dm msg.
+	{
+		name:    "msg post",
+		args:    "--state S [--key K] [--msg T] [--body T | --body-file P]",
+		summary: "post one entry to the box",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"state", "S", "box state: note working blocked done error"},
+			{"key", "K", "box key"},
+			{"msg", "", "message text"},
+			{"body", "", "long body text under the message line"},
+			{"body-file", "P", "read the body from a path, - for stdin"},
+		},
+		example: `dm msg post --key build --state done --msg 'all green'`,
+		group:   groupBox,
+	},
+	{
+		name:    "msg list",
+		args:    "[--key K | --prefix P] [--after SEQ] [--limit N] [--json]",
+		summary: "print the box newest first",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"key", "K", "box key"},
+			{"prefix", "P", "box key prefix"},
+			{"after", "SEQ", "box seq cursor: entries after this one"},
+			{"limit", "N", "list rows, 0 for the whole box"},
+			{"json", "", "print JSON"},
+		},
+		group: groupBox,
+	},
+	{
+		name:    "msg show",
+		args:    "--key K [--seq N | --from PANE]",
+		summary: "print one entry's body, or its summary line",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"key", "K", "box key"},
+			{"seq", "N", "the entry's seq"},
+			{"from", "PANE", "the posting pane"},
+		},
+		example: `dm msg show --key build --seq 12`,
+		group:   groupBox,
+	},
+	{
+		name:    "msg wait",
+		args:    "[--key K | --prefix P] [--state S] [--after SEQ] [--timeout 5m] [--json]",
+		summary: "block until an entry matches",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"key", "K", "box key"},
+			{"prefix", "P", "box key prefix"},
+			{"state", "S", "box state: note working blocked done error"},
+			{"after", "SEQ", "box seq cursor: entries after this one"},
+			{"timeout", "D", "wait timeout"},
+			{"json", "", "print JSON"},
+		},
+		example: `dm msg wait --key build --state done --timeout 10m`,
+		group:   groupBox,
+	},
+	{
+		name:    "msg sub",
+		args:    "[--key K | --prefix P] [--state S] [--after SEQ] [--json]",
+		summary: "stream entries as they arrive",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"key", "K", "box key"},
+			{"prefix", "P", "box key prefix"},
+			{"state", "S", "box state: note working blocked done error"},
+			{"after", "SEQ", "box seq cursor: entries after this one"},
+			{"json", "", "print JSON"},
+		},
+		example: `dm msg sub --prefix build --json`,
+		group:   groupBox,
+	},
+	{
+		name:    "msg clear",
+		args:    "[--key K | --prefix P]",
+		summary: "clear one key, or a prefix branch, or the whole box",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"key", "K", "box key"},
+			{"prefix", "P", "box key prefix"},
+		},
+		group: groupBox,
+	},
+	{
+		name:    "msg watchers",
+		args:    "[--json]",
+		summary: "print the live watches",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"json", "", "print JSON"},
+		},
+		group: groupBox,
+	},
+	{
+		name:    "msg schema",
+		summary: "print the box schema the server serves",
+		flags:   []cliFlag{{"s", "name", "session name"}},
+		group:   groupBox,
+	},
+}

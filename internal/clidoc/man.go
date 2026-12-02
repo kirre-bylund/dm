@@ -103,7 +103,35 @@ func roffItalic(s string) string { return `\fI` + roffEscape(s) + `\fP` }
 // ManPage renders the whole page.
 func ManPage() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, ".TH DM 1 %q %q %q\n", manDate, "dm", "User Commands")
+	manHeader(&b)
+	manCommands(&b)
+	manActions(&b)
+	manKeys(&b)
+
+	b.WriteString(manKeymaps())
+
+	b.WriteString(manConfig())
+	b.WriteString(manTheme())
+
+	b.WriteString(manCopySelect())
+
+	b.WriteString(manPromptMarks())
+
+	b.WriteString(manLayouts())
+	b.WriteString(manForms())
+
+	manFiles(&b)
+	manEnvironment(&b)
+
+	b.WriteString(".SH SEE ALSO\n")
+	b.WriteString(".BR tmux (1)\n")
+
+	return b.String()
+}
+
+// manHeader is the title, the name and the synopsis.
+func manHeader(b *strings.Builder) {
+	fmt.Fprintf(b, ".TH DM 1 %q %q %q\n", manDate, "dm", "User Commands")
 
 	b.WriteString(".SH NAME\n")
 	b.WriteString("dm \\- durable terminal multiplexer\n")
@@ -117,7 +145,11 @@ func ManPage() string {
 	b.WriteString(".br\n")
 	b.WriteString(".B dm\n")
 	b.WriteString("[\\fB\\-L\\fP \\fIlayout\\fP] [\\fB\\-s\\fP \\fIname\\fP] [\\fB\\-\\-force\\fP]\n")
+}
 
+// manCommands is the COMMANDS section: one entry per row of the table, with its
+// aliases, its flags and its example.
+func manCommands(b *strings.Builder) {
 	b.WriteString(".SH COMMANDS\n")
 	b.WriteString("A command is the first word after dm. With no command, dm attaches to a session, creating it if needed.\n")
 	for _, c := range cliCommands {
@@ -153,7 +185,11 @@ func ManPage() string {
 			b.WriteString("\n")
 		}
 	}
+}
 
+// manActions is the ACTIONS section: the JSON fields, then one example per
+// action.
+func manActions(b *strings.Builder) {
 	b.WriteString(".SH ACTIONS\n")
 	b.WriteString("dm exec takes one JSON object. The fields are:\n")
 	for _, f := range manActionFields {
@@ -178,7 +214,11 @@ func ManPage() string {
 		b.WriteString("\n")
 		b.WriteString(".fi\n")
 	}
+}
 
+// manKeys is the KEYS section: the default keymap, and the two notes the page
+// closes it with.
+func manKeys(b *strings.Builder) {
 	b.WriteString(".SH KEYS\n")
 	b.WriteString("The default keymap. A key label is the key pressed after the prefix key.\n")
 	for _, e := range keymap.LoadDefault().HelpEntries() {
@@ -198,19 +238,10 @@ func ManPage() string {
 	b.WriteString(".PP\n")
 	b.WriteString(roffEscape(WebNote))
 	b.WriteString("\n")
+}
 
-	b.WriteString(manKeymaps())
-
-	b.WriteString(manConfig())
-	b.WriteString(manTheme())
-
-	b.WriteString(manCopySelect())
-
-	b.WriteString(manPromptMarks())
-
-	b.WriteString(manLayouts())
-	b.WriteString(manForms())
-
+// manFiles is the FILES section.
+func manFiles(b *strings.Builder) {
 	b.WriteString(".SH FILES\n")
 	b.WriteString("Paths use $DM_STATE and $XDG_CONFIG_HOME as ENVIRONMENT describes.\n")
 	for _, f := range docsFiles() {
@@ -220,7 +251,10 @@ func ManPage() string {
 		b.WriteString(roffEscape(f.Desc))
 		b.WriteString("\n")
 	}
+}
 
+// manEnvironment is the ENVIRONMENT section, with the pane note it closes on.
+func manEnvironment(b *strings.Builder) {
 	b.WriteString(".SH ENVIRONMENT\n")
 	for _, e := range configdoc.EnvVars {
 		if e.TestOnly {
@@ -235,11 +269,6 @@ func ManPage() string {
 	b.WriteString("\n")
 	b.WriteString(roffEscape(PaneEnvNote))
 	b.WriteString("\n")
-
-	b.WriteString(".SH SEE ALSO\n")
-	b.WriteString(".BR tmux (1)\n")
-
-	return b.String()
 }
 
 // manLayouts renders the LAYOUTS section: what a layout file holds, how it is
