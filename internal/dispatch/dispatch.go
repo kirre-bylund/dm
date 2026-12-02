@@ -54,7 +54,7 @@ func (o DispatchOpts) GuardPlan(st *plan.State, stderr io.Writer) int {
 	if !o.Force {
 		fmt.Fprintf(stderr, "dungeon: plan changed since dispatch (%s, dispatched %s)\n",
 			plan.ShortHash(h), plan.ShortHash(st.PlanHash))
-		fmt.Fprintln(stderr, "dungeon: re-run dungeon up, or pass --force to accept the edit")
+		fmt.Fprintln(stderr, "dungeon: re-run dm plan up, or pass --force to accept the edit")
 		return 1
 	}
 	st.PlanHash = h
@@ -724,7 +724,7 @@ func Next(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan, st *
 	for {
 		if _, err := Step(ctx, h, o, p, st, &d); err != nil {
 			if ctx.Err() != nil {
-				fmt.Fprintln(o.Out, StopLine(ctx, "dungeon next"))
+				fmt.Fprintln(o.Out, StopLine(ctx, "dm plan next"))
 				break
 			}
 			return d, err
@@ -736,13 +736,13 @@ func Next(ctx context.Context, h fleet.Client, o DispatchOpts, p plan.Plan, st *
 			break
 		}
 		if ctx.Err() != nil || time.Now().After(deadline) {
-			fmt.Fprintln(o.Out, StopLine(ctx, "dungeon next"))
+			fmt.Fprintln(o.Out, StopLine(ctx, "dm plan next"))
 			break
 		}
 		// The wait watches the context as well as the clock, so an interrupt
 		// stops the loop instead of sleeping out the rest of the interval.
 		if !WaitPoll(ctx, o.Poll) {
-			fmt.Fprintln(o.Out, StopLine(ctx, "dungeon next"))
+			fmt.Fprintln(o.Out, StopLine(ctx, "dm plan next"))
 			break
 		}
 	}

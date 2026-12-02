@@ -16,7 +16,7 @@ func TestInitWritesAPlanThatValidates(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if !strings.Contains(stdout, "dungeon check") {
+	if !strings.Contains(stdout, "dm plan check") {
 		t.Fatalf("init should say what to run next: %q", stdout)
 	}
 
