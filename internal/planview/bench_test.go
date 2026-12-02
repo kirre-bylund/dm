@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/charmbracelet/glamour"
 )
 
 // A report the size of a real one: headings, lists, paragraphs and code.
@@ -26,25 +24,6 @@ func BenchmarkRenderMarkdown(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		if got := renderMarkdown(src, 100); len(got) == 0 {
 			b.Fatal("empty")
-		}
-	}
-}
-
-// BenchmarkSparseStyleRender measures the sparse style itself, without the
-// renderer cache, so the cost of the style is not hidden by the cache.
-func BenchmarkSparseStyleRender(b *testing.B) {
-	src := bigReport(40)
-	r, err := glamour.NewTermRenderer(
-		glamour.WithStylesFromJSONBytes([]byte(sparseStyleJSON)),
-		glamour.WithWordWrap(100),
-	)
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if out, err := r.Render(src); err != nil || out == "" {
-			b.Fatalf("render: %v", err)
 		}
 	}
 }

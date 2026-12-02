@@ -4,12 +4,11 @@ package planview
 // structure the lane wrote: headings, lists, code, emphasis. The reader renders
 // them instead, and falls back to the raw lines when the render says nothing.
 //
-// The renderer is goldmark, which internal/webui already uses. It used to be
-// glamour, which brought a terminal prober with it: the style picked a colour
-// depth by asking the tty, which fights the TUI for the same terminal. The
-// colours and the layout below are the values of the old sparse glamour style,
-// so a report reads the same; the report for this unit lists where the two
-// renders differ.
+// The renderer is goldmark, which internal/webui already uses. The renderer it
+// replaced brought a terminal prober with it: its style picked a colour depth by
+// asking the tty, which fights the TUI for the same terminal. The colours and
+// the layout below are the values of the old sparse style, so a report reads the
+// same; the runtime unit's report lists where the two renders differ.
 
 import (
 	"path/filepath"
@@ -33,7 +32,7 @@ func isMarkdown(path string) bool {
 	return false
 }
 
-// The sparse style's colours, as the xterm palette entries glamour emitted.
+// The sparse style's colours, as the xterm palette entries the old style used.
 // theme.PaletteRGB steps them down to 256 or 16 colours at the depth the
 // terminal reported, which is the same answer the old style got.
 var (
@@ -155,8 +154,8 @@ func markdownLines(src string, width int) [][]Span {
 		// The sparse style reserved two cells on each side of the text, so a
 		// line stops two cells short of the frame's last column.
 		budget: max(20, width) - mdMargin,
-		// glamour opened the document with one blank line; a report that starts
-		// on the first row of the reader looked cramped without it.
+		// The old renderer opened the document with one blank line; a report
+		// that starts on the first row of the reader looked cramped without it.
 		lines: [][]Span{nil},
 	}
 	r.blocks(mdParser.Parse(text.NewReader(r.source)), 0)
@@ -201,7 +200,7 @@ func (r *mdRender) blocks(n ast.Node, level int) {
 }
 
 // block renders one block node. A block that carries inline content opens with a
-// blank line, which is the one blank line glamour put between two blocks.
+// blank line, which is the one blank line the old renderer put between blocks.
 func (r *mdRender) block(n ast.Node, level int) {
 	switch node := n.(type) {
 	case *ast.Heading:
@@ -239,8 +238,8 @@ func (r *mdRender) block(n ast.Node, level int) {
 	}
 }
 
-// heading renders one heading. Levels two to five take the hashes glamour put in
-// front of the text; h1 is a bar and h6 is dim and plain.
+// heading renders one heading. Levels two to five take the hashes the old style
+// put in front of the text; h1 is a bar and h6 is dim and plain.
 func (r *mdRender) heading(n *ast.Heading) {
 	st := mdStyle{fg: mdHeadingFG, bold: true}
 	prefix, suffix := "", ""
@@ -566,34 +565,6 @@ func plainText(n ast.Node, source []byte) string {
 	return b.String()
 }
 
-// sparseStyleJSON is the glamour style this renderer copied its colours and
-// margins from. glamour is still in the module for one benchmark, which the
-// unit that removes the dependency deletes with it.
-const sparseStyleJSON = `{
-  "document": {"block_prefix": "\n", "block_suffix": "\n", "margin": 2},
-  "paragraph": {},
-  "list": {"level_indent": 2},
-  "heading": {"block_suffix": "\n", "color": "39", "bold": true},
-  "h1": {"prefix": " ", "suffix": " ", "color": "228", "background_color": "63", "bold": true},
-  "h2": {"prefix": "## "},
-  "h3": {"prefix": "### "},
-  "h4": {"prefix": "#### "},
-  "h5": {"prefix": "##### "},
-  "h6": {"prefix": "###### ", "color": "35", "bold": false},
-  "text": {},
-  "strikethrough": {"crossed_out": true},
-  "emph": {"italic": true},
-  "strong": {"bold": true},
-  "hr": {"color": "240", "format": "\n--------\n"},
-  "item": {"block_prefix": "• "},
-  "enumeration": {"block_prefix": ". "},
-  "task": {"ticked": "[✓] ", "unticked": "[ ] "},
-  "link": {"color": "30", "underline": true},
-  "link_text": {"color": "35", "bold": true},
-  "code": {"prefix": " ", "suffix": " ", "color": "203", "background_color": "236"},
-  "code_block": {"color": "244", "margin": 2}
-}`
-
-// markdownRenderer and renderMarkdown were the glamour path. The renderer cache
-// went with it: goldmark's parser holds no per-width state, so there is nothing
-// to cache and no style that probes the terminal.
+// The old renderer kept a per-width renderer cache and a style that probed the
+// terminal for its colour depth. Neither is here: goldmark's parser holds no
+// per-width state, and the colours are the theme's.

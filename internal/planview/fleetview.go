@@ -260,6 +260,9 @@ func (m fleetViewModel) onTick() (fleetViewModel, []fleetCmd) {
 }
 
 func (m *fleetViewModel) key(k Key) []fleetCmd {
+	if m.plan != nil && m.focus == "plan" {
+		return m.planKey(k)
+	}
 	if k.Name == "ctrl+c" || k.Name == "q" {
 		return []fleetCmd{{quit: true}}
 	}
@@ -380,6 +383,37 @@ func (m *fleetViewModel) actionKey(k Key) []fleetCmd {
 	return nil
 }
 
+// planKey routes one key to the open plan while the split gives it the
+// keyboard. The plan pane is a whole view and takes every key it can use except
+// the two that move between the panes. What the plan asks the loop for comes
+// back as the fleet's commands, so the loop has one vocabulary for both panes.
+func (m *fleetViewModel) planKey(k Key) []fleetCmd {
+	p := m.plan
+	switch k.Name {
+	case "tab":
+		m.focus = "fleet"
+		return nil
+	case "esc":
+		if m.planAtRest() {
+			m.closePlan()
+			// The preview comes back the moment the split closes.
+			return []fleetCmd{m.refresh()}
+		}
+	}
+	next, action := p.key(k)
+	*p = next
+	switch action {
+	case keyQuit:
+		return []fleetCmd{{quit: true}}
+	case keyReload:
+		return []fleetCmd{m.planCmd()}
+	case keyFocus:
+		focus := *p
+		return []fleetCmd{{read: func() fleetEvent { return fleetEvent{msg: focus.focus()} }}}
+	}
+	return nil
+}
+
 // planAtRest is true when the plan pane holds nothing of its own, so esc hands
 // the keyboard back to the fleet instead of closing something inside the
 func (m *fleetViewModel) planAtRest() bool {
@@ -438,8 +472,8 @@ func (m *fleetViewModel) planCmd() fleetCmd {
 	if m.plan == nil {
 		return fleetCmd{}
 	}
-	run := m.plan.refresh()
-	return fleetCmd{read: func() fleetEvent { return fleetEvent{msg: run()} }}
+	run := *m.plan
+	return fleetCmd{read: func() fleetEvent { return fleetEvent{msg: run.reload()} }}
 }
 
 // splitHeights gives the fleet the top third of the frame and the open plan

@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	tea "github.com/charmbracelet/bubbletea"
 )
 
 // The TUI is a renderer over the same Snapshot the plain table uses. It adds no
@@ -70,8 +68,6 @@ var (
 		"canceled": {attrs: theme.AttrFaint},
 	}
 )
-
-type tickMsg time.Time
 
 type refreshedMsg struct {
 	plan  plan.Plan
@@ -143,12 +139,13 @@ func (m viewModel) key(k Key) (viewModel, keyAction) {
 	return m, keyNone
 }
 
-// focusCmd jumps the operator to the chosen unit's lane. A live agent is
-// exact; with none, the pane hint recorded at spawn is used.
-func (m viewModel) focusCmd() tea.Cmd {
+// focus jumps the operator to the chosen unit's lane and reports what happened.
+// A live agent is exact; with none, the pane hint recorded at spawn is used. The
+// loop runs it off the key path: the multiplexer call can take a moment.
+func (m viewModel) focus() focusMsg {
 	u, ok := m.focusTarget()
 	if !ok {
-		return nil
+		return focusMsg{}
 	}
 	// The derived name is what the multiplexer knows the lane by; the plan keeps
 	// the id.
@@ -156,13 +153,11 @@ func (m viewModel) focusCmd() tea.Cmd {
 	if u.Pane != "" {
 		hint = u.Pane
 	}
-	return func() tea.Msg {
-		h, err := m.session.open(backend)
-		if err != nil {
-			return focusMsg{err: err}
-		}
-		return focusMsg{err: m.session.focus(context.Background(), h, agent, hint)}
+	h, err := m.session.open(backend)
+	if err != nil {
+		return focusMsg{err: err}
 	}
+	return focusMsg{err: m.session.focus(context.Background(), h, agent, hint)}
 }
 
 // openReport is the focus fallback for a dead lane: a finished unit keeps its
@@ -1167,57 +1162,11 @@ func loadValidPlan(path string) (plan.Plan, bool) {
 	return p, true
 }
 
-// The loop that drives this model is still the bubbletea program run.go starts,
-// and fleetview.go hands it the same messages. These five methods are that
-// program's interface: one decoded key in, one model out, and the command the
-// model asked for. They are the last of that library in this file and they go
-// with run.go when the loop moves onto the runtime.
-
-func (m viewModel) Init() tea.Cmd {
-	if m.choiceMode() {
-		return nil
+// applyFocus takes the answer to a lane jump. A failed jump is a notice, not an
+// error: the view keeps drawing.
+func (m viewModel) applyFocus(f focusMsg) viewModel {
+	if f.err != nil {
+		m.notice = "cannot focus: " + f.err.Error()
 	}
-	return tea.Batch(m.refresh(), tick(m.interval))
-}
-
-func tick(d time.Duration) tea.Cmd {
-	return tea.Tick(d, func(t time.Time) tea.Msg { return tickMsg(t) })
-}
-
-// refresh is a command so the UI never blocks on a file read or a multiplexer
-// call.
-func (m viewModel) refresh() tea.Cmd {
-	return func() tea.Msg { return m.reload() }
-}
-
-func (m viewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		return m.resize(msg.Width, msg.Height), nil
-
-	case tickMsg:
-		return m, tea.Batch(m.refresh(), tick(m.interval))
-
-	case refreshedMsg:
-		return m.applyRefresh(msg), nil
-
-	case focusMsg:
-		if msg.err != nil {
-			m.notice = "cannot focus: " + msg.err.Error()
-		}
-		return m, nil
-
-	case tea.KeyMsg:
-		next, action := m.key(Key{Name: msg.String()})
-		switch action {
-		case keyQuit:
-			return next, tea.Quit
-		case keyReload:
-			return next, tea.Batch(next.refresh(), tick(next.interval))
-		case keyFocus:
-			return next, next.focusCmd()
-		}
-		return next, nil
-	}
-	return m, nil
+	return m
 }

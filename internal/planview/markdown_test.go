@@ -9,7 +9,7 @@ import (
 
 // A real report is about 400 lines. The sparse style must stay near notty's
 // cost: colour on structure, not on every prose run. The dark style emitted
-// 64,143 escapes and 521KB here; the glamour sparse style before this port
+// 64,143 escapes and 521KB here; the sparse style before this port
 // emitted 680 escapes and 45KB.
 func TestSparseMarkdownBudget(t *testing.T) {
 	src := bigReport(40)
@@ -52,7 +52,7 @@ func TestSparseMarkdownColoursStructure(t *testing.T) {
 }
 
 // TestMarkdownGoldens is the render's contract at width 40: the same input the
-// glamour style was given, and the bytes the reader paints for it. The pale
+// old style was given, and the bytes the reader paints for it. The pale
 // text is the layout the old style produced; the escapes are this renderer's.
 func TestMarkdownGoldens(t *testing.T) {
 	// The goldens carry truecolor escapes, so the depth is pinned: another test

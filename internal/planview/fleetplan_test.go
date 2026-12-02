@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	tea "github.com/charmbracelet/bubbletea"
 )
 
 // fleetPress feeds one key to the view, the way the runtime's decoder will.
@@ -29,12 +27,11 @@ func fleetRun(t *testing.T, m fleetViewModel, cmds []fleetCmd) fleetViewModel {
 	return m
 }
 
-// fleetShimKey feeds one program key through the model's tea entry point, which
-// is where the pane routing lives until run-port moves the loop onto the runtime.
-func fleetShimKey(t *testing.T, m fleetViewModel, k tea.KeyMsg) fleetViewModel {
+// fleetKey feeds one decoded key through the model, the way the loop does.
+func fleetKey(t *testing.T, m fleetViewModel, name string) fleetViewModel {
 	t.Helper()
-	next, _ := m.Update(k)
-	return next.(fleetViewModel)
+	m.key(Key{Name: name})
+	return m
 }
 
 // A key printed in the actions box runs its action. Arrow keys and enter still
@@ -186,9 +183,8 @@ func TestFleetEnterOpensAPlanWithoutState(t *testing.T) {
 func TestFleetSplitTabAndEsc(t *testing.T) {
 	m := fleetSplitFixture(t)
 
-	// The split's routing runs through the bridge: the plan pane is still a
-	// program model until run-port moves the loop onto the runtime.
-	m = fleetShimKey(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	// The split's routing is the model's own: one key stream reaches both panes.
+	m = fleetKey(t, m, "tab")
 	if m.focus != "fleet" {
 		t.Fatalf("tab must move the focus to the fleet, got %q", m.focus)
 	}
@@ -196,7 +192,7 @@ func TestFleetSplitTabAndEsc(t *testing.T) {
 		t.Fatal("the footer must name the pane that holds the focus")
 	}
 
-	m = fleetShimKey(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	m = fleetKey(t, m, "tab")
 	if m.focus != "plan" {
 		t.Fatalf("tab must move the focus back to the plan, got %q", m.focus)
 	}
@@ -206,7 +202,7 @@ func TestFleetSplitTabAndEsc(t *testing.T) {
 
 	// Esc inside an overlay closes the overlay, never the split.
 	m.plan.overlay = "detail"
-	m = fleetShimKey(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = fleetKey(t, m, "esc")
 	if m.plan == nil {
 		t.Fatal("esc inside a plan overlay must not close the split")
 	}
@@ -214,7 +210,7 @@ func TestFleetSplitTabAndEsc(t *testing.T) {
 		t.Fatalf("esc must close the plan overlay first, overlay %q", m.plan.overlay)
 	}
 
-	m = fleetShimKey(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = fleetKey(t, m, "esc")
 	if m.plan != nil || m.focus != "fleet" {
 		t.Fatalf("esc at rest must close the split: open %v focus %q", m.plan != nil, m.focus)
 	}

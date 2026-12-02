@@ -3,10 +3,10 @@ package planview
 // The key decoder the three views bind against. It reads a byte stream, not a
 // terminal: the loop hands it what stdin returned and it names the keys.
 //
-// The names are the ones the views already switch on, which are bubbletea's
-// spellings: "j", " ", "enter", "tab", "backspace", "esc", "up", "home",
-// "pgup", "ctrl+c". Keeping that vocabulary is what makes the move off
-// bubbletea a port and not a rewrite.
+// The names are the ones the views already switch on, which came from the
+// program this loop replaced: "j", " ", "enter", "tab", "backspace", "esc",
+// "up", "home", "pgup", "ctrl+c". Keeping that vocabulary is what made the move
+// onto the runtime a port and not a rewrite.
 //
 // Every sequence below is quoted from dm's own client, not invented:
 // internal/keymap/config_model.go's KeySequences (arrows, shift-tab, pgup,
@@ -155,7 +155,7 @@ func seqLen(buf []byte) (n int, done bool) {
 	return i, true
 }
 
-// ctrlName names a control byte the way bubbletea does: 0x01 to 0x1a are
+// ctrlName names a control byte the way the old program did: 0x01 to 0x1a are
 // ctrl+a to ctrl+z, and the five bytes above them have their own names.
 func ctrlName(b byte) string {
 	switch {
