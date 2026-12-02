@@ -1,3 +1,4 @@
+/* global AsciinemaPlayer:readonly */
 // casts.js mounts an asciinema player on every element that carries data-cast.
 //
 // The staging tree mirrors the repo, so a page names a cast by the path the

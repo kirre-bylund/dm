@@ -26,12 +26,12 @@ func Extract(tarball, destDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("release: extract: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	gz, err := gzip.NewReader(file)
 	if err != nil {
 		return "", fmt.Errorf("release: extract %s: %w", tarball, err)
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return "", fmt.Errorf("release: extract: %w", err)
 	}
@@ -46,8 +46,8 @@ func Extract(tarball, destDir string) (string, error) {
 			return
 		}
 		if tmp != nil {
-			tmp.Close()
-			os.Remove(tmp.Name())
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
 		}
 	}()
 	tr := tar.NewReader(gz)
@@ -110,8 +110,8 @@ func unpack(dir string, src io.Reader) (*os.File, error) {
 		return nil, err
 	}
 	if err := fillData(file, src); err != nil {
-		file.Close()
-		os.Remove(file.Name())
+		_ = file.Close()
+		_ = os.Remove(file.Name())
 		return nil, err
 	}
 	return file, nil
