@@ -401,8 +401,8 @@ A settled encounter, whose units are all `done` or `canceled`, is left alone:
 settled, no lanes spawned`. That is not a failure. Run it over a repo with
 finished plans and nothing wakes.
 
-An interrupted sweep prints `interrupted: lanes still working, run dungeon next
---all again` and exits 2. The line is the tool's own wording. Nothing is
+An interrupted sweep exits 2 and prints the tool's own wording:
+`interrupted: lanes still working, run dm plan next --all again`. Nothing is
 claimed: the unit stays `working`, because a gate cut short was never judged.
 Run the sweep again.
 
