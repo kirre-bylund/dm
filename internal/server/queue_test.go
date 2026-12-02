@@ -82,6 +82,53 @@ func queueServer(t *testing.T, name string) (*server, string, string) {
 	return s, a, b
 }
 
+// startWatcher starts a pane watcher and stops every watcher before the test's
+// temp dir is removed. Without it a loop can write the session state after
+// RemoveAll has started, leaving sessions/<name> non-empty.
+func startWatcher(t *testing.T, s *server, id string) {
+	t.Helper()
+	s.watchPane(id)
+	t.Cleanup(func() { stopPaneWatchers(t, s) })
+}
+
+// stopPaneWatchers removes every pane conn and waits for its watcher loop to
+// end. Closing the conn alone is not enough: redialPane would dial the fake
+// socket again while the fixture's listener is still up. Dropping the pane
+// from the map first makes the ownership check stand the watcher down.
+func stopPaneWatchers(t *testing.T, s *server) {
+	t.Helper()
+	s.mu.Lock()
+	conns := make([]net.Conn, 0, len(s.panes))
+	for id, pc := range s.panes {
+		if pc != nil && pc.c != nil {
+			conns = append(conns, pc.c)
+		}
+		delete(s.panes, id)
+	}
+	s.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		s.mu.Lock()
+		live := 0
+		for _, ws := range s.paneWatch {
+			if ws.watching {
+				live++
+			}
+		}
+		s.mu.Unlock()
+		if live == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d pane watchers did not stop", live)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // stalledClient registers a client whose socket nobody reads and returns the
 // end of the pipe the test can read later.
 func stalledClient(t *testing.T, s *server) (*client, net.Conn) {

@@ -159,7 +159,7 @@ func realPaneServer(t *testing.T, name string, cols, rows int) (*server, string)
 	if err := srv.ensurePane(pid); err != nil {
 		t.Fatalf("adopt the real pane: %v", err)
 	}
-	srv.watchPane(pid)
+	startWatcher(t, srv, pid)
 	id = pid
 	return srv, pid
 }

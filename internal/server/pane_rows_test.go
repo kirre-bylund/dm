@@ -32,7 +32,7 @@ func newRowsFixture(t *testing.T, name string) *rowsFixture {
 	s.panes[id] = &paneConn{id: id, c: srv, st: wire.Status{State: "unknown"}}
 	csrv, cli := net.Pipe()
 	s.clients[newClient(csrv)] = true
-	s.watchPane(id)
+	startWatcher(t, s, id)
 	t.Cleanup(func() { _ = csrv.Close(); _ = cli.Close() })
 	f := &rowsFixture{s: s, id: id, pane: pane, snaps: make(chan wire.Snapshot, 128)}
 	// The client would rather drop a frame the test is not reading than stall

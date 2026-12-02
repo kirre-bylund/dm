@@ -12,6 +12,9 @@ func railServer(st *session.State) *server {
 		st: st, panes: map[string]*paneConn{},
 		clients: map[*client]bool{}, cols: st.Cols, rows: st.Rows,
 		detect: detectGit,
+		// A watcher can see a last-pane exit in a background goroutine. The
+		// production server exits the process there; a test must not.
+		exit: func(int) {},
 	}
 }
 

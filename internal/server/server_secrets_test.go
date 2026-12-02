@@ -1363,7 +1363,7 @@ func TestPaneSurvivesATornFrameAndIsReadopted(t *testing.T) {
 	if err := s.adoptPane(id, c); err != nil {
 		t.Fatalf("adoptPane: %v", err)
 	}
-	s.watchPane(id)
+	startWatcher(t, s, id)
 	s.mu.Lock()
 	pc := s.panes[id]
 	pc.sendTimeout = 200 * time.Millisecond
@@ -1537,7 +1537,7 @@ func TestWatcherWedgesAfterThreeFailedRedials(t *testing.T) {
 	if err := s.adoptPane(id, c); err != nil {
 		t.Fatalf("adoptPane: %v", err)
 	}
-	s.watchPane(id)
+	startWatcher(t, s, id)
 
 	// The wedge signal lands once, the pane stays registered and in the
 	// layout, and the watcher stops dialing.
@@ -1610,7 +1610,7 @@ func TestWedgeRearmsOnASecretAction(t *testing.T) {
 	if err := s.adoptPane(id, c); err != nil {
 		t.Fatalf("adoptPane: %v", err)
 	}
-	s.watchPane(id)
+	startWatcher(t, s, id)
 	if n := wedgeWait(t, s, id, 1); n != 1 {
 		t.Fatalf("wedge entries = %d, want 1", n)
 	}
@@ -1722,8 +1722,8 @@ func TestWatchPaneDedupesOnTheWatchingFlag(t *testing.T) {
 	if err := s.adoptPane(id, c); err != nil {
 		t.Fatalf("adoptPane: %v", err)
 	}
-	s.watchPane(id)
-	s.watchPane(id) // the second caller must dedupe, not stack
+	startWatcher(t, s, id)
+	startWatcher(t, s, id) // the second caller must dedupe, not stack
 
 	if n := wedgeWait(t, s, id, 1); n != 1 {
 		t.Fatalf("wedge entries = %d, want exactly 1", n)
