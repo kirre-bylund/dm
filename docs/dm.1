@@ -532,6 +532,48 @@ apply a .dm-secrets.kdl mapping: register its secrets, ingest its files, redact 
 .br
 Example: \fBdm secret sync\fP
 .TP
+\fBdm plan init [--dir path] [--encounter name] [--base branch] [--force]\fP
+write a starter .dungeon/plan.yaml and a .dungeon/.gitignore that keeps the run out of git
+.TP
+\fBdm plan check [--json] [--plan path] [path]\fP
+validate a plan: exit 0 clean, 1 findings, 2 unreadable
+.TP
+\fBdm plan status [--json] [--plan path] [--state path]\fP
+who is working, who is not, and which pane they are in
+.TP
+\fBdm plan set unit|minion <id> <status> [--note text]\fP
+record a change to a unit or a minion
+.TP
+\fBdm plan edit unit|minion <id> [--goal text] [--accept cmd] [--paths-add glob]...\fP
+change the plan without hand-editing yaml, printing the diff
+.TP
+\fBdm plan view [--once] [--interval 2s] [--plan path] [--state path]\fP
+the live table: j/k move, g/G ends, d detail, space actions
+.TP
+\fBdm plan fleet [--once] [--json] [--interval 2s]\fP
+every encounter in one pane, with the selected lane's live output
+.TP
+\fBdm plan attach <unit> <path>\fP
+keep a file with a unit: a brief, a report, a handoff note
+.TP
+\fBdm plan link <unit> <url> | --clear\fP
+pin a pull request, a review or any link to a unit
+.TP
+\fBdm plan up [--all [--only name]] [--no-dispatch] [--split right|down|left|up]\fP
+spawn a workspace, a tab per role and a pane per minion
+.TP
+\fBdm plan next [--all [--only name]] [--timeout 30m] [--dry-run] [--force]\fP
+settle the lanes that stopped and dispatch the units whose deps landed
+.TP
+\fBdm plan land [--all [--only name] [--branch name]] [--no-gate] [--force]\fP
+merge the done units into the encounter's integration branch and run their accept
+.TP
+\fBdm plan down [--force] [--plan path] [--state path]\fP
+close the lanes and the encounter tab
+.TP
+\fBdm plan clear [--plan path] [--remove] [--remove-worktrees] [--dry-run]\fP
+delete the plan of every encounter whose units are all done or canceled
+.TP
 \fBdm config [--json]\fP
 report whether the config file parses, or print the whole error
 .br
