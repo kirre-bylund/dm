@@ -151,69 +151,105 @@ func (h *harness) answerDSR(s seq) {
 
 func (h *harness) answerWinop(s seq) {
 	switch firstParam(s.params, 0) {
-	case 1:
-		h.st.iconified = false
-	case 2:
-		h.st.iconified = true
+	case 1, 2:
+		h.st.iconified = firstParam(s.params, 0) == 2
 	case 3:
 		h.st.winX = paramAt(s.params, 1, 0)
 		h.st.winY = paramAt(s.params, 2, 0)
 	case 4:
-		height := paramAt(s.params, 1, -1)
-		width := paramAt(s.params, 2, -1)
-		rows, cols := h.rows(), h.cols()
-		if height == 0 {
-			rows = displayRows
-		} else if height > 0 {
-			rows = height / cellHeight
-		}
-		if width == 0 {
-			cols = displayCols
-		} else if width > 0 {
-			cols = width / cellWidth
-		}
-		h.st.saved = false
-		h.resize(rows, cols)
+		h.winopPixels(s)
 	case 8:
-		rows := paramAt(s.params, 1, -1)
-		cols := paramAt(s.params, 2, -1)
-		if rows == 0 {
-			rows = displayRows
-		}
-		if cols == 0 {
-			cols = displayCols
-		}
-		if rows < 0 {
-			rows = h.rows()
-		}
-		if cols < 0 {
-			cols = h.cols()
-		}
-		h.st.saved = false
-		h.resize(rows, cols)
+		h.winopChars(s)
 	case 9, 10:
-		mode := paramAt(s.params, 1, 0)
-		if mode == 0 {
-			if h.st.saved {
-				h.resize(h.st.savedRows, h.st.savedCols)
-				h.st.saved = false
-			}
-			break
+		h.winopSave(s)
+	case 11, 13, 14, 15, 16, 18, 19:
+		h.winopReport(s)
+	case 20, 21:
+		h.winopTitle(s)
+	case 22:
+		h.winopPushTitle(s)
+	case 23:
+		h.winopPopTitle(s)
+	default:
+		if code := firstParam(s.params, 0); code >= 24 {
+			h.resize(code, h.cols())
 		}
-		if !h.st.saved {
-			h.st.savedRows, h.st.savedCols = h.rows(), h.cols()
-			h.st.saved = true
+	}
+}
+
+// winopPixels resizes the pty from a pixel size, the way XTWINOPS 4 does: a
+// zero dimension takes the whole display, a negative one leaves the size as it
+// is.
+func (h *harness) winopPixels(s seq) {
+	height := paramAt(s.params, 1, -1)
+	width := paramAt(s.params, 2, -1)
+	rows, cols := h.rows(), h.cols()
+	if height == 0 {
+		rows = displayRows
+	} else if height > 0 {
+		rows = height / cellHeight
+	}
+	if width == 0 {
+		cols = displayCols
+	} else if width > 0 {
+		cols = width / cellWidth
+	}
+	h.st.saved = false
+	h.resize(rows, cols)
+}
+
+// winopChars resizes the pty from a cell size, the way XTWINOPS 8 does: a zero
+// dimension takes the whole display, a negative one leaves the size as it is.
+func (h *harness) winopChars(s seq) {
+	rows := paramAt(s.params, 1, -1)
+	cols := paramAt(s.params, 2, -1)
+	if rows == 0 {
+		rows = displayRows
+	}
+	if cols == 0 {
+		cols = displayCols
+	}
+	if rows < 0 {
+		rows = h.rows()
+	}
+	if cols < 0 {
+		cols = h.cols()
+	}
+	h.st.saved = false
+	h.resize(rows, cols)
+}
+
+// winopSave is XTWINOPS 9 and 10: maximise to the display in one direction or
+// both, remembering the size to go back to, and restore it when the mode is 0.
+func (h *harness) winopSave(s seq) {
+	mode := paramAt(s.params, 1, 0)
+	if mode == 0 {
+		if h.st.saved {
+			h.resize(h.st.savedRows, h.st.savedCols)
+			h.st.saved = false
 		}
-		rows, cols := h.rows(), h.cols()
-		switch mode {
-		case 2: // vertical
-			rows = displayRows
-		case 3: // horizontal
-			cols = displayCols
-		default: // both
-			rows, cols = displayRows, displayCols
-		}
-		h.resize(rows, cols)
+		return
+	}
+	if !h.st.saved {
+		h.st.savedRows, h.st.savedCols = h.rows(), h.cols()
+		h.st.saved = true
+	}
+	rows, cols := h.rows(), h.cols()
+	switch mode {
+	case 2: // vertical
+		rows = displayRows
+	case 3: // horizontal
+		cols = displayCols
+	default: // both
+		rows, cols = displayRows, displayCols
+	}
+	h.resize(rows, cols)
+}
+
+// winopReport answers the queries: the window state, its position, the text
+// area, the screen and the cell size, in pixels and in cells.
+func (h *harness) winopReport(s seq) {
+	switch firstParam(s.params, 0) {
 	case 11:
 		if h.st.iconified {
 			h.reply("\x1b[2t", "window state")
@@ -232,63 +268,74 @@ func (h *harness) answerWinop(s seq) {
 		h.reply(fmt.Sprintf("\x1b[8;%d;%dt", h.rows(), h.cols()), "text area chars")
 	case 19:
 		h.reply(fmt.Sprintf("\x1b[9;%d;%dt", displayRows, displayCols), "screen size chars")
-	case 20:
+	}
+}
+
+// winopTitle answers the title queries: the icon label and the window title.
+func (h *harness) winopTitle(s seq) {
+	if firstParam(s.params, 0) == 20 {
 		h.reply("\x1b]L"+h.st.iconTitle+"\x1b\\", "icon label")
-	case 21:
-		h.reply("\x1b]l"+h.st.windowTitle+"\x1b\\", "window title")
-	case 22:
-		switch paramAt(s.params, 1, 0) {
-		case 1:
-			h.st.titleStack = append(h.st.titleStack, titlePair{icon: h.st.iconTitle})
-		case 2:
-			h.st.titleStack = append(h.st.titleStack, titlePair{window: h.st.windowTitle})
-		default:
-			h.st.titleStack = append(h.st.titleStack, titlePair{icon: h.st.iconTitle, window: h.st.windowTitle})
+		return
+	}
+	h.reply("\x1b]l"+h.st.windowTitle+"\x1b\\", "window title")
+}
+
+// winopPushTitle pushes the titles onto the stack, as XTWINOPS 22 does. A push
+// of one kind stores only that title, and a combined push stores both.
+func (h *harness) winopPushTitle(s seq) {
+	switch paramAt(s.params, 1, 0) {
+	case 1:
+		h.st.titleStack = append(h.st.titleStack, titlePair{icon: h.st.iconTitle})
+	case 2:
+		h.st.titleStack = append(h.st.titleStack, titlePair{window: h.st.windowTitle})
+	default:
+		h.st.titleStack = append(h.st.titleStack, titlePair{icon: h.st.iconTitle, window: h.st.windowTitle})
+	}
+}
+
+// winopPopTitle pops the stack and restores the titles it held. xterm fills a
+// missing title from the next entry down.
+func (h *harness) winopPopTitle(s seq) {
+	n := len(h.st.titleStack)
+	if n == 0 {
+		return
+	}
+	pair := h.st.titleStack[n-1]
+	h.st.titleStack = h.st.titleStack[:n-1]
+	if pair.icon == "" {
+		pair.icon = h.lastTitle(func(p titlePair) string { return p.icon })
+	}
+	if pair.window == "" {
+		pair.window = h.lastTitle(func(p titlePair) string { return p.window })
+	}
+	switch paramAt(s.params, 1, 0) {
+	case 1:
+		if pair.icon != "" {
+			h.st.iconTitle = pair.icon
 		}
-	case 23:
-		if n := len(h.st.titleStack); n > 0 {
-			pair := h.st.titleStack[n-1]
-			h.st.titleStack = h.st.titleStack[:n-1]
-			// xterm fills a missing title from the next entry down.
-			if pair.icon == "" {
-				for i := len(h.st.titleStack) - 1; i >= 0; i-- {
-					if h.st.titleStack[i].icon != "" {
-						pair.icon = h.st.titleStack[i].icon
-						break
-					}
-				}
-			}
-			if pair.window == "" {
-				for i := len(h.st.titleStack) - 1; i >= 0; i-- {
-					if h.st.titleStack[i].window != "" {
-						pair.window = h.st.titleStack[i].window
-						break
-					}
-				}
-			}
-			switch paramAt(s.params, 1, 0) {
-			case 1:
-				if pair.icon != "" {
-					h.st.iconTitle = pair.icon
-				}
-			case 2:
-				if pair.window != "" {
-					h.st.windowTitle = pair.window
-				}
-			default:
-				if pair.icon != "" {
-					h.st.iconTitle = pair.icon
-				}
-				if pair.window != "" {
-					h.st.windowTitle = pair.window
-				}
-			}
+	case 2:
+		if pair.window != "" {
+			h.st.windowTitle = pair.window
 		}
 	default:
-		if code := firstParam(s.params, 0); code >= 24 {
-			h.resize(code, h.cols())
+		if pair.icon != "" {
+			h.st.iconTitle = pair.icon
+		}
+		if pair.window != "" {
+			h.st.windowTitle = pair.window
 		}
 	}
+}
+
+// lastTitle is the newest title of one kind on the stack, "" when the stack
+// holds none.
+func (h *harness) lastTitle(of func(titlePair) string) string {
+	for i := len(h.st.titleStack) - 1; i >= 0; i-- {
+		if t := of(h.st.titleStack[i]); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 func (h *harness) answerDECRQCRA(s seq) {
@@ -337,6 +384,25 @@ func (h *harness) handleOSC(body string) {
 		return
 	}
 	switch fields[0] {
+	case "0", "1", "2":
+		h.oscTitle(fields)
+	case "4", "5":
+		h.oscIndexedColor(fields)
+	case "10", "11", "12":
+		h.oscDynamicColor(fields)
+	case "104", "105":
+		h.oscResetColors(fields)
+	case "110", "111", "112":
+		h.oscResetDynamic(fields[0])
+	case "52":
+		h.oscSelection(fields)
+	}
+}
+
+// oscTitle sets the titles: OSC 0 sets both, OSC 1 the icon title and OSC 2 the
+// window title.
+func (h *harness) oscTitle(fields []string) {
+	switch fields[0] {
 	case "0":
 		t := strings.Join(fields[1:], ";")
 		h.st.iconTitle, h.st.windowTitle = t, t
@@ -344,85 +410,108 @@ func (h *harness) handleOSC(body string) {
 		h.st.iconTitle = strings.Join(fields[1:], ";")
 	case "2":
 		h.st.windowTitle = strings.Join(fields[1:], ";")
-	case "4", "5":
-		for i := 1; i+1 < len(fields); i += 2 {
-			idx, err := strconv.Atoi(fields[i])
-			if err != nil {
-				continue
-			}
-			// OSC 5 addresses the special colours, which live at 256+n.
-			key := idx
-			if fields[0] == "5" {
-				key += 256
-			}
-			val := fields[i+1]
-			if val == "?" {
-				c := h.st.indexedColor(key)
-				h.reply(fmt.Sprintf("\x1b]%s;%d;%s\x1b\\", fields[0], idx, formatColor(c)), "OSC "+fields[0])
-			} else if c, ok := parseColor(val); ok {
-				h.st.indexed[key] = c
-			}
+	}
+}
+
+// oscIndexedColor answers and records OSC 4 and OSC 5: the palette and the
+// special colours, in index/value pairs. A value of "?" asks for the colour in
+// force instead of setting one.
+func (h *harness) oscIndexedColor(fields []string) {
+	for i := 1; i+1 < len(fields); i += 2 {
+		idx, err := strconv.Atoi(fields[i])
+		if err != nil {
+			continue
 		}
-	case "10", "11", "12":
-		base, _ := strconv.Atoi(fields[0])
-		for i := 1; i < len(fields); i++ {
-			num := base + i - 1
-			val := fields[i]
-			if val == "?" {
-				c := h.st.dynamicColor(num)
-				h.reply(fmt.Sprintf("\x1b]%d;%s\x1b\\", num, formatColor(c)), "OSC dynamic")
-			} else if c, ok := parseColor(val); ok {
-				h.st.setDynamic(num, c)
-			}
+		// OSC 5 addresses the special colours, which live at 256+n.
+		key := idx
+		if fields[0] == "5" {
+			key += 256
 		}
-	case "104", "105":
-		// OSC 104 resets the ANSI palette, OSC 105 the special colours.
-		// With no arguments each resets its whole range. A special colour
-		// number n is stored at index 256+n, the offset esctest2 uses.
-		hasArgs := false
-		for _, f := range fields[1:] {
-			if f != "" {
-				hasArgs = true
-				break
-			}
+		val := fields[i+1]
+		if val == "?" {
+			c := h.st.indexedColor(key)
+			h.reply(fmt.Sprintf("\x1b]%s;%d;%s\x1b\\", fields[0], idx, formatColor(c)), "OSC "+fields[0])
+		} else if c, ok := parseColor(val); ok {
+			h.st.indexed[key] = c
 		}
-		if !hasArgs {
-			if fields[0] == "104" {
-				h.st.indexed = map[int]rgb{}
-			} else {
-				for idx := range h.st.indexed {
-					if idx >= 256 {
-						delete(h.st.indexed, idx)
-					}
-				}
-			}
+	}
+}
+
+// oscDynamicColor answers and records OSC 10, 11 and 12: the foreground, the
+// background and the cursor colour, each a numbered pair from its base.
+func (h *harness) oscDynamicColor(fields []string) {
+	base, _ := strconv.Atoi(fields[0])
+	for i := 1; i < len(fields); i++ {
+		num := base + i - 1
+		val := fields[i]
+		if val == "?" {
+			c := h.st.dynamicColor(num)
+			h.reply(fmt.Sprintf("\x1b]%d;%s\x1b\\", num, formatColor(c)), "OSC dynamic")
+		} else if c, ok := parseColor(val); ok {
+			h.st.setDynamic(num, c)
+		}
+	}
+}
+
+// oscResetColors resets colours, as OSC 104 and 105 do. With no arguments each
+// resets its whole range: 104 the ANSI palette, 105 the special colours. A
+// special colour number n is stored at index 256+n, the offset esctest2 uses.
+func (h *harness) oscResetColors(fields []string) {
+	hasArgs := false
+	for _, f := range fields[1:] {
+		if f != "" {
+			hasArgs = true
 			break
 		}
-		for _, f := range fields[1:] {
-			idx, err := strconv.Atoi(f)
-			if err != nil {
-				continue
+	}
+	if !hasArgs {
+		if fields[0] == "104" {
+			h.st.indexed = map[int]rgb{}
+		} else {
+			for idx := range h.st.indexed {
+				if idx >= 256 {
+					delete(h.st.indexed, idx)
+				}
 			}
-			if fields[0] == "105" {
-				idx += 256
-			}
-			delete(h.st.indexed, idx)
 		}
+		return
+	}
+	for _, f := range fields[1:] {
+		idx, err := strconv.Atoi(f)
+		if err != nil {
+			continue
+		}
+		if fields[0] == "105" {
+			idx += 256
+		}
+		delete(h.st.indexed, idx)
+	}
+}
+
+// oscResetDynamic returns one dynamic colour to its default: OSC 110 the
+// foreground, 111 the background and 112 the cursor.
+func (h *harness) oscResetDynamic(num string) {
+	switch num {
 	case "110":
 		h.st.fg = defaultFG
 	case "111":
 		h.st.bg = defaultBG
 	case "112":
 		h.st.cursor = defaultCursor
-	case "52":
-		if len(fields) >= 3 {
-			if fields[2] == "?" {
-				h.reply("\x1b]52;s0;"+h.st.selection+"\x1b\\", "OSC 52")
-			} else {
-				h.st.selection = fields[2]
-			}
-		}
 	}
+}
+
+// oscSelection answers and records OSC 52: the clipboard, read with a "?" in the
+// second field and set from the third.
+func (h *harness) oscSelection(fields []string) {
+	if len(fields) < 3 {
+		return
+	}
+	if fields[2] == "?" {
+		h.reply("\x1b]52;s0;"+h.st.selection+"\x1b\\", "OSC 52")
+		return
+	}
+	h.st.selection = fields[2]
 }
 
 func (st *state) indexedColor(idx int) rgb {
