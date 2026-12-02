@@ -42,13 +42,61 @@ func (g *Grid) Rewrap(cols, rows int) bool {
 	g.lost("reflow")
 	old := g.cursor
 
-	// Collect the logical lines: runs of rows joined by autowrap, each with
-	// its trailing blank cells trimmed. While collecting, record the line that
-	// holds the cursor and the number of clusters that precede the cursor in
-	// it. A wrap-pending cursor sits after the line's last cluster, and so does
-	// a cursor parked in trimmed blanks: both take the line's length.
-	lines := [][]Cell{nil}
-	curLine, curOff := 0, 0
+	lines, curLine, curOff := g.logicalLines(old)
+
+	// Blank rows below the last line with content are blank space, not empty
+	// lines: they fold into the padding the new shape adds at the bottom,
+	// instead of claiming rows that push real content off the top.
+	lastContent := lastPaintedLine(lines)
+	cur := rewrapCursor{line: curLine, offset: curOff, free: curLine > lastContent}
+	lines = lines[:lastContent+1]
+
+	out, flags, at := rewrapRows(lines, cols, cur)
+
+	// Fit the wrapped rows into the viewport. Too many: rows leave at the top,
+	// and the first kept row keeps its continuation mark, so a line cut in
+	// half still reads as one line. Too few: blank rows fill the bottom.
+	curX, curY, curWrap := at.x, at.y, at.wrap
+	drop := len(out) - rows
+	if drop > 0 {
+		out, flags = out[drop:], flags[drop:]
+		curY -= drop
+		g.scrolls += drop
+	}
+	for len(out) < rows {
+		out = append(out, newLine(cols, DefaultStyle()))
+		flags = append(flags, false)
+	}
+	if curY < 0 {
+		curY = 0
+	}
+	if curY > rows-1 {
+		curY = rows - 1
+	}
+	if cur.free || !at.placed {
+		curX, curY, curWrap = min(old.X, cols-1), min(old.Y, rows-1), false
+	} else if curX > cols-1 {
+		curX = cols - 1
+	}
+
+	g.cols, g.rows = cols, rows
+	g.lines = out
+	g.wrapped = flags
+	g.cursor = Cursor{X: curX, Y: curY, Visible: old.Visible, WrapNext: curWrap}
+	g.tabs = defaultTabs(cols)
+	g.resetScrollRegion()
+	g.modes.ColumnMode = cols > 80
+	return true
+}
+
+// logicalLines collects the screen's logical lines: runs of rows joined by
+// autowrap, each with its trailing blank cells trimmed. While collecting it
+// records the line that holds the cursor and the number of clusters that
+// precede the cursor in it. A wrap-pending cursor sits after the line's last
+// cluster, and so does a cursor parked in trimmed blanks: both take the line's
+// length.
+func (g *Grid) logicalLines(cur Cursor) (lines [][]Cell, curLine, curOff int) {
+	lines = [][]Cell{nil}
 	for y := 0; y < g.rows; y++ {
 		row := g.lines[y]
 		// The slot a wide cell skipped at this width is a hole, not content:
@@ -60,8 +108,8 @@ func (g *Grid) Rewrap(cols, rows int) bool {
 			g.lines[y+1][0].IsWide()
 		line := lines[len(lines)-1]
 		base := len(line)
-		if y == old.Y {
-			cx := old.X
+		if y == cur.Y {
+			cx := cur.X
 			if cx > 0 && row[cx].IsContinuation() {
 				cx--
 			}
@@ -95,39 +143,59 @@ func (g *Grid) Rewrap(cols, rows int) bool {
 		// The row ends the line: trim its tail and open the next line.
 		trimLine(&line)
 		lines[len(lines)-1] = line
-		if y == old.Y {
-			if curOff > len(line) || old.WrapNext {
+		if y == cur.Y {
+			if curOff > len(line) || cur.WrapNext {
 				curOff = len(line)
 			}
 		}
 		lines = append(lines, nil)
 	}
-	lines = lines[:len(lines)-1]
+	return lines[:len(lines)-1], curLine, curOff
+}
 
-	// Blank rows below the last line with content are blank space, not empty
-	// lines: they fold into the padding the new shape adds at the bottom,
-	// instead of claiming rows that push real content off the top.
-	lastContent := -1
+// lastPaintedLine is the index of the last logical line that carries content,
+// -1 when the whole screen is blank.
+func lastPaintedLine(lines [][]Cell) int {
+	last := -1
 	for i, line := range lines {
 		if len(line) > 0 {
-			lastContent = i
+			last = i
 		}
 	}
-	curFree := curLine > lastContent
-	lines = lines[:lastContent+1]
+	return last
+}
 
-	// Wrap each logical line again at the new width, packing clusters the way
-	// place() does: a wide cluster that does not fit in the row's last column
-	// moves to the next row and leaves that column blank. A logical line
-	// always starts on a fresh row that is not marked as a continuation; a row
-	// an overflow opens is. While wrapping the cursor's line, record the cell
-	// the cursor's offset lands on.
-	out := make([][]Cell, 0, g.rows+8)
-	flags := make([]bool, 0, g.rows+8)
+// rewrapCursor is where the cursor sits in the collected logical lines: the
+// line that holds it, the clusters before it, and whether that line is blank
+// space below the last painted line.
+type rewrapCursor struct {
+	line   int
+	offset int
+	free   bool
+}
+
+// rewrapPlacement is the cell the cursor lands on after the wrap. placed is
+// false when the cursor's line left nothing to land on, and wrap records that
+// a row the line filled exactly parked it on the last column.
+type rewrapPlacement struct {
+	x, y   int
+	wrap   bool
+	placed bool
+}
+
+// rewrapRows wraps each logical line again at the new width, packing clusters
+// the way place() does: a wide cluster that does not fit in the row's last
+// column moves to the next row and leaves that column blank. A logical line
+// always starts on a fresh row that is not marked as a continuation; a row an
+// overflow opens is. While wrapping the cursor's line it records the cell the
+// cursor's offset lands on.
+func rewrapRows(lines [][]Cell, cols int, cur rewrapCursor) ([][]Cell, []bool, rewrapPlacement) {
+	out := make([][]Cell, 0, len(lines)+8)
+	flags := make([]bool, 0, len(lines)+8)
 	var row []Cell
 	rowOpen, rowWrapped := false, false
 	x, y := 0, 0
-	curX, curY, curWrap := -1, -1, false
+	at := rewrapPlacement{x: -1, y: -1}
 	closeRow := func() {
 		padded := newLine(cols, DefaultStyle())
 		copy(padded, row)
@@ -148,11 +216,11 @@ func (g *Grid) Rewrap(cols, rows int) bool {
 				// row the line filled exactly parks it on the last column
 				// with the wrap pending, the way place() leaves it; anywhere
 				// else the pending state belonged to the old shape.
-				if i == curLine && !curFree && curX < 0 {
+				if i == cur.line && !cur.free && !at.placed {
 					if x >= cols {
-						curX, curY, curWrap = cols-1, y, true
+						at = rewrapPlacement{x: cols - 1, y: y, wrap: true, placed: true}
 					} else {
-						curX, curY, curWrap = x, y, false
+						at = rewrapPlacement{x: x, y: y, placed: true}
 					}
 				}
 				break
@@ -163,8 +231,8 @@ func (g *Grid) Rewrap(cols, rows int) bool {
 				closeRow()
 				rowOpen, rowWrapped = true, true
 			}
-			if i == curLine && !curFree && j == curOff && curX < 0 {
-				curX, curY, curWrap = x, y, false
+			if i == cur.line && !cur.free && j == cur.offset && !at.placed {
+				at = rewrapPlacement{x: x, y: y, placed: true}
 			}
 			row = append(row, c)
 			if c.IsWide() {
@@ -176,40 +244,7 @@ func (g *Grid) Rewrap(cols, rows int) bool {
 	if rowOpen {
 		closeRow()
 	}
-
-	// Fit the wrapped rows into the viewport. Too many: rows leave at the top,
-	// and the first kept row keeps its continuation mark, so a line cut in
-	// half still reads as one line. Too few: blank rows fill the bottom.
-	drop := len(out) - rows
-	if drop > 0 {
-		out, flags = out[drop:], flags[drop:]
-		curY -= drop
-		g.scrolls += drop
-	}
-	for len(out) < rows {
-		out = append(out, newLine(cols, DefaultStyle()))
-		flags = append(flags, false)
-	}
-	if curY < 0 {
-		curY = 0
-	}
-	if curY > rows-1 {
-		curY = rows - 1
-	}
-	if curFree || curX < 0 {
-		curX, curY, curWrap = min(old.X, cols-1), min(old.Y, rows-1), false
-	} else if curX > cols-1 {
-		curX = cols - 1
-	}
-
-	g.cols, g.rows = cols, rows
-	g.lines = out
-	g.wrapped = flags
-	g.cursor = Cursor{X: curX, Y: curY, Visible: old.Visible, WrapNext: curWrap}
-	g.tabs = defaultTabs(cols)
-	g.resetScrollRegion()
-	g.modes.ColumnMode = cols > 80
-	return true
+	return out, flags, at
 }
 
 // paintsRow reports whether a row holds anything a reader would see: a glyph, a

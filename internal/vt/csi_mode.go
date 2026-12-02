@@ -119,20 +119,15 @@ func (t *Term) setPrivateMode(n int, on bool) {
 	case decSCNM:
 		m.ReverseVideo = on
 	case decOM:
-		if m.Origin != on {
-			m.Origin = on
-			g.SetModes(m)
-			t.originHome(on)
-			return
-		}
+		t.setOriginMode(on)
 		return
 	case decAWM:
 		m.Wrap = on
 		if !on {
 			g.SetWrapNext(false)
 		}
-	case decX10Mouse:
-		t.setMouse(MouseX10, on)
+	case decX10Mouse, decMouseButton, decMouseMotion, decMouseMany:
+		t.setMouseMode(n, on)
 		return
 	case decDECTCEM:
 		g.SetCursorVisible(on)
@@ -145,36 +140,13 @@ func (t *Term) setPrivateMode(n int, on bool) {
 		m.ReverseWrap = on
 	case decReverseWrap2:
 		m.ReverseWrapExtended = on
-	case decALT47:
-		if on {
-			g.EnterAltScreen(false)
-		} else {
-			g.ExitAltScreen(false)
-		}
-		return
 	case decDECNKM:
 		m.ApplicationKeypad = on
 	case decDECLRMM:
-		m.LeftRightMargin = on
-		if !on {
-			// DECSLRM is disabled when DECLRMM is reset, so the left and
-			// right margins return to the screen edges.
-			cols, _ := g.Size()
-			r := g.ScrollRegion()
-			r.Left, r.Right = 0, cols-1
-			g.SetScrollRegion(r)
-		}
+		t.setLeftRightMargin(on)
+		return
 	case decDECNCSM:
 		m.NoClearOnColumnMode = on
-	case decMouseButton:
-		t.setMouse(MouseButton, on)
-		return
-	case decMouseMotion:
-		t.setMouse(MouseMotion, on)
-		return
-	case decMouseMany:
-		t.setMouse(MouseMany, on)
-		return
 	case decFocus:
 		m.FocusReporting = on
 	case decMouseSGR:
@@ -185,28 +157,8 @@ func (t *Term) setPrivateMode(n int, on bool) {
 		}
 	case decMouseUTF8, decMouseUrxvt:
 		// No separate encoding state: dm's client encodes mouse input itself.
-	case decSaveCursor:
-		if on {
-			g.SaveCursor(t.style, t.protection)
-		} else {
-			t.style, t.protection = g.RestoreCursor()
-		}
-		return
-	case decALT1047:
-		if on {
-			g.EnterAltScreen(false)
-		} else {
-			g.ExitAltScreen(true)
-		}
-		return
-	case decALT1049:
-		if on {
-			g.SaveCursor(t.style, t.protection)
-			g.EnterAltScreen(true)
-		} else {
-			g.ExitAltScreen(true)
-			t.style, t.protection = g.RestoreCursor()
-		}
+	case decSaveCursor, decALT47, decALT1047, decALT1049:
+		t.setScreenMode(n, on)
 		return
 	case decBracketedPaste:
 		m.BracketedPaste = on
@@ -216,6 +168,82 @@ func (t *Term) setPrivateMode(n int, on bool) {
 		return
 	}
 	g.SetModes(m)
+}
+
+// setOriginMode applies DECOM and homes the cursor for it, as DECOM does. Cursor
+// addressing relative to the margins is the cursor family's job.
+func (t *Term) setOriginMode(on bool) {
+	g := t.grid
+	m := g.Modes()
+	if m.Origin == on {
+		return
+	}
+	m.Origin = on
+	g.SetModes(m)
+	t.originHome(on)
+}
+
+// setLeftRightMargin applies DECLRMM. A reset also returns the left and right
+// margins to the screen edges, because DECSLRM is disabled with it.
+func (t *Term) setLeftRightMargin(on bool) {
+	g := t.grid
+	m := g.Modes()
+	m.LeftRightMargin = on
+	if !on {
+		cols, _ := g.Size()
+		r := g.ScrollRegion()
+		r.Left, r.Right = 0, cols-1
+		g.SetScrollRegion(r)
+	}
+	g.SetModes(m)
+}
+
+// setMouseMode turns on the mouse tracking mode one DECSET parameter names.
+func (t *Term) setMouseMode(n int, on bool) {
+	switch n {
+	case decX10Mouse:
+		t.setMouse(MouseX10, on)
+	case decMouseButton:
+		t.setMouse(MouseButton, on)
+	case decMouseMotion:
+		t.setMouse(MouseMotion, on)
+	case decMouseMany:
+		t.setMouse(MouseMany, on)
+	}
+}
+
+// setScreenMode applies the modes that carry a saved cursor or switch screens:
+// DECSC, DECSET 47, 1047 and 1049.
+func (t *Term) setScreenMode(n int, on bool) {
+	g := t.grid
+	switch n {
+	case decSaveCursor:
+		if on {
+			g.SaveCursor(t.style, t.protection)
+		} else {
+			t.style, t.protection = g.RestoreCursor()
+		}
+	case decALT47:
+		if on {
+			g.EnterAltScreen(false)
+		} else {
+			g.ExitAltScreen(false)
+		}
+	case decALT1047:
+		if on {
+			g.EnterAltScreen(false)
+		} else {
+			g.ExitAltScreen(true)
+		}
+	case decALT1049:
+		if on {
+			g.SaveCursor(t.style, t.protection)
+			g.EnterAltScreen(true)
+		} else {
+			g.ExitAltScreen(true)
+			t.style, t.protection = g.RestoreCursor()
+		}
+	}
 }
 
 // setMouse turns one mouse tracking mode on, or off when it is the current one.
