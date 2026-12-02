@@ -2,6 +2,7 @@ package keymap
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 
@@ -15,14 +16,40 @@ func DefaultKDL() string {
 	return defaultConfigKDL
 }
 
-// LoadDefault returns the built-in default keymap without touching disk. It
-// panics when the built-in text is malformed, which is a programming error.
+// LoadDefault returns the built-in default keymap without touching disk. A
+// malformed built-in text is a programming error no call here can carry, so it
+// is logged and this answers with no keymap; every accessor then reads a nil
+// Config as the built-in default. The loaders that carry an error return it.
 func LoadDefault() *Config {
-	cfg, err := ParseConfig(defaultConfigKDL)
+	cfg, err := builtinDefault()
 	if err != nil {
-		panic("dm: default keymap is malformed: " + err.Error())
+		log.Printf("dm: %v", err)
+		return nil
 	}
 	return cfg
+}
+
+// builtinDefault parses the built-in default text. The error names a malformed
+// built-in keymap, which a loader returns to a caller that can show it.
+func builtinDefault() (*Config, error) {
+	cfg, err := ParseConfig(defaultConfigKDL)
+	if err != nil {
+		return nil, fmt.Errorf("dm: default keymap is malformed: %w", err)
+	}
+	return cfg, nil
+}
+
+// builtinOrErr returns the built-in default keymap for a caller that carries an
+// error, and joins a malformed built-in text beside the caller's own error.
+func builtinOrErr(caller error) (*Config, error) {
+	cfg, err := builtinDefault()
+	if err != nil {
+		if caller == nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w; %v", caller, err)
+	}
+	return cfg, caller
 }
 
 // defaultConfigPath returns the default keymap path. It honours XDG_CONFIG_HOME
@@ -51,7 +78,7 @@ func defaultConfigPath() (string, error) {
 func LoadDefaultPath(write bool) (*Config, error) {
 	path, err := defaultConfigPath()
 	if err != nil {
-		return LoadDefault(), err
+		return builtinOrErr(err)
 	}
 	cfg, err := LoadDefaultFrom(path, write)
 	recordLoadError(path, err)
@@ -91,7 +118,11 @@ func loadKeymap(src string) (*Config, error) {
 	if err := cfg.checkActions(); err != nil {
 		return nil, err
 	}
-	mergeDefaults(cfg)
+	defaults, err := builtinDefault()
+	if err != nil {
+		return nil, err
+	}
+	mergeDefaults(cfg, defaults)
 	return cfg, nil
 }
 
@@ -139,9 +170,12 @@ func LoadDefaultFrom(path string, write bool) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			return LoadDefault(), err
+			return builtinOrErr(err)
 		}
-		cfg := LoadDefault()
+		cfg, derr := builtinOrErr(nil)
+		if derr != nil {
+			return nil, derr
+		}
 		if !write {
 			return cfg, nil
 		}
@@ -164,7 +198,7 @@ func LoadDefaultFrom(path string, write bool) (*Config, error) {
 		}
 		return gcfg, fmt.Errorf("%v; running the last good config from %s", err, path+goodSuffix)
 	}
-	return LoadDefault(), err
+	return builtinOrErr(err)
 }
 
 // LoadPath loads an explicit path. It never writes. A missing file returns the
