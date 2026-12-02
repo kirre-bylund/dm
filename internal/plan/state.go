@@ -229,6 +229,13 @@ func (s *State) SetUnit(id, status, note string) error {
 	if !unitStatusSet[status] {
 		return fmt.Errorf("unit status %q is not one of %s", status, strings.Join(unitStatuses, ", "))
 	}
+	s.recordStatus(id, status, note)
+	return nil
+}
+
+// recordStatus writes the change without checking status, for a caller in this
+// package that names one of the statuses above.
+func (s *State) recordStatus(id, status, note string) {
 	u := s.Units[id]
 	u.History = append(u.History, Change{At: Now(), From: u.Status, To: status, Note: note})
 	u.Status = status
@@ -240,7 +247,6 @@ func (s *State) SetUnit(id, status, note string) error {
 		u.PromptPending = false
 	}
 	s.Units[id] = u
-	return nil
 }
 
 // SetLanded records the merge a unit landed on. A unit that never landed has

@@ -47,27 +47,56 @@ worktree-path = "{{ repo_path }}/../{{ repo }}.worktrees/{{ branch | sanitize }}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	os.Setenv("DM_STATE", state)
-	os.Setenv("WORKTRUNK_CONFIG_PATH", cfg)
-	os.Setenv("DM_PANE", "w9:p9") // every dispatch has a parent pane
-	os.Unsetenv("DM_SESSION")     // never inherit the operator's dm session
+	mustSetenv("DM_STATE", state)
+	mustSetenv("WORKTRUNK_CONFIG_PATH", cfg)
+	mustSetenv("DM_PANE", "w9:p9") // every dispatch has a parent pane
+	mustUnsetenv("DM_SESSION")     // never inherit the operator's dm session
 	// The suite runs in whatever pane started it, and a lane's pane carries the
 	// lane marker. A test in a lane is not the lane: clear it, so the nested
 	// guard does not refuse every plan command this package runs. A test that
 	// wants the marker sets it with t.Setenv.
 	for _, name := range dispatch.LaneVars {
-		os.Unsetenv(name)
+		mustUnsetenv(name)
 	}
 	// A CI runner has no user.name or user.email, and the land tests make
 	// commits through the engine rather than a helper that sets them.
-	os.Setenv("GIT_AUTHOR_NAME", "test")
-	os.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
-	os.Setenv("GIT_COMMITTER_NAME", "test")
-	os.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+	mustSetenv("GIT_AUTHOR_NAME", "test")
+	mustSetenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	mustSetenv("GIT_COMMITTER_NAME", "test")
+	mustSetenv("GIT_COMMITTER_EMAIL", "test@example.com")
 	code := m.Run()
-	os.RemoveAll(dir)
-	os.RemoveAll(state)
+	for _, path := range []string{dir, state} {
+		if err := os.RemoveAll(path); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			code = 2
+		}
+	}
 	os.Exit(code)
+}
+
+// mustSetenv sets an environment variable or ends the suite. An unset DM_STATE
+// would make a child dial the operator's live session.
+func mustSetenv(name, value string) {
+	if err := os.Setenv(name, value); err != nil {
+		fmt.Fprintf(os.Stderr, "dungeon tests: %v\n", err)
+		os.Exit(2)
+	}
+}
+
+func mustUnsetenv(name string) {
+	if err := os.Unsetenv(name); err != nil {
+		fmt.Fprintf(os.Stderr, "dungeon tests: %v\n", err)
+		os.Exit(2)
+	}
+}
+
+// mustSetUnit records a unit status, or ends the test: a status the state
+// refuses means the test built the wrong table.
+func mustSetUnit(t *testing.T, st *plan.State, id, status, note string) {
+	t.Helper()
+	if err := st.SetUnit(id, status, note); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func writePlan(t *testing.T, src string) string {

@@ -1214,8 +1214,11 @@ units:
 	if err := syscall.Kill(-group, syscall.SIGTERM); err != nil {
 		t.Fatalf("signal the sweep: %v", err)
 	}
-	stopped := make(chan error, 1)
-	go func() { stopped <- cmd.Wait() }()
+	stopped := make(chan struct{})
+	go func() {
+		_ = cmd.Wait() // the pass is that the sweep stopped, not its exit code
+		close(stopped)
+	}()
 	select {
 	case <-stopped:
 	case <-time.After(20 * time.Second):
@@ -1425,8 +1428,11 @@ func TestAnInterruptDuringThePollSleepExitsAtOnce(t *testing.T) {
 	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); err != nil {
 		t.Fatalf("signal the sweep: %v", err)
 	}
-	stopped := make(chan error, 1)
-	go func() { stopped <- cmd.Wait() }()
+	stopped := make(chan struct{})
+	go func() {
+		_ = cmd.Wait() // the pass is that the sweep stopped, not its exit code
+		close(stopped)
+	}()
 	select {
 	case <-stopped:
 	case <-time.After(20 * time.Second):

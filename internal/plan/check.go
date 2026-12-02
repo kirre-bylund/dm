@@ -195,8 +195,8 @@ func Validate(p Plan) []Finding {
 				}
 			}
 		} else {
-			switch {
-			case u.Minion == "":
+			switch u.Minion {
+			case "":
 				f = append(f, Finding{ENoMinion, at + ".minion", "unit names no minion"})
 			default:
 				r, ok := roleOf[u.Minion]
@@ -691,7 +691,7 @@ func loopKey(loop []string) string {
 	return strings.Join(rotated, ">")
 }
 
-// FindUnit is the unit called id, from the plan's declaration order.
+// FindUnit is the unit called id, in declaration order.
 func FindUnit(p Plan, id string) (Unit, bool) {
 	for _, u := range p.Units {
 		if u.ID == id {
@@ -701,7 +701,7 @@ func FindUnit(p Plan, id string) (Unit, bool) {
 	return Unit{}, false
 }
 
-// FindMinion is the minion called id, from the plan's declaration order.
+// FindMinion is the minion called id, in declaration order.
 func FindMinion(p Plan, id string) (Minion, bool) {
 	for _, m := range p.Minions {
 		if m.ID == id {

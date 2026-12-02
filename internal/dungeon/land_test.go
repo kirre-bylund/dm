@@ -352,10 +352,16 @@ func TestPassingReviewPromotesItsFixForLand(t *testing.T) {
 			}
 			st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 			for _, u := range p.Units {
-				st.SetUnit(u.ID, "planned", "")
+				if err := st.SetUnit(u.ID, "planned", ""); err != nil {
+					t.Fatal(err)
+				}
 			}
-			st.SetUnit("polish-fix-1", "unproven", "")
-			st.SetUnit("polish-review-2", "working", "")
+			if err := st.SetUnit("polish-fix-1", "unproven", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetUnit("polish-review-2", "working", ""); err != nil {
+				t.Fatal(err)
+			}
 
 			o := dispatch.DispatchOpts{PlanPath: planPath, StatePath: filepath.Join(dir, "state.json")}
 			dispatch.Reconcile(t.Context(), fleet.New(), o, p, st, &dispatch.Digest{})

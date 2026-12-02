@@ -253,7 +253,7 @@ func blindState(dir string) (string, error) {
 	} else if note != "" {
 		return note, nil
 	}
-	_, _ = GitRun(dir, "update-index", "-q", "--really-refresh")
+	refreshIndex(dir)
 	return "", nil
 }
 
@@ -546,15 +546,15 @@ func BlockedByWorktree(planPath string, p Plan, st *State, u Unit, m Minion) (bo
 		return false, ""
 	}
 	if note, err := blindState(dir); err != nil {
-		st.SetUnit(u.ID, "blocked", "could not read the unit's worktree: "+Truncate(err.Error(), 200))
+		st.recordStatus(u.ID, "blocked", "could not read the unit's worktree: "+Truncate(err.Error(), 200))
 		return true, ""
 	} else if note != "" {
-		st.SetUnit(u.ID, "blocked", note)
+		st.recordStatus(u.ID, "blocked", note)
 		return true, ""
 	}
 	changed, uncommitted, err := changedSince(dir, head)
 	if err != nil {
-		st.SetUnit(u.ID, "blocked", "could not check the unit's changes: "+Truncate(err.Error(), 200))
+		st.recordStatus(u.ID, "blocked", "could not check the unit's changes: "+Truncate(err.Error(), 200))
 		return true, ""
 	}
 	pending := map[string]bool{}
@@ -578,7 +578,7 @@ func BlockedByWorktree(planPath string, p Plan, st *State, u Unit, m Minion) (bo
 		}
 	}
 	if len(outside) > 0 {
-		st.SetUnit(u.ID, "blocked", outsideNote(u.ID, outside))
+		st.recordStatus(u.ID, "blocked", outsideNote(u.ID, outside))
 		return true, ""
 	}
 	note := ""
@@ -589,16 +589,24 @@ func BlockedByWorktree(planPath string, p Plan, st *State, u Unit, m Minion) (bo
 	case len(mine) == 0:
 		return false, note
 	case !Writes(m.Role):
-		st.SetUnit(u.ID, "blocked", "uncommitted work in "+Truncate(strings.Join(mine, " "), 100))
+		st.recordStatus(u.ID, "blocked", "uncommitted work in "+Truncate(strings.Join(mine, " "), 100))
 		return true, ""
 	}
 	message := "dungeon: commit lane work for unit " + u.ID
 	if err := commitLaneWork(dir, message, mine); err != nil {
-		st.SetUnit(u.ID, "blocked", "could not commit work in "+
+		st.recordStatus(u.ID, "blocked", "could not commit work in "+
 			Truncate(strings.Join(mine, " "), 100)+": "+err.Error())
 		return true, ""
 	}
 	return false, note
+}
+
+// refreshIndex clears the index's stat cache, so a cache that says nothing
+// changed does not decide the read that follows.
+func refreshIndex(dir string) {
+	if _, err := GitRun(dir, "update-index", "-q", "--really-refresh"); err != nil {
+		return // git reports the index it just refreshed, unmerged entries included
+	}
 }
 
 // GitRun runs one git command in dir and returns its trimmed stdout. It is the

@@ -77,7 +77,7 @@ func clearCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	// Without --plan there has to be something to clear: a plan, or, when
 	// --remove says so, the run a cleared plan left behind.
-	if !explicit && len(targets) == 0 && !(*remove && haveRoot) {
+	if !explicit && len(targets) == 0 && (!*remove || !haveRoot) {
 		where := ".dungeon"
 		if haveRoot {
 			where = plan.ShortPath(root)

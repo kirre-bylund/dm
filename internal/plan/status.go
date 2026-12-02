@@ -92,7 +92,7 @@ type Snapshot struct {
 	Loops     []LoopRow      `json:"loops"`
 }
 
-// BuildSnapshot derives readiness from the plan and the state. "ready" and
+// BuildSnapshot derives readiness from plan.yaml and the state. "ready" and
 // "waiting" are display statuses: a unit that is planned is one or the other,
 // and the difference is whether its deps have landed.
 func BuildSnapshot(plan Plan, planPath string, st State, agents map[string]Agent) Snapshot {
@@ -385,12 +385,11 @@ func RenderText(w io.Writer, s Snapshot) {
 		}
 		fmt.Fprintf(w, "\n%s (%d)\n", sec.Label, len(rows))
 		for _, u := range rows {
-			where := Pad(u.Minion, minW)
+			agent := "-"
 			if u.Agent != "" {
-				where = Pad(u.Minion, minW) + "  " + Pad(u.Agent, 8)
-			} else {
-				where = Pad(u.Minion, minW) + "  " + Pad("-", 8)
+				agent = u.Agent
 			}
+			where := Pad(u.Minion, minW) + "  " + Pad(agent, 8)
 			detail := fmt.Sprintf("deps %d/%d", u.DepsDone, u.DepsTotal)
 			if len(u.WaitsOn) > 0 {
 				detail += ", waits on " + strings.Join(u.WaitsOn, " ")
