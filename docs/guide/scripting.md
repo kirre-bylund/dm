@@ -159,19 +159,25 @@ A pane that began as a shell and runs `pi` reopens as a shell.
 an adapter for.
 
 ```sh
-dm provision              # link the extension and the skill into ~/.pi/agent
-dm provision --check      # exit 1 unless both links are in place and inside this repo
+dm provision              # link the extensions and the skills into ~/.pi/agent
+dm provision --check      # exit 1 unless every link is in place, in this repo
 dm provision --print      # say what a run would do, write nothing
 dm provision --uninstall  # remove a link it made, never a file you put there
 ```
 
 The verb walks up to the nearest `skills/dm-agent/dm-agent.ts`, and refuses
-outside a checkout. Both links point into the checkout, so an edit is live:
-`~/.pi/agent/extensions/dm-agent.ts` to `skills/dm-agent/dm-agent.ts`, and
-`~/.pi/agent/skills/dm-fleet` to `skills/dm-fleet`. A second run replaces a
-wrong link and leaves a correct one alone. A file or a directory at either path
-stops the run before it writes. `--check` prints one line per target and exits
-1 unless every one is `ok`.
+outside a checkout. Every link points into the checkout, so an edit is live:
+
+| link | target |
+| --- | --- |
+| `~/.pi/agent/extensions/dm-agent.ts` | `skills/dm-agent/dm-agent.ts` |
+| `~/.pi/agent/extensions/dungeon-watch.ts` | `skills/dungeon/dungeon-watch.ts` |
+| `~/.pi/agent/skills/dm-fleet` | `skills/dm-fleet` |
+| `~/.pi/agent/skills/dungeon` | `skills/dungeon` |
+
+A second run replaces a wrong link and leaves a correct one alone. A file or a
+directory at one of those paths stops the run before it writes. `--check`
+prints one line per target and exits 1 unless every one is `ok`.
 
 | state | what it means |
 | --- | --- |

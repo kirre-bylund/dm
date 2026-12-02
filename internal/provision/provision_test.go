@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// fixture is a temp home with a pi tree and a temp repo root holding the two
+// fixture is a temp home with a pi tree and a temp repo root holding the
 // artefacts. Tests never touch the real home or the real repo.
 type fixture struct {
 	home    string
@@ -36,6 +36,7 @@ func newFixture(t *testing.T) fixture {
 func writeArtefacts(t *testing.T, repo string) {
 	t.Helper()
 	writeFile(t, filepath.Join(repo, extensionSource), "export {};\n")
+	writeFile(t, filepath.Join(repo, dungeonWatchSource), "export {};\n")
 	writeFile(t, filepath.Join(repo, skillSource, "SKILL.md"), "---\nname: dm-fleet\n---\n")
 	writeFile(t, filepath.Join(repo, dungeonSource, "SKILL.md"), "---\nname: dungeon\n---\n")
 }
@@ -69,16 +70,21 @@ func actionsOf(changes []Change) []Action {
 	return out
 }
 
-func TestNewNamesThreeTargets(t *testing.T) {
+func TestNewNamesFourTargets(t *testing.T) {
 	f := newFixture(t)
-	if got := len(f.plan.Targets); got != 3 {
-		t.Fatalf("targets = %d, want 3", got)
+	if got := len(f.plan.Targets); got != 4 {
+		t.Fatalf("targets = %d, want 4", got)
 	}
 	want := []struct{ name, link, source string }{
 		{
 			"dm-agent.ts",
 			filepath.Join(f.home, ".pi/agent/extensions/dm-agent.ts"),
 			filepath.Join(f.repo, "skills/dm-agent/dm-agent.ts"),
+		},
+		{
+			"dungeon-watch.ts",
+			filepath.Join(f.home, ".pi/agent/extensions/dungeon-watch.ts"),
+			filepath.Join(f.repo, "skills/dungeon/dungeon-watch.ts"),
 		},
 		{
 			"dm-fleet",
@@ -207,8 +213,14 @@ func TestApplyCreatesLinksThenLeavesThemAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if got := actionsOf(changes); len(got) != 3 || got[0] != ActionCreated || got[1] != ActionCreated || got[2] != ActionCreated {
-		t.Fatalf("first apply = %v, want three created", got)
+	got := actionsOf(changes)
+	if len(got) != 4 {
+		t.Fatalf("first apply = %v, want four changes", got)
+	}
+	for i, action := range got {
+		if action != ActionCreated {
+			t.Errorf("first apply %d = %s, want created", i, action)
+		}
 	}
 	for _, target := range f.plan.Targets {
 		points, err := os.Readlink(target.Link)

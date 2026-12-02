@@ -14,8 +14,8 @@ import (
 	"dm/internal/testutil"
 )
 
-// provisionFixture is a temp checkout with the three artefacts and a temp home
-// with a pi tree, entered as the working directory and HOME.
+// provisionFixture is a temp checkout with the artefacts and a temp home with a
+// pi tree, entered as the working directory and HOME.
 type provisionFixture struct {
 	home string
 	repo string
@@ -23,9 +23,11 @@ type provisionFixture struct {
 
 const (
 	extensionPath    = "skills/dm-agent/dm-agent.ts"
+	dungeonWatchPath = "skills/dungeon/dungeon-watch.ts"
 	skillPath        = "skills/dm-fleet"
 	dungeonSkillPath = "skills/dungeon/SKILL.md"
 	extensionLink    = ".pi/agent/extensions/dm-agent.ts"
+	dungeonWatchLink = ".pi/agent/extensions/dungeon-watch.ts"
 	skillLink        = ".pi/agent/skills/dm-fleet"
 	dungeonSkillLink = ".pi/agent/skills/dungeon"
 )
@@ -33,7 +35,7 @@ const (
 func newProvisionFixture(t *testing.T) provisionFixture {
 	t.Helper()
 	f := provisionFixture{home: t.TempDir(), repo: t.TempDir()}
-	for _, path := range []string{extensionPath, skillPath, dungeonSkillPath} {
+	for _, path := range []string{extensionPath, dungeonWatchPath, skillPath, dungeonSkillPath} {
 		full := filepath.Join(f.repo, path)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			t.Fatal(err)
@@ -83,14 +85,17 @@ func TestProvisionAppliesEveryLink(t *testing.T) {
 	if got, want := f.readLink(t, extensionLink), filepath.Join(f.repo, extensionPath); got != want {
 		t.Errorf("extension link names %q, want %q", got, want)
 	}
+	if got, want := f.readLink(t, dungeonWatchLink), filepath.Join(f.repo, dungeonWatchPath); got != want {
+		t.Errorf("dungeon-watch link names %q, want %q", got, want)
+	}
 	if got, want := f.readLink(t, skillLink), filepath.Join(f.repo, skillPath); got != want {
 		t.Errorf("skill link names %q, want %q", got, want)
 	}
 	if got, want := f.readLink(t, dungeonSkillLink), filepath.Join(f.repo, "skills/dungeon"); got != want {
 		t.Errorf("dungeon skill link names %q, want %q", got, want)
 	}
-	if got := strings.Count(out, "created"); got != 3 {
-		t.Errorf("dm provision printed %q, want three created lines", out)
+	if got := strings.Count(out, "created"); got != 4 {
+		t.Errorf("dm provision printed %q, want four created lines", out)
 	}
 }
 
@@ -106,8 +111,8 @@ func TestProvisionIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dm provision: %v", err)
 	}
-	if got := strings.Count(out, "unchanged"); got != 3 {
-		t.Errorf("second dm provision printed %q, want three unchanged lines", out)
+	if got := strings.Count(out, "unchanged"); got != 4 {
+		t.Errorf("second dm provision printed %q, want four unchanged lines", out)
 	}
 	if strings.Contains(out, "created") || strings.Contains(out, "replaced") {
 		t.Errorf("second dm provision claims a change: %q", out)
@@ -125,7 +130,7 @@ func TestProvisionPrintWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dm provision --print: %v", err)
 	}
-	for _, link := range []string{extensionLink, skillLink} {
+	for _, link := range []string{extensionLink, dungeonWatchLink, skillLink} {
 		if got := f.readLink(t, link); got != "" {
 			t.Errorf("dm provision --print wrote %s -> %q", link, got)
 		}
@@ -198,8 +203,8 @@ func TestProvisionCheckExitsClean(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dm provision --check after apply: %v", err)
 	}
-	if got := strings.Count(out, "ok"); got != 3 {
-		t.Errorf("check printed %q, want three ok lines", out)
+	if got := strings.Count(out, "ok"); got != 4 {
+		t.Errorf("check printed %q, want four ok lines", out)
 	}
 }
 

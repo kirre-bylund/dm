@@ -1,10 +1,10 @@
 // Package provision installs one harness's copy of dm's teaching kit.
 //
-// The kit is three artefacts from this repo: the dm-agent extension and the
-// dm-fleet and dungeon skills. Plan names the targets, Apply and Remove carry
-// the plan out, and Check reports what each target holds. All artefacts are
-// symlinks into the repo, so an edit in the repo is live in the harness at once
-// and a binary never ships a stale lesson.
+// The kit is four artefacts from this repo: the dm-agent and dungeon-watch
+// extensions and the dm-fleet and dungeon skills. Plan names the targets,
+// Apply and Remove carry the plan out, and Check reports what each target
+// holds. All artefacts are symlinks into the repo, so an edit in the repo is
+// live in the harness at once and a binary never ships a stale lesson.
 //
 // The package knows pi through one adapter file, adapter_pi.go. The plan and
 // the link rules are harness-free: a second harness adds a function there and
@@ -21,9 +21,10 @@ import (
 // The artefacts this repo installs, relative to the repo root. The paths are
 // the repo side: a harness never names them, it names a Kind and a mount name.
 const (
-	extensionSource = "skills/dm-agent/dm-agent.ts"
-	skillSource     = "skills/dm-fleet"
-	dungeonSource   = "skills/dungeon"
+	extensionSource    = "skills/dm-agent/dm-agent.ts"
+	dungeonWatchSource = "skills/dungeon/dungeon-watch.ts"
+	skillSource        = "skills/dm-fleet"
+	dungeonSource      = "skills/dungeon"
 )
 
 // Kind names one artefact the kit installs.
@@ -51,9 +52,10 @@ type artefact struct {
 // name points at. A new artefact is one row here and one Mount in each harness
 // that carries it.
 var kit = map[artefact]string{
-	{kind: KindExtension, name: "dm-agent.ts"}: extensionSource,
-	{kind: KindSkill, name: "dm-fleet"}:        skillSource,
-	{kind: KindSkill, name: "dungeon"}:         dungeonSource,
+	{kind: KindExtension, name: "dm-agent.ts"}:      extensionSource,
+	{kind: KindExtension, name: "dungeon-watch.ts"}: dungeonWatchSource,
+	{kind: KindSkill, name: "dm-fleet"}:             skillSource,
+	{kind: KindSkill, name: "dungeon"}:              dungeonSource,
 }
 
 // Mount is one artefact placed in a harness: where its link lands, and the

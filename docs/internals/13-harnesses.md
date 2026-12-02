@@ -5,9 +5,9 @@ extension file that registers dm's actions as tools. Only the extension knows a
 harness API. Read this page to see what the installer assumes, and what a
 second harness costs.
 
-## Three mounts
+## Four mounts
 
-`dm provision` links three mounts from this checkout
+`dm provision` links four mounts from this checkout
 (`internal/provision/provision.go#kit`):
 
 - The skill, `skills/dm-fleet`, mounts as `KindSkill`
@@ -16,9 +16,13 @@ second harness costs.
   API. pi, Claude Code and opencode all read that layout. Only the directory
   differs.
 - The dungeon skill, `skills/dungeon`, mounts as `KindSkill` at its own name.
-  It carries `SKILL.md` in the same layout, plus the watch script
-  `dungeon-watch.ts`. A skill mount is a directory, so the two skills sit side
-  by side under the one skills directory.
+  It carries `SKILL.md` in the same layout. A skill mount is a directory, so
+  the two skills sit side by side under the one skills directory.
+- The watch extension, `skills/dungeon/dungeon-watch.ts`, mounts as
+  `KindExtension` at its own name. It registers `dungeon_watch`, the box read
+  loop every lane dispatch uses. It lives in the skill's directory in the
+  checkout, but it is a separate mount: a harness that reads the skill still
+  needs the extension to carry the tool.
 - The extension, `skills/dm-agent/dm-agent.ts`, mounts as `KindExtension`
   (`internal/provision/provision.go#KindExtension`). It is pi's extension API:
   it imports `ExtensionAPI` and registers each tool with `pi.registerTool`
@@ -26,7 +30,7 @@ second harness costs.
   Every action builds a `dm ... --json` argv or a `dm exec` action body, and
   reads JSON back.
 
-A harness with no extension concept mounts the skill alone. One mount is a
+A harness with no extension concept mounts the skills alone. One mount is a
 complete install.
 
 ## The extension point
