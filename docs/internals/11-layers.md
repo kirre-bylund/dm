@@ -31,7 +31,7 @@ no edge, because the model lets a tool read domain types and no tool does.
 | --- | --- | --- |
 | entry | entry, services, presentation, domain, leaf, tooling | `dm`, `cmd/dm-wasm`, `cmd/dungeon`, `cmd/esctest-harness` |
 | services | services, presentation, domain, leaf | `internal/cli`, `internal/client`, `internal/dispatch`, `internal/dungeon`, `internal/fleet`, `internal/pane`, `internal/proxy`, `internal/server`, `internal/transport`, `internal/viewer`, `internal/websession`, `internal/webui` |
-| presentation | presentation, services, domain, leaf | `internal/boxview`, `internal/clidoc`, `internal/configdoc`, `internal/esctest`, `internal/hintbar`, `internal/keymapview`, `internal/palette`, `internal/panel`, `internal/planview`, `internal/rail`, `internal/segment`, `internal/shot`, `internal/switcher`, `internal/testutil`, `internal/ui` |
+| presentation | presentation, domain, leaf | `internal/boxview`, `internal/clidoc`, `internal/configdoc`, `internal/esctest`, `internal/hintbar`, `internal/keymapview`, `internal/palette`, `internal/panel`, `internal/planview`, `internal/rail`, `internal/segment`, `internal/shot`, `internal/switcher`, `internal/testutil`, `internal/ui` |
 | domain | domain, leaf | `internal/ask`, `internal/box`, `internal/form`, `internal/keymap`, `internal/layout`, `internal/layoutdoc`, `internal/notify`, `internal/osc`, `internal/plan`, `internal/secrets`, `internal/session`, `internal/theme`, `internal/vt`, `internal/wire` |
 | leaf | nothing | `blackbox`, `internal/browser`, `internal/cells`, `internal/configwrite`, `internal/kdl`, `internal/lesson`, `internal/paths`, `internal/provision`, `internal/ptyspawn`, `internal/push`, `internal/redact`, `internal/release`, `internal/version`, `internal/webshell`, `internal/wlabel` |
 | tooling | tooling, domain, leaf | `internal/arch`, `internal/archdoc` |
@@ -81,13 +81,13 @@ and `internal/configdoc` holds the config surface as plain data.
 command palette rows, and `internal/shot` rasterises a cell grid to a PNG.
 `internal/testutil` holds the test helpers.
 
-A presentation package may not import a service, with one exception:
-`internal/planview` drives the plan tool's own engine (`internal/dispatch`) and
-its multiplexer client (`internal/fleet`), because the keys that spawn, stop and
-focus a lane are the view's own. That is why the presentation row lists
-`services`. A view that dials the session socket itself is still a build failure,
-not a review comment. Services may import presentation, because `internal/client`
-paints the rows that `internal/palette` filters
+No presentation package imports a service. A view that would dial the socket is
+a build failure, not a review comment. `internal/planview` names the
+plan model (`internal/plan`, a domain package) and nothing below it: the fleet
+handle and the focus function arrive as values declared in the view and handed in
+by the router, so the keys that spawn, stop and focus a lane cross the line as
+calls, not as imports. Services may import presentation, because
+`internal/client` paints the rows that `internal/palette` filters
 (`internal/client/command_palette.go#paintPaletteRows`) and renders with
 `internal/boxview` and `internal/ui`.
 
