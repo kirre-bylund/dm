@@ -174,3 +174,47 @@ units:
 
       Write .dungeon/fleet-all/reports/review-all.md. End with the verdict line
       alone.
+
+  - id: fix-race
+    minion: w1
+    deps: [fleet-all]
+    paths:
+      - internal/dungeon/viewcmd.go
+      - internal/dungeon/viewcmd_test.go
+    goal: |-
+      Fix the one finding in .dungeon/fleet-all/reports/review-all.md. Read the
+      finding first.
+
+      internal/dungeon/viewcmd.go: the fleetRoots closure keeps `last` to print
+      a failing roots read once. The live loop calls the closure from a
+      goroutine per refresh, and a scan that outlives the interval overlaps the
+      next one, so two failing reads race on `last`. Put it behind a
+      sync.Mutex, or drop the dedupe and print each failure. Keep the notice
+      text and the empty non-nil slice on failure.
+
+      internal/dungeon/viewcmd_test.go: add a test that calls the closure from
+      eight goroutines against a failing roots read, and run it under -race. It
+      must fail on the reviewed tree and pass on yours. Do not change the flag,
+      the roots rule or the view.
+
+      Do not commit. Write .dungeon/fleet-all/reports/fix-race.md: the guard,
+      the test name and the -race run.
+    accept: go build ./... && go vet ./... && go test -race -count=1 ./internal/dungeon/
+
+  - id: review-race
+    minion: r1
+    deps: [fix-race]
+    verdict: "Verdict: PASS"
+    goal: |-
+      Review the fix against .dungeon/fleet-all/reports/review-all.md and the
+      final tree.
+
+      1. The finding: the roots notice is race-free. The new test calls the
+         closure from concurrent goroutines and passes under -race.
+      2. The rest of the review still holds: the model, the view
+         byte-identity, the CLI, the docs, and nothing outside the paths.
+      3. Run go build ./... && go vet ./... && go test ./... and
+         go test -race over the touched packages.
+
+      Write .dungeon/fleet-all/reports/review-race.md. End with the verdict line
+      alone.
