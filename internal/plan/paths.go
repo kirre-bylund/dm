@@ -633,15 +633,23 @@ func MinionDir(p Plan, m Minion) string {
 	return p.Repo
 }
 
-// LanePath is where a lane actually is. A worktree that moved after it was cut
-// is still the lane, so ask worktrunk or git before falling back to the path
-// dungeon would create.
+// LanePath is where a lane actually is. The path the encounter would create
+// answers when it still holds a worktree. A worktree that moved after it was
+// cut is still the lane, so worktrunk or git answers when that path is gone.
+// The stat is the common case and costs no subprocess: next asks for this path
+// once per unit.
 func LanePath(p Plan, minion string) string {
-	branch := p.Encounter + "/" + minion
-	if path, ok := resolveWorktreePath(p.Repo, branch); ok {
-		return path
+	path := WorktreePath(p.Repo, p.Encounter, minion)
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
+			return path
+		}
 	}
-	return WorktreePath(p.Repo, p.Encounter, minion)
+	branch := p.Encounter + "/" + minion
+	if moved, ok := resolveWorktreePath(p.Repo, branch); ok {
+		return moved
+	}
+	return path
 }
 
 // DepLabels is every dep as one token, for a brief line or a status row.

@@ -105,6 +105,37 @@ EOF
 	}
 }
 
+// A lane at the path the encounter would create must not ask worktrunk. The
+// scan is per worktree, and next asks for this path once per unit.
+func TestLanePathSkipsWorktrunkWhenTheDefaultPathExists(t *testing.T) {
+	repo := gitRepo(t)
+	bin := t.TempDir()
+	log := filepath.Join(bin, "calls.log")
+	script := `#!/bin/sh
+echo "$@" >> "$FAKE_WT_LOG"
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(bin, "wt"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_WT_LOG", log)
+
+	path := WorktreePath(repo, "enc", "w1")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, ".git"), []byte("gitdir: /elsewhere\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := LanePath(Plan{Repo: repo, Encounter: "enc"}, "w1"); got != path {
+		t.Fatalf("LanePath got %q, want %q", got, path)
+	}
+	if _, err := os.Stat(log); err == nil {
+		t.Fatal("LanePath asked worktrunk for a path that already exists")
+	}
+}
+
 // git is the fallback when wt is missing, and it reports a moved worktree too.
 func TestResolveWorktreePathFollowsAGitWorktreeMove(t *testing.T) {
 	repo := gitRepo(t)
