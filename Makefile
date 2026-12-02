@@ -40,6 +40,8 @@ help:
 		gremlins-pkg "mutation-test one package, e.g. PKG=pane; drops the manifest, so the results no longer claim one run" \
 		gremlins-check "$$note" \
 		docs-internals "regenerate docs/internals/generated/package-graph.md" \
+		kit-copy "mirror skills/ into internal/provision/kit, the copy the binary carries with go:embed" \
+		kit-check "fail when the embedded kit differs from skills/ by one byte" \
 		install "go install dm, then link dungeon to it in the same bin directory" \
 		dist "build and tar $(DIST_PAIRS) into out/, then write out/checksums.txt" \
 		release-check "go test the release packages, then make dist" \
@@ -55,6 +57,18 @@ test:
 	@echo "test: go test $(if $(RACE),-race )./... over $(GO_TEST_PKGS) packages"
 	@echo "test: off by default: DM_ESCTEST=1 (esctest2 baseline: GPL-2.0, fetched, slow), DM_QRSCAN=1 (QR art scan: shells out to zbarimg, not a build dependency), TestPaneDaemonHelper (skips unless the pane daemon spawns it)"
 	go test $(if $(RACE),-race )./...
+
+# The binary carries the kit with go:embed, and go:embed cannot reach a parent
+# directory, so internal/provision/kit holds a generated mirror of skills/.
+# kit-copy rewrites the mirror; kit-check asks the same question `go test ./...`
+# asks, by name. Never edit the mirror by hand.
+.PHONY: kit-copy
+kit-copy:
+	./scripts/kit-copy.sh
+
+.PHONY: kit-check
+kit-check:
+	go test ./internal/provision -run Kit
 
 .PHONY: esctest-fetch
 esctest-fetch:
