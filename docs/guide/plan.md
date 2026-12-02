@@ -65,6 +65,7 @@ depends on it starts.
 | dispatch | `dm plan up` | a workspace and one pane per agent, then the first units start |
 | round | `dm plan next` | it reads the units that stopped and dispatches the ready ones |
 | watch | `dm plan view` | the live graph, in a pane beside the work |
+| watch all | `dm plan fleet` | every encounter in one pane, with the selected lane's live output |
 | land | `dm plan land` | it merges the done units, then re-runs every accept on the result |
 | stop | `dm plan down` | it closes the workspace and keeps the run |
 
@@ -72,6 +73,13 @@ Run `dm plan next` until it says nothing to do. It is safe to run again.
 
 `dm plan view` opens on the graph. Press `d` for one unit, `space` for the
 actions, and `space f` to jump to that unit's pane.
+
+`dm plan fleet` shows every encounter under the nearest `.dungeon` in one
+pane. Add `--all` and it gathers every plan in the session, across repos: it
+reads the repository of every pane, so a lane worktree in another checkout
+folds into the plan it copies, and it hides a plan with no unit working,
+blocked, ready or failed. A session it cannot read shows no plans, never the
+working directory's.
 
 `dm plan clear` retires a plan whose units are all done. Add `--remove` to
 take its briefs and reports with it.

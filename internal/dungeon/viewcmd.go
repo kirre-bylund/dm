@@ -76,6 +76,7 @@ func fleetCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	asJSON := fs.Bool("json", false, "print the fleet model as JSON")
 	width := fs.Int("width", 120, "frame width for --once")
 	height := fs.Int("height", 30, "frame height for --once")
+	all := fs.Bool("all", false, "gather every plan in the session, across repos")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -86,11 +87,57 @@ func fleetCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "dungeon: fleet reads every encounter; it takes no plan")
 		return 2
 	}
-	return planview.RunFleet(ctx, planview.FleetOptionsVM{
+	opts := planview.FleetOptionsVM{
 		Session:  session(),
 		Interval: *interval, Backend: *backend, Once: *once, AsJSON: *asJSON,
 		Width: *width, Height: *height, Out: stdout, ErrOut: stderr,
-	})
+	}
+	if *all {
+		// The roots are read per refresh, so a repo that starts a plan while the
+		// view is open appears without a restart. A settled plan has nothing to
+		// show in an aggregate, so --all hides it.
+		opts.Roots = fleetRoots(ctx, *backend, stderr)
+		opts.RunningOnly = true
+	}
+	return planview.RunFleet(ctx, opts)
+}
+
+// fleetRootsTimeout bounds one roots read. The read runs on every refresh, so a
+// session that answers nothing must not hold a frame.
+const fleetRootsTimeout = 5 * time.Second
+
+// fleetRoots is the --all roots read. It opens the backend and asks for every
+// repo the session's panes work in, with a short timeout.
+//
+// A read that fails is a notice and an empty, non-nil list: the view then shows
+// no plans instead of falling back to the cwd's, which is the one thing --all
+// must not do. The notice is printed once per distinct failure, because a tick
+// repeats it and a line per tick would wreck the frame it is drawn under.
+func fleetRoots(ctx context.Context, backend string, errOut io.Writer) func() []string {
+	var last string
+	return func() []string {
+		roots, err := readRoots(ctx, backend)
+		if err != nil {
+			if text := "dungeon: cannot read the session's repos: " + err.Error(); text != last {
+				last = text
+				fmt.Fprintln(errOut, text)
+			}
+			return []string{}
+		}
+		last = ""
+		return roots
+	}
+}
+
+// readRoots is one bounded read of the session's repos.
+func readRoots(ctx context.Context, backend string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, fleetRootsTimeout)
+	defer cancel()
+	h, err := fleet.Open(backend)
+	if err != nil {
+		return nil, err
+	}
+	return h.Roots(ctx)
 }
 
 // session hands the view the two things it may not reach for itself: the fleet

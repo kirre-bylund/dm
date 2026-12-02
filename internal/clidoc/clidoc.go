@@ -753,8 +753,8 @@ var cliCommands = []cliCommand{
 	},
 	{
 		name:    "plan fleet",
-		args:    "[--once] [--json] [--interval 2s]",
-		summary: "every encounter in one pane, with the selected lane's live output",
+		args:    "[--once] [--json] [--interval 2s] [--all]",
+		summary: "every encounter in one pane; --all gathers every plan in the session",
 		group:   groupPlan,
 	},
 	{
