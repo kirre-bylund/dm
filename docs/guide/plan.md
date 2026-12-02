@@ -68,6 +68,7 @@ depends on it starts.
 | watch all | `dm plan fleet` | every encounter in one pane, with the selected lane's live output |
 | land | `dm plan land` | it merges the done units, then re-runs every accept on the result |
 | stop | `dm plan down` | it closes the workspace and keeps the run |
+| read | `dm plan export` | one HTML page of the plan, the run and the files it left |
 
 Run `dm plan next` until it says nothing to do. It is safe to run again.
 
@@ -102,6 +103,27 @@ report is the record. The entry is only a wake-up.
 `dm plan next` runs the accept command in the unit's worktree and settles the
 unit on the report and on that command. A done entry in the log is not a
 verdict.
+
+## The record
+
+An encounter leaves a directory: the plan, the state, one brief and one report
+per unit, and whatever `dm plan attach` kept beside a unit.
+
+`dm plan export` turns that directory into one HTML page. The page carries the
+units in status order, the history of each, and the briefs and reports as prose.
+It asks for nothing: no stylesheet, no font, no script, so it opens from a
+folder, from a laptop offline, and after the checkout is gone.
+
+```sh
+dm plan export                 # .dungeon/export.html, beside the state
+dm plan export -o report.html  # anywhere
+dm plan export -o -            # the page on stdout
+dm plan export --open          # write it, then open it
+```
+
+The page reads the record, not the session: a finished encounter has no live
+agent to name. `dm plan clear` deletes the plan and keeps the state, the
+briefs and the reports, so the page outlives the plan it renders.
 
 ## The commit rule
 

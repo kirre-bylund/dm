@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"dm/internal/prose"
 	"dm/internal/wire"
 )
 
@@ -401,7 +402,7 @@ func newTurn(l sessionLine) sessionTurn {
 	return sessionTurn{
 		At:      at,
 		Ask:     ask,
-		AskHTML: markdownHTML(ask),
+		AskHTML: prose.HTML(ask),
 		Steps:   []sessionStep{},
 		calls:   map[string]int{},
 	}
@@ -445,7 +446,7 @@ func (t *sessionTurn) addAssistant(m *piMessage) {
 			t.Steps = append(t.Steps, sessionStep{
 				Kind: "text",
 				Text: b.Text,
-				HTML: markdownHTML(b.Text),
+				HTML: prose.HTML(b.Text),
 			})
 		case "thinking":
 			if strings.TrimSpace(b.Thinking) == "" {
@@ -456,7 +457,7 @@ func (t *sessionTurn) addAssistant(m *piMessage) {
 				Kind: "thinking",
 				MS:   m.DurationMs,
 				Text: thought,
-				HTML: markdownHTML(thought),
+				HTML: prose.HTML(thought),
 				More: more,
 			})
 		case "toolCall":

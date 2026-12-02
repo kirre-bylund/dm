@@ -2,10 +2,6 @@ package dungeon
 
 import (
 	"context"
-	"dm/internal/dispatch"
-	"dm/internal/fleet"
-	"dm/internal/plan"
-	"dm/internal/planview"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -16,6 +12,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"dm/internal/dispatch"
+	"dm/internal/fleet"
+	"dm/internal/plan"
+	"dm/internal/planview"
 )
 
 // Run is the binary's entry point: it runs the verb in args and returns the
@@ -71,6 +72,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return downCmd(ctx, args[1:], stdout, stderr)
 	case "clear":
 		return clearCmd(ctx, args[1:], stdout, stderr)
+	case "export":
+		return exportCmd(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return 0
@@ -232,6 +235,14 @@ func usage(w io.Writer) {
       repository of every pane, folds a lane worktree into the plan it copies,
       and hides a plan with no unit working, blocked, ready or failed. A read
       that fails shows no plans, never the cwd's.
+
+  dm plan export [-o path] [--plan path] [--state path] [--open]
+      Write one self contained HTML page for an encounter: the plan, the run,
+      the history, the briefs, the reports and the files attached to a unit.
+      -o - writes it to stdout. The default is export.html beside the state,
+      which survives the clear that deletes the plan. The page asks for
+      nothing: no stylesheet, no font, no script, so it opens offline and
+      from a folder nobody serves.
 
   dm plan rail
       rail is retired; dm owns the agent rail.

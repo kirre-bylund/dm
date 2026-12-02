@@ -112,6 +112,7 @@ var Layers = []Layer{
 			"dm/internal/kdl",
 			"dm/internal/lesson",
 			"dm/internal/paths",
+			"dm/internal/prose",
 			"dm/internal/provision/kit",
 			"dm/internal/ptyspawn",
 			"dm/internal/push",

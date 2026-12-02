@@ -752,6 +752,12 @@ var cliCommands = []cliCommand{
 		group:   groupPlan,
 	},
 	{
+		name:    "plan export",
+		args:    "[-o path] [--plan path] [--state path] [--open]",
+		summary: "write one self contained HTML page for a finished encounter",
+		group:   groupPlan,
+	},
+	{
 		name:    "plan fleet",
 		args:    "[--once] [--json] [--interval 2s] [--all]",
 		summary: "every encounter in one pane; --all gathers every plan in the session",

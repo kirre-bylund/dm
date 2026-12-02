@@ -1,9 +1,6 @@
 package planview
 
 import (
-	"dm/internal/cells"
-	"dm/internal/plan"
-	"dm/internal/theme"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +8,10 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"dm/internal/cells"
+	"dm/internal/plan"
+	"dm/internal/theme"
 )
 
 // The overlay is the per-unit detail pane: what the unit is, what it waits for,
@@ -224,14 +225,19 @@ type artifact struct {
 	Err   string
 }
 
-// artifacts resolves the files a unit keeps: the ones attached by hand, then the
-// brief and report a dispatch writes under the encounter directory, which is
-// the plan's own .dungeon/ so they live as long as the plan does.
+// artifacts is the detail overlay's view of one unit's files.
 func (m viewModel) artifacts(u plan.UnitRow) []artifact {
+	return unitArtifacts(m.state, m.statePath, u.ID)
+}
+
+// unitArtifacts resolves the files a unit keeps: the ones attached by hand,
+// then the brief and report a dispatch writes under the encounter directory,
+// which is the plan's own .dungeon/ so they live as long as the plan does.
+func unitArtifacts(st plan.State, statePath, unit string) []artifact {
 	var out []artifact
 	seen := map[string]bool{}
 
-	dir := filepath.Dir(m.statePath)
+	dir := filepath.Dir(statePath)
 	// A label is the shortest name that is unambiguous on screen: relative to
 	// the state directory when the file lives there, else to home.
 	label := func(path string) string {
@@ -262,13 +268,13 @@ func (m viewModel) artifacts(u plan.UnitRow) []artifact {
 		out = append(out, a)
 	}
 
-	if us, ok := m.state.Units[u.ID]; ok {
+	if us, ok := st.Units[unit]; ok {
 		for _, f := range us.Files {
 			add(f)
 		}
 	}
-	add(filepath.Join(dir, "briefs", u.ID+".md"))
-	add(filepath.Join(dir, "reports", u.ID+".md"))
+	add(filepath.Join(dir, "briefs", unit+".md"))
+	add(filepath.Join(dir, "reports", unit+".md"))
 	return out
 }
 
