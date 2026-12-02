@@ -1,4 +1,10 @@
-package webui
+// Package prose renders the markdown an agent writes as HTML a reader may run
+// safely. Two readers share it: the phone page paints a session's turns with it,
+// and a plan export paints the briefs and reports an encounter left behind.
+//
+// It is a leaf: it holds no session, no plan and no page of its own, so both
+// sides reach it without one importing the other.
+package prose
 
 import (
 	"bytes"
@@ -11,28 +17,28 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
-// markdown renders agent prose for the page. GFM is what an agent writes:
-// tables, task lists, strikethrough and bare links all appear in a pi session,
-// and CommonMark alone would print them as punctuation.
-var markdown = goldmark.New(
+// engine is the one renderer. GFM is what an agent writes: tables, task lists,
+// strikethrough and bare links all appear in a pi session, and CommonMark alone
+// would print them as punctuation.
+var engine = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
-	// Raw HTML is left out, not passed through. A session holds text an agent
-	// read from anywhere, and the page must not run it.
+	// Raw HTML is left out, not passed through. A session or a report holds text
+	// an agent read from anywhere, and the reader must not run it.
 	goldmark.WithRendererOptions(html.WithXHTML()),
 )
 
-// markdownHTML renders one piece of agent prose as the HTML the page paints.
-// Anything the renderer cannot use still reaches the reader as text: an empty
-// answer means the caller keeps its plain copy.
-func markdownHTML(src string) string {
+// HTML renders one piece of agent prose as HTML. Anything the renderer cannot
+// use still reaches the reader as text: an empty answer means the caller keeps
+// its plain copy.
+func HTML(src string) string {
 	if strings.TrimSpace(src) == "" {
 		return ""
 	}
 	source := []byte(src)
-	doc := markdown.Parser().Parse(text.NewReader(source))
+	doc := engine.Parser().Parse(text.NewReader(source))
 	guardLinks(doc)
 	var buf bytes.Buffer
-	if err := markdown.Renderer().Render(&buf, source, doc); err != nil {
+	if err := engine.Renderer().Render(&buf, source, doc); err != nil {
 		return ""
 	}
 	return buf.String()

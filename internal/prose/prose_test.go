@@ -1,16 +1,16 @@
-package webui
+package prose
 
 import (
 	"strings"
 	"testing"
 )
 
-// TestMarkdownRendersGFM proves the prose an agent actually writes survives the
+// TestHTMLRendersGFM proves the prose an agent actually writes survives the
 // trip: a heading, a table, a fence and a list all reach the page as markup
 // rather than as punctuation.
-func TestMarkdownRendersGFM(t *testing.T) {
+func TestHTMLRendersGFM(t *testing.T) {
 	t.Parallel()
-	html := markdownHTML("## What changed\n\n| state | chrome |\n|---|---|\n| before | 42% |\n\n```go\nx := 1\n```\n\n- one\n- two\n")
+	html := HTML("## What changed\n\n| state | chrome |\n|---|---|\n| before | 42% |\n\n```go\nx := 1\n```\n\n- one\n- two\n")
 	for _, want := range []string{
 		"<h2>What changed</h2>",
 		"<table>",
@@ -24,11 +24,11 @@ func TestMarkdownRendersGFM(t *testing.T) {
 	}
 }
 
-// TestMarkdownRefusesRawHTML proves a session cannot hand the page a script.
-// The reader's phone must not run what an agent read somewhere else.
-func TestMarkdownRefusesRawHTML(t *testing.T) {
+// TestHTMLRefusesRawHTML proves a session or a report cannot hand the reader a
+// script. The browser must not run what an agent read somewhere else.
+func TestHTMLRefusesRawHTML(t *testing.T) {
 	t.Parallel()
-	html := markdownHTML("before <script>alert(1)</script> after\n")
+	html := HTML("before <script>alert(1)</script> after\n")
 	if strings.Contains(html, "<script") {
 		t.Fatalf("raw HTML reached the page:\n%s", html)
 	}
@@ -37,11 +37,11 @@ func TestMarkdownRefusesRawHTML(t *testing.T) {
 	}
 }
 
-// TestMarkdownRefusesScriptingLinks proves a link keeps its text and loses a
-// target the browser would run.
-func TestMarkdownRefusesScriptingLinks(t *testing.T) {
+// TestHTMLRefusesScriptingLinks proves a link keeps its text and loses a target
+// the browser would run.
+func TestHTMLRefusesScriptingLinks(t *testing.T) {
 	t.Parallel()
-	html := markdownHTML("[tap me](javascript:alert(1)) and [fine](https://example.com/x)\n")
+	html := HTML("[tap me](javascript:alert(1)) and [fine](https://example.com/x)\n")
 	if strings.Contains(html, "javascript:") {
 		t.Fatalf("a scripting target reached the page:\n%s", html)
 	}
@@ -53,18 +53,18 @@ func TestMarkdownRefusesScriptingLinks(t *testing.T) {
 	}
 }
 
-// TestMarkdownEmpty proves a blank step asks for no markup, so the page keeps
-// its plain copy instead of painting an empty block.
-func TestMarkdownEmpty(t *testing.T) {
+// TestHTMLEmpty proves a blank step asks for no markup, so the caller keeps its
+// plain copy instead of painting an empty block.
+func TestHTMLEmpty(t *testing.T) {
 	t.Parallel()
 	for _, in := range []string{"", "   \n\t"} {
-		if got := markdownHTML(in); got != "" {
-			t.Fatalf("markdownHTML(%q) = %q, want empty", in, got)
+		if got := HTML(in); got != "" {
+			t.Fatalf("HTML(%q) = %q, want empty", in, got)
 		}
 	}
 }
 
-// TestSafeTarget pins which destinations a thumb may follow.
+// TestSafeTarget pins which destinations a reader may follow.
 func TestSafeTarget(t *testing.T) {
 	t.Parallel()
 	cases := map[string]bool{
