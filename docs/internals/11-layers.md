@@ -11,7 +11,7 @@ The model is the layer data in `internal/arch/arch.go#Layers`. Top to bottom:
 that reads the model and the package graph, and no package imports it.
 
 A layer may import itself and the layers below it, never upward. The tree holds
-61 packages, 57 of them under `internal/`, and 195 import edges between them.
+62 packages, 58 of them under `internal/`, and 197 import edges between them.
 
 ```mermaid
 flowchart TD
@@ -32,8 +32,8 @@ no edge, because the model lets a tool read domain types and no tool does.
 | entry | entry, services, presentation, domain, leaf, tooling | `dm`, `cmd/dm-wasm`, `cmd/esctest-harness` |
 | services | services, presentation, domain, leaf | `internal/cli`, `internal/client`, `internal/dispatch`, `internal/dungeon`, `internal/fleet`, `internal/pane`, `internal/proxy`, `internal/server`, `internal/transport`, `internal/viewer`, `internal/websession`, `internal/webui` |
 | presentation | presentation, domain, leaf | `internal/boxview`, `internal/clidoc`, `internal/configdoc`, `internal/esctest`, `internal/hintbar`, `internal/keymapview`, `internal/palette`, `internal/panel`, `internal/planview`, `internal/rail`, `internal/segment`, `internal/shot`, `internal/switcher`, `internal/testutil`, `internal/ui` |
-| domain | domain, leaf | `internal/ask`, `internal/box`, `internal/form`, `internal/keymap`, `internal/layout`, `internal/layoutdoc`, `internal/notify`, `internal/osc`, `internal/plan`, `internal/secrets`, `internal/session`, `internal/theme`, `internal/vt`, `internal/wire` |
-| leaf | nothing | `blackbox`, `internal/browser`, `internal/cells`, `internal/configwrite`, `internal/kdl`, `internal/lesson`, `internal/paths`, `internal/provision`, `internal/ptyspawn`, `internal/push`, `internal/redact`, `internal/release`, `internal/version`, `internal/webshell`, `internal/wlabel` |
+| domain | domain, leaf | `internal/ask`, `internal/box`, `internal/form`, `internal/keymap`, `internal/layout`, `internal/layoutdoc`, `internal/notify`, `internal/osc`, `internal/plan`, `internal/provision`, `internal/secrets`, `internal/session`, `internal/theme`, `internal/vt`, `internal/wire` |
+| leaf | nothing | `blackbox`, `internal/browser`, `internal/cells`, `internal/configwrite`, `internal/kdl`, `internal/lesson`, `internal/paths`, `internal/provision/kit`, `internal/ptyspawn`, `internal/push`, `internal/redact`, `internal/release`, `internal/version`, `internal/webshell`, `internal/wlabel` |
 | tooling | tooling, domain, leaf | `internal/arch`, `internal/archdoc` |
 
 The Packages column drops the `dm/` module prefix, so `blackbox` is
@@ -96,10 +96,14 @@ because `internal/client` paints the rows that `internal/palette` filters
 Domain holds the state, the data types and the rules that need no screen:
 `internal/wire`, `internal/session`, `internal/layout`, `internal/layoutdoc`,
 `internal/vt`, `internal/theme`, `internal/keymap`, `internal/box`,
-`internal/form`, `internal/notify`, `internal/osc`, `internal/plan` and
-`internal/secrets`. `internal/plan` is the plan file, its checks, its deps, its
-run state and its encounter paths: it reads a `.dungeon` tree and imports no
-multiplexer, no terminal and no command line. A domain package may not import
+`internal/form`, `internal/notify`, `internal/osc`, `internal/plan`,
+`internal/provision` and `internal/secrets`. `internal/plan` is the plan file,
+its checks, its deps, its run state and its encounter paths: it reads a
+`.dungeon` tree and imports no multiplexer, no terminal and no command line.
+`internal/provision` plans and installs the teaching kit into a harness: the
+extensions and skills the binary carries, or links to this checkout. It reads
+`internal/version` for the stamp it writes, and keeps the link rules
+harness-free, so pi is one adapter file. A domain package may not import
 presentation.
 
 A wire message can carry a `*vt.Snapshot` (`internal/wire/wire.go#Msg`). Each
@@ -115,8 +119,9 @@ through most of the tree, the most expensive cycle in the model.
 
 `internal/push` is Web Push on the standard library alone. It carries the VAPID
 key pair, the subscription store, the RFC 8291 payload and the RFC 8292 headers.
-`internal/provision` links the extension file and the skill directory into
-one harness. The link rules then stay harness-free, and pi is one adapter file.
+`internal/provision/kit` is the copy of `skills/` that the binary carries with
+`go:embed`; `scripts/kit-copy.sh` writes it, and a test holds it to the
+checkout byte for byte.
 
 The tooling layer is offline. `internal/arch` runs the Go toolchain and holds
 the model, and `internal/archdoc` renders the docs from it. Neither runs in
