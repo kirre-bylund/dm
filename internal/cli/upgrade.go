@@ -8,6 +8,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 
+	"dm/internal/provision"
 	"dm/internal/release"
 	"dm/internal/version"
 )
@@ -98,8 +100,105 @@ func runUpgrade(c *cmdFlags) error {
 	}
 	fmt.Printf("dm %s to %s\n", version.String(), to)
 	fmt.Printf("installed %s\n", target)
+	// The kit the new binary carries is the lesson a session teaches, so the
+	// harnesses follow the binary. A failure here does not undo the install:
+	// report it after the refresh lines and exit non-zero.
+	if err := refreshAfterUpgrade(); err != nil {
+		return err
+	}
 	fmt.Println("live sessions keep the old binary until they restart: run dm restart, or press R inside the session")
 	return nil
+}
+
+// refreshLine is one printed row of the refresh: the harness, what happened,
+// the artefact and the path it landed on.
+type refreshLine struct {
+	Harness string
+	Action  string
+	Name    string
+	Path    string
+}
+
+// refreshSkipped is the action a harness report carries when provision did not
+// run there. It is not a provision action: the harness is absent or holds
+// something dm did not write, and either way it is left alone.
+const refreshSkipped = "skipped"
+
+// refreshAfterUpgrade re-applies the kit the new binary carries into every
+// harness that carries a stamp, and prints each row it touched.
+func refreshAfterUpgrade() error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("upgrade: home directory: %w", err)
+	}
+	lines, err := refreshProvision(home)
+	printRefresh(os.Stdout, lines)
+	return err
+}
+
+// refreshProvision applies a copy install to every harness under home that
+// carries a stamp, so a binary update refreshes the teaching it does. A harness
+// that was never installed is left alone, and one that holds something dm did
+// not write is reported as skipped: either way the upgrade stands.
+func refreshProvision(home string) ([]refreshLine, error) {
+	var out []refreshLine
+	for _, h := range provision.Harnesses(home) {
+		state, err := provision.Installed(h)
+		if err != nil {
+			return out, fmt.Errorf("upgrade: refresh %s: %w", h.Name, err)
+		}
+		switch state {
+		case provision.HarnessAbsent:
+			// No install to follow the binary.
+			continue
+		case provision.HarnessForeign:
+			// A hand copy, or an edit since dm wrote it. Provision has no
+			// claim on it, and the upgrade must not fail over it.
+			out = append(out, refreshLine{
+				Harness: h.Name,
+				Action:  refreshSkipped,
+				Name:    string(state),
+				Path:    h.Dir,
+			})
+			continue
+		}
+		p, err := provision.New("", h, provision.ModeCopy)
+		if err != nil {
+			return out, fmt.Errorf("upgrade: refresh %s: %w", h.Name, err)
+		}
+		changes, err := provision.Apply(p)
+		if errors.Is(err, provision.ErrForeignTarget) {
+			// A file the operator edited between the read and the write:
+			// the same answer as a foreign harness.
+			out = append(out, refreshLine{
+				Harness: h.Name,
+				Action:  refreshSkipped,
+				Name:    string(provision.HarnessForeign),
+				Path:    h.Dir,
+			})
+			continue
+		}
+		if err != nil {
+			return out, fmt.Errorf("upgrade: refresh %s: %w", h.Name, err)
+		}
+		for _, ch := range changes {
+			out = append(out, refreshLine{
+				Harness: h.Name,
+				Action:  string(ch.Action),
+				Name:    ch.Target.Name,
+				Path:    ch.Target.Link,
+			})
+		}
+	}
+	return out, nil
+}
+
+// printRefresh writes one tab-separated row per refreshed artefact, in the
+// same shape dm provision prints.
+func printRefresh(w io.Writer, lines []refreshLine) {
+	for _, l := range lines {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", l.Harness, l.Action, l.Name, l.Path)
+	}
 }
 
 // installedBinary resolves the running binary through its symlinks. The

@@ -817,6 +817,17 @@ var cliCommands = []cliCommand{
 		group:   groupDocs,
 	},
 	{
+		name:    "doctor",
+		args:    "[--json]",
+		summary: "report whether this machine can run dm: platform, backend, git, harnesses and helpers",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+			{"json", "", "print JSON"},
+		},
+		example: "dm doctor --json",
+		group:   groupDocs,
+	},
+	{
 		name:    "man",
 		args:    "[-o path]",
 		summary: "print the man page, or write it to a file",
