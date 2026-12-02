@@ -7,6 +7,16 @@
 # dm targets Linux and macOS only, amd64 and arm64. Any other pair is refused
 # before anything is downloaded.
 #
+# A release also publishes this script, so a machine without a checkout runs
+# the same code:
+#
+#   curl -fsSL https://github.com/ladydascalie/dm/releases/latest/download/install.sh | sh
+#
+# The copy a release publishes carries two stamps: the tag it was cut from and
+# the sha256 of that release's checksums.txt. The manifest is checked against
+# the digest the script carries, so a swapped manifest is refused. A checkout
+# copy carries placeholders, and says so at run time.
+#
 # Environment:
 #   DM_INSTALL_DIR  where dm lands, default $HOME/.local/bin
 #   DM_VERSION      a tag to install, with or without the leading v; default
@@ -18,6 +28,12 @@
 # The tar and checksum tools are the only dependencies. curl or wget is needed
 # for a download, and it is skipped when DM_DIST_DIR is set.
 set -eu
+
+# The release stamps these two lines. A placeholder means this is a checkout
+# copy, which serves whichever release DM_VERSION names and trusts the
+# checksums.txt it downloads.
+release_tag=__RELEASE_TAG__
+checksums_sha256=__CHECKSUMS_SHA256__
 
 usage() {
 	printf 'usage: sh scripts/install.sh\n'
@@ -84,6 +100,17 @@ if [ -n "${DM_DIST_DIR:-}" ]; then
 	}
 else
 	base=${DM_RELEASE_URL:-https://github.com/ladydascalie/dm/releases}
+	# A stamped script belongs to one tag. Installing another version from it
+	# would compare that release's manifest with this tag's digest, so refuse
+	# by name instead of failing the digest check with a riddle.
+	case $release_tag in
+	'' | *[!0-9A-Za-z.+-]*) ;;
+	*)
+		if [ -n "${DM_VERSION:-}" ] && [ "v${DM_VERSION#v}" != "$release_tag" ]; then
+			die "this install.sh is stamped for $release_tag: fetch that release's install.sh, or run a checkout copy, to install ${DM_VERSION}"
+		fi
+		;;
+	esac
 	base=${base%/}
 	if [ -n "${DM_VERSION:-}" ]; then
 		base=$base/download/v${DM_VERSION#v}
@@ -110,6 +137,21 @@ sha256() {
 		die "no sha256 tool: install sha256sum, shasum or openssl"
 	fi
 }
+
+# A published copy carries the sha256 of the checksums.txt it was stamped
+# with, so the manifest is checked against a digest the script itself holds.
+# A checkout copy carries a placeholder and trusts the file as downloaded.
+case $checksums_sha256 in
+'' | *[!0-9a-f]*)
+	warn "this install.sh copy is not stamped: checksums.txt is trusted as downloaded"
+	;;
+*)
+	got_manifest=$(sha256 "$tmp/checksums.txt")
+	[ "$got_manifest" = "$checksums_sha256" ] ||
+		die "checksums.txt is not the file this script was stamped with: the script says $checksums_sha256, the download is $got_manifest"
+	say "checksums.txt matches the digest this script was stamped with"
+	;;
+esac
 
 # checksums.txt is in sha256sum format: the digest, two spaces, the file name.
 # A name may carry the binary-mode star, so drop it before comparing.

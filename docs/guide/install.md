@@ -22,6 +22,27 @@ script refuses a machine outside this list before it downloads anything, and
 
 ## The script
 
+A release publishes its own copy of this script, so a machine without a
+checkout runs the same code. One line installs the latest release:
+
+```sh
+curl -fsSL https://github.com/ladydascalie/dm/releases/latest/download/install.sh | sh
+```
+
+Pin a version by fetching that release's copy, which is the release whose
+tarballs it installs:
+
+```sh
+curl -fsSL https://github.com/ladydascalie/dm/releases/download/v0.10.0/install.sh | sh
+```
+
+The published copy carries two stamps: the tag it was cut from, and the
+sha256 of that release's `checksums.txt`. It refuses a manifest whose digest
+differs from the stamp, and refuses `DM_VERSION` naming another tag, so the
+script and the release it reads cannot drift apart.
+
+## From a checkout
+
 Run the script from a dm checkout:
 
 ```sh
@@ -32,8 +53,9 @@ One run does six things, in this order:
 
 1. It reads `uname -s` and `uname -m` and names the tarball for the pair.
 2. It downloads that tarball and the release's `checksums.txt`.
-3. It computes the tarball's sha256 and refuses a digest that differs from the
-   line `checksums.txt` holds for it.
+3. When the script carries a manifest stamp, it refuses a `checksums.txt`
+   whose digest differs from it. Then it computes the tarball's sha256 and
+   refuses a digest that differs from the line `checksums.txt` holds for it.
 4. It unpacks the archive and refuses one that does not hold exactly one file,
    `dm`.
 5. It writes the binary to `${DM_INSTALL_DIR:-$HOME/.local/bin}/dm`, staged
@@ -55,7 +77,7 @@ Add it to your shell profile: `export PATH="$HOME/.local/bin:$PATH"`.
 | variable | meaning |
 | --- | --- |
 | `DM_INSTALL_DIR` | where `dm` lands, default `$HOME/.local/bin` |
-| `DM_VERSION` | the tag to install, `0.9.0` or `v0.9.0`, default the latest release |
+| `DM_VERSION` | a tag to install from a checkout copy; a published `install.sh` installs its own tag |
 | `DM_DIST_DIR` | a directory holding the tarball and `checksums.txt`, default a download |
 | `DM_RELEASE_URL` | the release base, default `https://github.com/ladydascalie/dm/releases` |
 
@@ -71,6 +93,10 @@ DM_DIST_DIR=$PWD/out DM_INSTALL_DIR=/tmp/dm sh scripts/install.sh
 `DM_VERSION` installs a tag other than the latest one. It rewrites the download
 URL to `/download/v<tag>`, so the tarball and the checksums come from that same
 tag.
+
+A published copy is stamped for one tag, so it refuses `DM_VERSION` naming
+another. Fetch that release's `install.sh` instead: the stamp is what ties the
+script to the manifest it verifies.
 
 ## By hand
 

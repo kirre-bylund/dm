@@ -175,10 +175,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # The installer a machine without a checkout runs is this same file
+          # with its two stamps filled in: the tag it was cut from, and the
+          # digest of the manifest it will verify. Publishing it is what makes
+          # releases/latest/download/install.sh run the current release.
+          release_tag="$GITHUB_REF_NAME"
+          checksums_sha256="$(sha256sum checksums.txt | cut -d' ' -f1)"
+          sed -e "s/^release_tag=.*/release_tag=${release_tag}/" \
+              -e "s/^checksums_sha256=.*/checksums_sha256=${checksums_sha256}/" \
+              ../scripts/install.sh > install.sh
+          grep -qx "release_tag=${release_tag}" install.sh
+          grep -qx "checksums_sha256=${checksums_sha256}" install.sh
+          sh -n install.sh
           # The licence rides beside the tarballs, never inside them: an
           # installed dm refuses an archive with a second entry, so a licence
           # in the tarball would break every older client's upgrade.
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
             --notes-file "${RUNNER_TEMP}/notes.md" \
-            dm_*.tar.gz checksums.txt ../LICENSE
+            dm_*.tar.gz checksums.txt install.sh ../LICENSE

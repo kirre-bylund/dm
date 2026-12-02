@@ -13,6 +13,12 @@ works the screen you work.
 
 ## Install
 
+One line installs the latest release:
+
+```sh
+curl -fsSL https://github.com/ladydascalie/dm/releases/latest/download/install.sh | sh
+```
+
 dm targets Linux and macOS only, on amd64 and arm64. From a checkout, one
 script does the install:
 
@@ -23,8 +29,19 @@ sh scripts/install.sh
 It reads `uname`, downloads `dm_<goos>_<goarch>.tar.gz` from the latest release,
 checks it against the release's `checksums.txt`, and puts `dm` in
 `$HOME/.local/bin`. It then runs `dm doctor` and `dm provision`. Set
-`DM_INSTALL_DIR` to install somewhere else, `DM_VERSION` to pin a tag, or
+`DM_INSTALL_DIR` to install somewhere else, `DM_VERSION` to pin a tag from
+a checkout copy, or
 `DM_DIST_DIR` to install what `make dist` wrote.
+
+The release stamps that published script with two values: the tag it was cut
+from, and the sha256 of its `checksums.txt`. A run refuses a manifest whose
+digest differs, and refuses `DM_VERSION` naming another tag. To install an
+older release, fetch that release's script:
+
+```sh
+curl -fsSL https://github.com/ladydascalie/dm/releases/download/v0.10.0/install.sh | sh
+```
+
 [Install](docs/guide/install.md) covers each variable and the manual path.
 
 To install by hand, download `dm_linux_amd64.tar.gz`, `dm_linux_arm64.tar.gz`,
