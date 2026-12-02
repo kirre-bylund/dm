@@ -40,6 +40,7 @@ help:
 		gremlins-pkg "mutation-test one package, e.g. PKG=pane; drops the manifest, so the results no longer claim one run" \
 		gremlins-check "$$note" \
 		docs-internals "regenerate docs/internals/generated/package-graph.md" \
+		install "go install dm, then link dungeon to it in the same bin directory" \
 		dist "build and tar $(DIST_PAIRS) into out/, then write out/checksums.txt" \
 		release-check "go test the release packages, then make dist" \
 		provision-check "fail unless this checkout's extension and skill are linked into the harness" \
@@ -113,30 +114,45 @@ gremlins-check:
 	fi; \
 	echo "gremlins-check: results recorded at $$recorded ($$when), current HEAD"
 
+# The install is one file. dm answers every plan verb itself when it is started
+# as `dungeon` (main.go reads argv[0]), so the alias is a link, never a second
+# build. BIN_DIR is the directory `go install .` writes to: GOBIN when the
+# operator set it, else the first GOPATH bin.
+BIN_DIR := $(shell bin=$$(go env GOBIN); [ -n "$$bin" ] || bin=$$(go env GOPATH | cut -d: -f1)/bin; printf '%s' "$$bin")
+
+.PHONY: install
+install:
+	go install .
+	@mkdir -p $(BIN_DIR)
+	@ln -sfn dm $(BIN_DIR)/dungeon
+	@ls -l $(BIN_DIR)/dm $(BIN_DIR)/dungeon
+
 # dist builds the whole matrix locally, so a lane and the operator can prove
-# what the workflow does without GitHub. The tarballs hold one file, dm, at the
-# archive root, and checksums.txt is sha256sum format: "cd out && sha256sum -c
+# what the workflow does without GitHub. A tarball holds dm at the archive root
+# and the dungeon symlink beside it, so an unpacked download is one file and one
+# name for it. checksums.txt is sha256sum format: "cd out && sha256sum -c
 # checksums.txt" proves the four.
 .PHONY: dist
 dist:
 	@set -e; \
-	trap 'rm -f out/dm' EXIT; \
-	rm -f out/dm out/checksums.txt out/dm_*.tar.gz; \
+	trap 'rm -f out/dm out/dungeon' EXIT; \
+	rm -f out/dm out/dungeon out/checksums.txt out/dm_*.tar.gz; \
 	ver='$(VERSION)'; \
 	if [ -z "$$ver" ]; then ver=$$(git describe --tags --always 2>/dev/null || true); fi; \
 	ver=$$(printf '%s' "$$ver" | sed 's/^v//'); \
 	if [ -z "$$ver" ]; then ver=dev; fi; \
 	echo "dist: version $$ver commit $(DIST_COMMIT)"; \
 	mkdir -p out; \
+	ln -sfn dm out/dungeon; \
 	for pair in $(DIST_PAIRS); do \
 		goos=$${pair%%/*}; goarch=$${pair##*/}; \
 		CGO_ENABLED=0 GOOS=$$goos GOARCH=$$goarch go build -trimpath \
 			-ldflags "-s -w -X dm/internal/version.Version=$$ver -X dm/internal/version.Commit=$(DIST_COMMIT)" \
 			-o out/dm . ; \
-		tar -czf out/dm_$${goos}_$${goarch}.tar.gz -C out dm; \
+		tar -czf out/dm_$${goos}_$${goarch}.tar.gz -C out dm dungeon; \
 		echo "dist: dm_$${goos}_$${goarch}.tar.gz"; \
 	done; \
-	rm -f out/dm; \
+	rm -f out/dm out/dungeon; \
 	( cd out && sha256sum dm_*.tar.gz > checksums.txt ); \
 	ls -l out/dm_*.tar.gz out/checksums.txt
 
