@@ -70,7 +70,7 @@ func (s *server) runPlugin(p keymap.Plugin, target, where, source string) (strin
 	}
 	switch where {
 	case "split":
-		return s.split(target, "right", p.Cwd, 0, false, p.Exec, env)
+		return s.split(splitSpec{target: target, dir: "right", cwd: p.Cwd, argv: p.Exec, pluginEnv: env})
 	case "window":
 		_, id, err := s.newWindow(target, "", p.Cwd, false, p.Exec, env)
 		return id, err

@@ -20,20 +20,30 @@ func PaneExists(ctx context.Context, h fleet.Client, pane string) bool {
 	return err == nil
 }
 
+// LaneAsk is one request for a lane's pane: the encounter tab it joins, the
+// pane the plan pins, the root pane to record, and where the split opens.
+type LaneAsk struct {
+	Encounter string
+	Pinned    string
+	Root      *string
+	Cwd       string
+	Ratio     float64
+}
+
 // LanePane returns the pane a minion should run in. It creates the encounter tab
-// once, on the first minion that needs one, and records it through root.
-func LanePane(ctx context.Context, h fleet.Client, encounter, pinned string, root *string, cwd string, ratio float64) (string, error) {
-	if pinned != "" && PaneExists(ctx, h, pinned) {
-		return pinned, nil
+// once, on the first minion that needs one, and records it through ask.Root.
+func LanePane(ctx context.Context, h fleet.Client, ask LaneAsk) (string, error) {
+	if ask.Pinned != "" && PaneExists(ctx, h, ask.Pinned) {
+		return ask.Pinned, nil
 	}
-	if *root == "" {
-		_, rootPane, err := h.CreateTab(ctx, "", encounter, cwd)
+	if *ask.Root == "" {
+		_, rootPane, err := h.CreateTab(ctx, "", ask.Encounter, ask.Cwd)
 		if err != nil {
 			return "", err
 		}
-		*root = rootPane
+		*ask.Root = rootPane
 	}
-	return h.SplitPane(ctx, *root, "down", cwd, ratio)
+	return h.SplitPane(ctx, *ask.Root, "down", ask.Cwd, ask.Ratio)
 }
 
 // StopPinned exits the agent and leaves the shell. The two interrupts must be

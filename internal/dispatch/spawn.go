@@ -110,116 +110,167 @@ func SpawnMinions(ctx context.Context, h fleet.Client, in SpawnInput) (SpawnResu
 		direction = in.Split
 	}
 
-	ws := FindWorkspace(ctx, h, p.Encounter)
-	tabs := map[string]*TabFor{}
-
-	// tab returns the tab a role runs in, creating the workspace and the tab on
-	// first use. The root pane takes the first minion's cwd, so a reviewer's tab
-	// opens where the reviewer must read. A resumed encounter reuses the
-	// workspace it finds.
-	tab := func(m plan.Minion, cwd string) (*TabFor, error) {
-		if t, ok := tabs[m.Role]; ok {
-			return t, nil
-		}
-		label := RoleLabel(m.Role, counts[m.Role])
-		t := &TabFor{total: counts[m.Role]}
-		if ws == "" {
-			id, tabID, root, err := h.CreateWorkspace(ctx, p.Encounter, label, cwd)
-			if err != nil {
-				return nil, err
-			}
-			if err := TagProject(ctx, h, id, p); err != nil {
-				return nil, err
-			}
-			ws, t.tab, t.root = id, tabID, root
-		} else {
-			tabID, root, err := h.CreateTab(ctx, ws, label, cwd)
-			if err != nil {
-				return nil, err
-			}
-			t.tab, t.root = tabID, root
-		}
-		tabs[m.Role] = t
-		return t, nil
+	run := &spawnRun{
+		ctx: ctx, h: h, in: in, plan: p, state: st, agents: agents, res: &res,
+		direction: direction, dir: dir,
+		tabs: &spawnTabs{ctx: ctx, h: h, plan: p, counts: counts,
+			ws: FindWorkspace(ctx, h, p.Encounter), tabs: map[string]*TabFor{}},
 	}
-
 	for _, m := range p.Minions {
-		name := st.AgentName(m.ID)
-		if a, live := agents[name]; live {
-			setMinion(in.Out, st, m.ID, "spawned", "already live")
-			st.PinPane(m.ID, a.Pane)
-			res.Already = append(res.Already, m.ID)
-			continue
-		}
-
-		// A reviewer reads its writer's worktree, so it starts there, not in
-		// the base checkout. The accept command already runs in the same place.
-		// The worktree must exist before the pane opens, so a reviewer declared
-		// before its writer still gets a real cwd.
-		cwd := plan.MinionDir(p, m)
-		owner := ""
-		switch {
-		case plan.Writes(m.Role):
-			owner = m.ID
-		case m.Of != "":
-			owner = m.Of
-		}
-
-		if owner != "" {
-			lane, err := plan.EnsureWorktree(p.Repo, p.Base, p.Encounter, owner, cwd)
-			if err != nil {
-				res.Failed = append(res.Failed, m.ID)
-				fmt.Fprintf(in.Out, "%s: %v\n", m.ID, err)
-				continue
-			}
-			st.SetLane(owner, lane)
-			if lane.Resumed {
-				fmt.Fprintf(in.Out, "%s: resumed %s at %s, ahead of %s: %d, uncommitted files: %d, %s\n",
-					owner, lane.Branch, lane.Head, p.Base, lane.Ahead, lane.Dirty, lane.Path)
-			}
-			if lane.Recreated {
-				fmt.Fprintf(in.Out, "%s: recreated %s from %s, old branch had no unique commits, %s\n",
-					owner, lane.Branch, p.Base, lane.Path)
-			}
-		}
-
-		var pane string
-		if m.Pane != "" && PaneExists(ctx, h, m.Pane) {
-			pane = m.Pane // the operator's pane wins over the layout
-		} else {
-			t, err := tab(m, cwd)
-			if err != nil {
-				return res, err
-			}
-			pane, err = t.Next(ctx, h, cwd, direction)
-			if err != nil {
-				return res, err
-			}
-		}
-		if m.Pane != "" && pane != m.Pane {
-			fmt.Fprintf(in.Out, "%s: pane %s is gone, using %s\n", m.ID, m.Pane, pane)
-		}
-
-		sessionDir := filepath.Join(dir, "sessions", m.ID)
-		if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		if err := run.one(m); err != nil {
 			return res, err
 		}
-		launch := fleet.Launch{
-			Name: name,
-			Pane: pane,
-			Env:  LaneEnv(p, m),
-			Args: LaneArgs(m.Role, m.Tools, sessionDir),
-		}
-		if err := h.StartAgent(ctx, launch); err != nil {
-			res.Failed = append(res.Failed, m.ID)
-			fmt.Fprintf(in.Out, "%s: %v\n", m.ID, err)
-			continue
-		}
-		setMinion(in.Out, st, m.ID, "spawned", "")
-		st.PinPane(m.ID, pane)
-		res.Spawned = append(res.Spawned, m.ID)
 	}
 	return res, nil
+}
+
+// spawnRun carries one up's fixed inputs across the minions it spawns.
+type spawnRun struct {
+	ctx       context.Context
+	h         fleet.Client
+	in        SpawnInput
+	plan      plan.Plan
+	state     *plan.State
+	agents    map[string]plan.Agent
+	tabs      *spawnTabs
+	res       *SpawnResult
+	direction string
+	dir       string
+}
+
+// one spawns the minion whose agent is not live, or records that it is already
+// live. A worktree failure marks the minion failed and moves on.
+func (r *spawnRun) one(m plan.Minion) error {
+	name := r.state.AgentName(m.ID)
+	if a, live := r.agents[name]; live {
+		setMinion(r.in.Out, r.state, m.ID, "spawned", "already live")
+		r.state.PinPane(m.ID, a.Pane)
+		r.res.Already = append(r.res.Already, m.ID)
+		return nil
+	}
+	cwd, ok := r.laneDir(m)
+	if !ok {
+		return nil
+	}
+	pane, err := r.lanePane(m, cwd)
+	if err != nil {
+		return err
+	}
+	sessionDir := filepath.Join(r.dir, "sessions", m.ID)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		return err
+	}
+	launch := fleet.Launch{
+		Name: name,
+		Pane: pane,
+		Env:  LaneEnv(r.plan, m),
+		Args: LaneArgs(m.Role, m.Tools, sessionDir),
+	}
+	if err := r.h.StartAgent(r.ctx, launch); err != nil {
+		r.res.Failed = append(r.res.Failed, m.ID)
+		fmt.Fprintf(r.in.Out, "%s: %v\n", m.ID, err)
+		return nil
+	}
+	setMinion(r.in.Out, r.state, m.ID, "spawned", "")
+	r.state.PinPane(m.ID, pane)
+	r.res.Spawned = append(r.res.Spawned, m.ID)
+	return nil
+}
+
+// laneDir prepares the lane worktree a minion needs and reports the folder it
+// runs in. A worktree that failed reports the minion failed and returns false.
+func (r *spawnRun) laneDir(m plan.Minion) (string, bool) {
+	// A reviewer reads its writer's worktree, so it starts there, not in
+	// the base checkout. The accept command already runs in the same place.
+	// The worktree must exist before the pane opens, so a reviewer declared
+	// before its writer still gets a real cwd.
+	cwd := plan.MinionDir(r.plan, m)
+	owner := ""
+	switch {
+	case plan.Writes(m.Role):
+		owner = m.ID
+	case m.Of != "":
+		owner = m.Of
+	}
+	if owner != "" {
+		lane, err := plan.EnsureWorktree(r.plan.Repo, r.plan.Base, r.plan.Encounter, owner, cwd)
+		if err != nil {
+			r.res.Failed = append(r.res.Failed, m.ID)
+			fmt.Fprintf(r.in.Out, "%s: %v\n", m.ID, err)
+			return "", false
+		}
+		r.state.SetLane(owner, lane)
+		if lane.Resumed {
+			fmt.Fprintf(r.in.Out, "%s: resumed %s at %s, ahead of %s: %d, uncommitted files: %d, %s\n",
+				owner, lane.Branch, lane.Head, r.plan.Base, lane.Ahead, lane.Dirty, lane.Path)
+		}
+		if lane.Recreated {
+			fmt.Fprintf(r.in.Out, "%s: recreated %s from %s, old branch had no unique commits, %s\n",
+				owner, lane.Branch, r.plan.Base, lane.Path)
+		}
+	}
+	return cwd, true
+}
+
+// lanePane returns the pane the minion runs in: the operator's live pane when
+// the plan pins one, else a split under its role's tab.
+func (r *spawnRun) lanePane(m plan.Minion, cwd string) (string, error) {
+	if m.Pane != "" && PaneExists(r.ctx, r.h, m.Pane) {
+		return m.Pane, nil // the operator's pane wins over the layout
+	}
+	t, err := r.tabs.tab(m, cwd)
+	if err != nil {
+		return "", err
+	}
+	pane, err := t.Next(r.ctx, r.h, cwd, r.direction)
+	if err != nil {
+		return "", err
+	}
+	if m.Pane != "" && pane != m.Pane {
+		fmt.Fprintf(r.in.Out, "%s: pane %s is gone, using %s\n", m.ID, m.Pane, pane)
+	}
+	return pane, nil
+}
+
+// spawnTabs hands out the tab each role runs in, creating the workspace and the
+// tab on first use.
+type spawnTabs struct {
+	ctx    context.Context
+	h      fleet.Client
+	plan   plan.Plan
+	counts map[string]int
+	ws     string
+	tabs   map[string]*TabFor
+}
+
+// tab returns the tab a role runs in, creating the workspace and the tab on
+// first use. The root pane takes the first minion's cwd, so a reviewer's tab
+// opens where the reviewer must read. A resumed encounter reuses the workspace
+// it finds.
+func (st *spawnTabs) tab(m plan.Minion, cwd string) (*TabFor, error) {
+	if t, ok := st.tabs[m.Role]; ok {
+		return t, nil
+	}
+	label := RoleLabel(m.Role, st.counts[m.Role])
+	t := &TabFor{total: st.counts[m.Role]}
+	if st.ws == "" {
+		id, tabID, root, err := st.h.CreateWorkspace(st.ctx, st.plan.Encounter, label, cwd)
+		if err != nil {
+			return nil, err
+		}
+		if err := TagProject(st.ctx, st.h, id, st.plan); err != nil {
+			return nil, err
+		}
+		st.ws, t.tab, t.root = id, tabID, root
+	} else {
+		tabID, root, err := st.h.CreateTab(st.ctx, st.ws, label, cwd)
+		if err != nil {
+			return nil, err
+		}
+		t.tab, t.root = tabID, root
+	}
+	st.tabs[m.Role] = t
+	return t, nil
 }
 
 // LaneVars are the variables a spawned lane carries in its pane environment.
