@@ -1,3 +1,7 @@
+/* global $, applyReply, armed, banner, catalogue, closePane, el, fetchAPI, fleet, focusCompose, loadFleet, pane, paneHash, refreshPane, setPaneState, sheetOpen, sheetPending, sheetPushed, stateOf, target */
+/* exported openSheet, renderPaneActions, renderPaneChrome, stopPane */
+/* eslint-disable no-unused-vars -- exported to the other classic scripts */
+
 // runAction sends one catalogue command. A refusal paints the daemon's message
 // in the banner and changes nothing else; a success refreshes the fleet at
 // once, so the page never waits for the poll to show what it just did.

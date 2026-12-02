@@ -1,3 +1,7 @@
+/* global $, applyReply, banner, closePane, el, fetchAPI, fleet, hasSession, openTextStream, paintTurns, pane, paneHash, renderPaneActions, renderPaneChrome, rowNode, startTimers, syncAsk */
+/* exported jumpLatest, openPane, setView */
+/* eslint-disable no-unused-vars -- exported to the other classic scripts */
+
 // VIEWS are the three view names the address bar carries.
 const VIEWS = ["transcript", "activity", "screen"];
 

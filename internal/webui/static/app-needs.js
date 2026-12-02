@@ -1,3 +1,7 @@
+/* global $, accentOf, el, needCards, needKey, NEED_STATES, paneHash, seen, stateOf, STATE_WORDS */
+/* exported noteSeen, paneRow, renderBox, renderNeeds */
+/* eslint-disable no-unused-vars -- exported to the other classic scripts */
+
 // renderNeeds paints the needs-you strip: one card per blocked or error pane,
 // with the project, the place, the agent's message and how long it has wanted an
 // answer. A strip with nothing to say is absent.

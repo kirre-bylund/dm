@@ -1,3 +1,7 @@
+/* global $, api, applyReply, closePane, decodeColour, DEFAULT_BG, DEFAULT_FG, el, fleet, loadFleet, MARK_MS, openPane, pane, paneHash, pollMarks, pollSession, pollText, queryToken, REFRESH_MS, setTab, setView, stateOf, tab, TEXT_POLL_MS, timers, TOKEN */
+/* exported repaintThumbs, route, setThumbs, startTimers, thumbsOn */
+/* eslint-disable no-unused-vars -- exported to the other classic scripts */
+
 // paintShot draws one snapshot into a canvas. Runs of equally styled cells
 // share one rectangle, so a screen of text costs a few fills per row.
 function paintShot(canvas, snap) {

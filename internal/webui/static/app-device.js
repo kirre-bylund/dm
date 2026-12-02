@@ -1,3 +1,7 @@
+/* global $, banner, fetchAPI */
+/* exported loadNotify, setCollapsed, storedCollapsed, storedNotify, toggleNotify */
+/* eslint-disable no-unused-vars -- exported to the other classic scripts */
+
 // COLLAPSE_KEY is where this device keeps its answer.
 const COLLAPSE_KEY = "dm.paneCollapsed";
 

@@ -1,3 +1,7 @@
+/* global $, banner, disarm, fetchAPI, pane */
+/* exported attachImage, decodeColour, DEFAULT_BG, DEFAULT_FG, sendText */
+/* eslint-disable no-unused-vars -- exported to the other classic scripts */
+
 // SEND_ROWS is how many rows the composer grows to before it scrolls inside
 // itself. SEND_VH caps that on a short window first, so a landscape phone never
 // gives the composer half the screen.

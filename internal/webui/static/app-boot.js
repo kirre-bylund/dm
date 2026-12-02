@@ -1,3 +1,5 @@
+/* global $, activeScroll, attachImage, closePane, closePictures, closeSheet, closeTextStream, composePost, dismissSheet, fleet, jumpLatest, loadFleet, loadNotify, loadOlder, markFollow, notifyOn, openSheet, paintNotify, pane, refreshPane, renderPaneActions, renderThumbs, repaintThumbs, repaintTimer, route, sendGrow, sendText, setCollapsed, setThumbs, sheetOpen, startTimers, stopPane, stopTimers, storedCollapsed, storedNotify, tab, thumbsOn, toggleNotify */
+
 $("pane-close").addEventListener("click", () => closePane());
 $("pane-stop").addEventListener("click", stopPane);
 $("pane-collapse").addEventListener("click", () => {

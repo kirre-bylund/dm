@@ -1,3 +1,7 @@
+/* global $, agoText, askState, closeTextStream, disarm, el, markFollow, paintAsk, pane, startTimers, tab */
+/* exported actRow, askRow, clockOf, closePane, costText */
+/* eslint-disable no-unused-vars -- exported to the other classic scripts */
+
 
 // actRow is one step as an activity row: its mark, the argument that matters,
 // its duration or outcome, then its age and the first line it said.
