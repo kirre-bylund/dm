@@ -1,0 +1,198 @@
+package planview
+
+// The key decoder the three views bind against. It reads a byte stream, not a
+// terminal: the loop hands it what stdin returned and it names the keys.
+//
+// The names are the ones the views already switch on, which are bubbletea's
+// spellings: "j", " ", "enter", "tab", "backspace", "esc", "up", "home",
+// "pgup", "ctrl+c". Keeping that vocabulary is what makes the move off
+// bubbletea a port and not a rewrite.
+//
+// Every sequence below is quoted from dm's own client, not invented:
+// internal/keymap/config_model.go's KeySequences (arrows, shift-tab, pgup,
+// pgdn, ctrl+a..ctrl+z, enter, backspace, esc, space) and
+// internal/client/client_form.go's formEscapeSeqs (home, end, delete).
+// internal/client/client_input.go's escapeRun decides how many bytes one
+// sequence takes.
+
+import "unicode/utf8"
+
+// Key is one decoded key event. Name is the key's name in the views'
+// vocabulary; a printable key's name is the rune itself, so a prompt that
+// collects text appends it. An empty name is a sequence nothing binds: the
+// caller drops it.
+type Key struct {
+	Name string
+}
+
+// Decode reads one key from the head of buf. It returns the key and the bytes
+// it used, and false when buf holds only part of a sequence: the caller keeps
+// the bytes and tries again after the next read. A lone esc is the esc key, at
+// once, because esc is the dismiss key and waiting on it would stall the view.
+func Decode(buf []byte) (Key, int, bool) {
+	if len(buf) == 0 {
+		return Key{}, 0, false
+	}
+	b := buf[0]
+	if b == 0x1b {
+		return decodeEscape(buf)
+	}
+	switch {
+	case b == 0x0d || b == 0x0a:
+		// KeySequences maps enter to CR and LF: a terminal in raw mode sends
+		// CR for the return key and a pty may send LF.
+		return Key{Name: "enter"}, 1, true
+	case b == 0x09:
+		return Key{Name: "tab"}, 1, true
+	case b == 0x7f || b == 0x08:
+		// KeySequences maps backspace to DEL and BS. Bubbletea calls BS ctrl+h,
+		// but no view binds ctrl+h and every one binds backspace.
+		return Key{Name: "backspace"}, 1, true
+	case b == 0x20:
+		// Bubbletea's name for space, which is the prefix key in the plan view.
+		// The keymap config spells the same key "space".
+		return Key{Name: " "}, 1, true
+	case b < 0x20:
+		return Key{Name: ctrlName(b)}, 1, true
+	case b < 0x7f:
+		return Key{Name: string(rune(b))}, 1, true
+	}
+	return decodeRune(buf)
+}
+
+// DecodeAll decodes every complete key in buf and returns them with the bytes
+// of an unfinished sequence, which the caller keeps for the next read.
+func DecodeAll(buf []byte) ([]Key, []byte) {
+	var keys []Key
+	for len(buf) > 0 {
+		k, n, ok := Decode(buf)
+		if !ok {
+			break
+		}
+		keys = append(keys, k)
+		buf = buf[n:]
+	}
+	return keys, buf
+}
+
+// decodeEscape names the key an escape sequence spells. An esc that starts a
+// CSI ([) or SS3 (O) sequence waits for the sequence's final byte; any other
+// byte after an esc is Alt+key, which escapeRun treats as one key.
+func decodeEscape(buf []byte) (Key, int, bool) {
+	if len(buf) == 1 {
+		return Key{Name: "esc"}, 1, true
+	}
+	n, done := seqLen(buf)
+	if !done {
+		return Key{}, 0, false
+	}
+	if name, ok := escapeNames[string(buf[:n])]; ok {
+		return Key{Name: name}, n, true
+	}
+	if buf[1] != '[' && buf[1] != 'O' {
+		// Alt+key. The rest of a multi-byte key belongs to the same event, the
+		// way escapeRun keeps it, so a stray byte never reaches a prompt.
+		k, _, ok := Decode(buf[1:])
+		if !ok {
+			return Key{}, 0, false
+		}
+		return Key{Name: "alt+" + k.Name}, n, true
+	}
+	// A sequence no view binds, such as a function key. It is consumed whole so
+	// its tail is not read as text.
+	return Key{}, n, true
+}
+
+// escapeNames is the escape sequence table. The sources are named at the top of
+// the file; the SS3 forms are the same keys from a terminal in application
+// cursor mode, which escapeRun already accepts.
+var escapeNames = map[string]string{
+	"\x1b[A":  "up",
+	"\x1b[B":  "down",
+	"\x1b[C":  "right",
+	"\x1b[D":  "left",
+	"\x1bOA":  "up",
+	"\x1bOB":  "down",
+	"\x1bOC":  "right",
+	"\x1bOD":  "left",
+	"\x1b[Z":  "shift+tab",
+	"\x1b[5~": "pgup",
+	"\x1b[6~": "pgdown",
+	"\x1b[H":  "home",
+	"\x1b[1~": "home",
+	"\x1b[F":  "end",
+	"\x1b[4~": "end",
+	"\x1b[3~": "delete",
+}
+
+// seqLen reports how many leading bytes belong to the escape sequence at the
+// head of buf, and whether the sequence is finished. It is escapeRun from
+// internal/client/client_input.go: an esc, then '[' or 'O', then bytes until a
+// final byte in 0x40..0x7e. A lone esc is one byte and finished; an esc and any
+// other byte is one Alt+key pair.
+func seqLen(buf []byte) (n int, done bool) {
+	if len(buf) == 0 || buf[0] != 0x1b {
+		return 0, false
+	}
+	i := 1
+	if i < len(buf) && (buf[i] == '[' || buf[i] == 'O') {
+		i++
+		for i < len(buf) {
+			c := buf[i]
+			i++
+			if c >= 0x40 && c <= 0x7e {
+				return i, true
+			}
+		}
+		return i, false
+	}
+	if i < len(buf) && buf[i] != 0x1b {
+		i++
+		for i < len(buf) && buf[i]&0xc0 == 0x80 {
+			i++
+		}
+	}
+	return i, true
+}
+
+// ctrlName names a control byte the way bubbletea does: 0x01 to 0x1a are
+// ctrl+a to ctrl+z, and the five bytes above them have their own names.
+func ctrlName(b byte) string {
+	switch {
+	case b == 0:
+		return "ctrl+@"
+	case b < 0x1b:
+		return "ctrl+" + string(rune('a'+b-1))
+	}
+	return map[byte]string{
+		0x1c: "ctrl+\\",
+		0x1d: "ctrl+]",
+		0x1e: "ctrl+^",
+		0x1f: "ctrl+_",
+	}[b]
+}
+
+// decodeRune reads one multi-byte rune. A lead byte with too few bytes yet is
+// still arriving; any other stray byte is dropped one byte wide, the way
+// textRune in internal/client/client_input.go drops one.
+func decodeRune(buf []byte) (Key, int, bool) {
+	lead := 0
+	switch {
+	case buf[0] >= 0xc2 && buf[0] <= 0xdf:
+		lead = 2
+	case buf[0] >= 0xe0 && buf[0] <= 0xef:
+		lead = 3
+	case buf[0] >= 0xf0 && buf[0] <= 0xf4:
+		lead = 4
+	default:
+		return Key{}, 1, true
+	}
+	if len(buf) < lead {
+		return Key{}, 0, false
+	}
+	r, size := utf8.DecodeRune(buf)
+	if r == utf8.RuneError {
+		return Key{}, size, true
+	}
+	return Key{Name: string(r)}, size, true
+}
