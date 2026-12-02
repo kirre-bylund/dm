@@ -1,19 +1,25 @@
 package planview
 
 // The frames a command runs, with the flags already parsed by the router. The
-// flags, the usage text and the encounter refusal stay in internal/dungeon; this
-// is the model and the program.
+// flags, the usage text and the encounter refusal stay in internal/dungeon;
+// this is the model and the loop.
+//
+// The loop is the runtime's: stdin in raw mode, a decoded key stream, a full
+// frame per change, the refresh ticker and SIGWINCH. A model never touches the
+// terminal; it takes keys and answers and paints rows.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"dm/internal/plan"
-
-	tea "github.com/charmbracelet/bubbletea"
 )
 
 // ViewOptions is one `dungeon view`: what the operator asked for, already
@@ -47,12 +53,11 @@ func Run(ctx context.Context, o ViewOptions) int {
 		pick.mode, pick.hideSettled = o.Mode, o.HideSettled
 		pick.width, pick.height = o.Width, o.Height
 		pick.choosing = o.Choosing
-		prog := tea.NewProgram(pick, tea.WithAltScreen(), tea.WithContext(ctx))
-		if _, err := prog.Run(); err != nil {
-			fmt.Fprintf(o.ErrOut, "dungeon: %v\n", err)
-			return 2
+		if o.Once || !IsTerminal(o.Out) {
+			fmt.Fprint(o.Out, pick.View())
+			return 0
 		}
-		return 0
+		return runLive(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &planLive{m: pick})
 	}
 
 	m := newViewModel(o.PlanPath, o.StatePath, o.Interval)
@@ -87,12 +92,7 @@ func Run(ctx context.Context, o ViewOptions) int {
 		fmt.Fprint(o.Out, m.View())
 		return 0
 	}
-	prog := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
-	if _, err := prog.Run(); err != nil {
-		fmt.Fprintf(o.ErrOut, "dungeon: %v\n", err)
-		return 2
-	}
-	return 0
+	return runLive(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &planLive{m: m})
 }
 
 // FleetOptionsVM is one `dungeon fleet`, with the flags already parsed.
@@ -130,23 +130,297 @@ func RunFleet(ctx context.Context, o FleetOptionsVM) int {
 		keep := fleetFirstKey(model, m.expanded)
 		m.rebuildOrder(keep)
 		m.preview, m.previewFor, m.previewHeader, m.previewErr = fleetPreview(ctx, o.Session, o.Backend, model, keep)
-		fmt.Fprint(o.Out, m.View())
+		// A frame with no terminal is text: the one-shot frame has always been
+		// plain, so the painted runs are read back as text.
+		fmt.Fprint(o.Out, stripStyles(m.View()))
 		return 0
 	}
-	prog := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
-	if _, err := prog.Run(); err != nil {
-		fmt.Fprintf(o.ErrOut, "dungeon: %v\n", err)
-		return 2
-	}
-	return 0
+	return runLive(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &fleetLive{m: m})
 }
 
 // Frame renders one frame of the plan view at the given size: the table the
 // `view --once` verb prints, for a caller that wants the rows without running a
-// program.
+// loop.
 func Frame(planPath, statePath string, width, height int) string {
 	m := newViewModel(planPath, statePath, time.Second)
 	m.width, m.height = width, height
 	m = m.applyRefresh(loadSnapshot(planPath, statePath))
 	return m.View()
+}
+
+// --- the loop ---------------------------------------------------------------
+
+// live is the model the loop drives: it takes a size, a key and an answer,
+// asks for work on a tick, and paints one frame. Every view in this package is
+// one of these, so the loop knows neither of them by name.
+type live interface {
+	resize(cols, rows int)
+	key(k Key) []loopCmd
+	tick() []loopCmd
+	apply(msg any)
+	paint(w io.Writer) error
+}
+
+// loopCmd is one thing a key or a tick asks the loop for, besides the repaint.
+// Exactly one field is set; the zero value is nothing to do. A read runs off
+// the key path and its answer comes back through apply; a process runs with
+// the terminal in its hands; quit ends the loop.
+type loopCmd struct {
+	read func() any
+	exec *fleetProcess
+	quit bool
+}
+
+// planLive is the plan view as the loop sees it.
+type planLive struct{ m viewModel }
+
+func (p *planLive) resize(cols, rows int) { p.m = p.m.resize(cols, rows) }
+
+func (p *planLive) key(k Key) []loopCmd {
+	next, action := p.m.key(k)
+	p.m = next
+	switch action {
+	case keyQuit:
+		return []loopCmd{{quit: true}}
+	case keyReload:
+		return []loopCmd{{read: func() any { return next.reload() }}}
+	case keyFocus:
+		return []loopCmd{{read: func() any { return next.focus() }}}
+	}
+	return nil
+}
+
+func (p *planLive) tick() []loopCmd {
+	run := p.m
+	return []loopCmd{{read: func() any { return run.reload() }}}
+}
+
+func (p *planLive) apply(msg any) {
+	switch msg := msg.(type) {
+	case refreshedMsg:
+		p.m = p.m.applyRefresh(msg)
+	case focusMsg:
+		p.m = p.m.applyFocus(msg)
+	}
+}
+
+func (p *planLive) paint(w io.Writer) error { return WriteFrame(p.m, w) }
+
+// fleetLive is the fleet view as the loop sees it.
+type fleetLive struct{ m fleetViewModel }
+
+func (f *fleetLive) resize(cols, rows int) {
+	f.m.width, f.m.height = cols, rows
+	f.m.sizePlan()
+}
+
+func (f *fleetLive) key(k Key) []loopCmd { return fleetCmds(f.m.key(k)) }
+
+func (f *fleetLive) tick() []loopCmd {
+	next, cmds := f.m.onTick()
+	f.m = next
+	return fleetCmds(cmds)
+}
+
+func (f *fleetLive) apply(msg any) {
+	next, _ := f.m.update(msg)
+	f.m = next
+}
+
+func (f *fleetLive) paint(w io.Writer) error {
+	s := NewScreen(max(1, f.m.width), max(1, f.m.height))
+	f.m.fill(s)
+	return s.Paint(w)
+}
+
+// fleetCmds turns the fleet's commands into the loop's.
+func fleetCmds(cmds []fleetCmd) []loopCmd {
+	out := make([]loopCmd, 0, len(cmds))
+	for _, c := range cmds {
+		switch {
+		case c.quit:
+			out = append(out, loopCmd{quit: true})
+		case c.exec != nil:
+			out = append(out, loopCmd{exec: c.exec})
+		case c.read != nil:
+			read := c.read
+			out = append(out, loopCmd{read: func() any { return read() }})
+		}
+	}
+	return out
+}
+
+// runLive draws one view on the terminal until it quits. The terminal is
+// restored on every path out, including the ones the operator did not choose.
+func runLive(ctx context.Context, in *os.File, out, errOut io.Writer, interval time.Duration, view live) int {
+	if interval <= 0 {
+		interval = time.Second
+	}
+	term, err := OpenTerminal(in)
+	if err != nil {
+		fmt.Fprintf(errOut, "dungeon: %v\n", err)
+		return 2
+	}
+	// Close the terminal the loop is holding when it leaves, which is not always
+	// the one it opened: a program that took the terminal gives it back.
+	defer func() { _ = term.Close() }()
+
+	if cols, rows := term.Size(); cols > 0 && rows > 0 {
+		view.resize(cols, rows)
+	}
+	if err := Enter(out); err != nil {
+		fmt.Fprintf(errOut, "dungeon: %v\n", err)
+		return 2
+	}
+	defer func() { _ = Leave(out) }()
+
+	keys := make(chan []byte, 64)
+	go readKeys(in, keys)
+	answers := make(chan any, 16)
+	// SIGWINCH re-reads the size; a stop signal ends the loop with the terminal
+	// restored, which an unhandled signal would not.
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(stop)
+
+	// A frame that cannot be written means the terminal is gone: there is
+	// nothing left to draw on, so the loop ends.
+	paint := func() bool { return view.paint(out) == nil }
+
+	// run does the work one key or tick asked for. quit ends the loop; a failure
+	// to take the terminal back after a program is fatal to it.
+	quit := false
+	var failed error
+	run := func(cmds []loopCmd) {
+		for _, cmd := range cmds {
+			switch {
+			case cmd.quit:
+				quit = true
+			case cmd.read != nil:
+				read := cmd.read
+				go func() { answers <- read() }()
+			case cmd.exec != nil:
+				// The program needs the terminal: give it back, run it, and
+				// take the screen again. Its notice is the next thing the model
+				// sees, so a failure is reported where the keys are.
+				_ = Leave(out)
+				_ = term.Close()
+				msg := runProcess(cmd.exec, in, out, errOut)
+				term, err = OpenTerminal(in)
+				if err == nil {
+					err = Enter(out)
+				}
+				if err != nil {
+					failed = err
+					quit = true
+					return
+				}
+				if cols, rows := term.Size(); cols > 0 && rows > 0 {
+					view.resize(cols, rows)
+				}
+				view.apply(msg)
+			}
+			if quit {
+				return
+			}
+		}
+	}
+
+	if !paint() {
+		return 0
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	var pending []byte
+	for {
+		select {
+		case <-ctx.Done():
+			return 0
+
+		case <-stop:
+			return 0
+
+		case chunk, ok := <-keys:
+			if !ok {
+				return 0
+			}
+			pending = append(pending, chunk...)
+			var decoded []Key
+			decoded, pending = DecodeAll(pending)
+			for _, k := range decoded {
+				run(view.key(k))
+				if quit {
+					return liveExit(failed, errOut)
+				}
+			}
+			if !paint() {
+				return 0
+			}
+
+		case msg := <-answers:
+			view.apply(msg)
+			if !paint() {
+				return 0
+			}
+
+		case <-ticker.C:
+			run(view.tick())
+			if quit {
+				return liveExit(failed, errOut)
+			}
+			if !paint() {
+				return 0
+			}
+
+		case <-term.Resized():
+			// A pty that reports no size is not a terminal size: the model
+			// keeps the geometry it was built with rather than drawing a frame
+			// one cell wide.
+			if cols, rows := term.Size(); cols > 0 && rows > 0 {
+				view.resize(cols, rows)
+			}
+			if !paint() {
+				return 0
+			}
+		}
+	}
+}
+
+// liveExit is the loop's answer once it stopped for a reason it did not choose.
+func liveExit(failed error, errOut io.Writer) int {
+	if failed == nil {
+		return 0
+	}
+	fmt.Fprintf(errOut, "dungeon: %v\n", failed)
+	return 2
+}
+
+// readKeys pumps stdin into keys. A read that fails closes the channel: a
+// closed stdin ends the view, as it ended the program this loop replaced.
+func readKeys(in *os.File, keys chan<- []byte) {
+	buf := make([]byte, 4096)
+	for {
+		n, err := in.Read(buf)
+		if n > 0 {
+			keys <- append([]byte(nil), buf[:n]...)
+		}
+		if err != nil {
+			close(keys)
+			return
+		}
+	}
+}
+
+// runProcess runs one program with the terminal in its hands: cooked, on the
+// main screen, drawing whatever it likes. The answer is the notice the view
+// shows when it comes back.
+func runProcess(p *fleetProcess, in *os.File, out, errOut io.Writer) any {
+	cmd := exec.Command(p.args[0], p.args[1:]...)
+	cmd.Dir = p.dir
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
+	if err := cmd.Run(); err != nil {
+		return fleetNoticeMsg{text: p.errorLabel, err: err}
+	}
+	return fleetNoticeMsg{text: p.doneText}
 }

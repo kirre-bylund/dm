@@ -1,14 +1,10 @@
 package planview
 
-import "github.com/charmbracelet/lipgloss"
-
-// View clamps the frame to the terminal. A frame one line taller than the
-// screen scrolls the alt screen and pushes the header off the top, and the
-// operator then loses the counts they were reading. The clamp is the guarantee:
-// the renderer may be wrong about its budget, the frame still fits.
-func (m viewModel) View() string {
-	if m.width <= 0 || m.height <= 0 {
-		return m.render()
-	}
-	return lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(m.height).Render(m.render())
-}
+// View is the plan view's frame as text: what `view --once` prints and what a
+// caller with no terminal asks for. The live loop does not use it, it paints the
+// same rows through the runtime's Screen.
+//
+// The frame clamps itself: render() cuts the block to the model's geometry, so a
+// frame one line taller than the screen cannot scroll the alt screen and push
+// the header off the top.
+func (m viewModel) View() string { return m.render() }
