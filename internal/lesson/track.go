@@ -1,10 +1,5 @@
 package lesson
 
-// Tracks are the tour's content. Every step here stays inside what the browser
-// build really does: a pretend shell over one project, and a real client with
-// splits, zoom, swap, the rail, the layout presets, windows, workspaces and
-// scrollback.
-
 // Tracks is every track the tour offers, in order.
 var Tracks = []Track{
 	{

@@ -265,8 +265,6 @@ func (v *Viewer) frame(m wire.Msg) error {
 		}
 		return v.snapshot(m.Snap)
 	case "screen", "scrub":
-		// A scrub is the repaired picture after a redaction toggle came back
-		// on. It replaces the pane's screen the way a screen frame does.
 		return v.screen(m)
 	case "bytes":
 		return v.bytes(m)

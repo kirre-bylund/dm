@@ -523,8 +523,6 @@ func LoadStateAt(root, name string) (*State, error) {
 	// A hand-edited or interleaved state file loads grouped, because the rail
 	// and the cycle keys both read the slice order.
 	st.GroupWorkspaces()
-	// Windows used to be named by position. Rename the unchanged numeric ones
-	// after the folder they start in, which is what a new window gets now.
 	for _, ws := range st.Workspaces {
 		for _, w := range ws.Windows {
 			if !numericName(w.Name) {
