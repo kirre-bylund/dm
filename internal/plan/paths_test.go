@@ -491,6 +491,13 @@ func TestBlindStateAllowsTheDungeonRepo(t *testing.T) {
 // package line.
 func gitRepo(t *testing.T) string {
 	t.Helper()
+	// A CI runner has no user.name or user.email. The engine commits lane work
+	// through GitRun, not through the helper below, so the identity must be in
+	// the test process too.
+	t.Setenv("GIT_AUTHOR_NAME", "test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
 	dir := t.TempDir()
 	run := func(args ...string) {
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
@@ -502,6 +509,9 @@ func gitRepo(t *testing.T) string {
 		}
 	}
 	run("init", "-q", "-b", "main")
+	// A CI runner may set core.fileMode false globally. The guard refuses such
+	// a worktree by design, so pin the test repo to a tree git can see.
+	run("config", "core.fileMode", "true")
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

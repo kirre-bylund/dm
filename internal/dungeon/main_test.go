@@ -50,6 +50,12 @@ worktree-path = "{{ repo_path }}/../{{ repo }}.worktrees/{{ branch | sanitize }}
 	os.Setenv("WORKTRUNK_CONFIG_PATH", cfg)
 	os.Setenv("DM_PANE", "w9:p9") // every dispatch has a parent pane
 	os.Unsetenv("DM_SESSION")     // never inherit the operator's dm session
+	// A CI runner has no user.name or user.email, and the land tests make
+	// commits through the engine rather than a helper that sets them.
+	os.Setenv("GIT_AUTHOR_NAME", "test")
+	os.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	os.Setenv("GIT_COMMITTER_NAME", "test")
+	os.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.RemoveAll(state)
