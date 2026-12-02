@@ -10,6 +10,33 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
+// fleetPress feeds one key to the view, the way the runtime's decoder will.
+func fleetPress(m *fleetViewModel, name string) []fleetCmd {
+	return m.key(Key{Name: name})
+}
+
+// fleetRun runs a command's read and feeds its event back, the way the loop
+// does. A command that needs the terminal is skipped: no test hands one over.
+func fleetRun(t *testing.T, m fleetViewModel, cmds []fleetCmd) fleetViewModel {
+	t.Helper()
+	for _, c := range cmds {
+		if c.read == nil {
+			continue
+		}
+		next, _ := m.update(c.read())
+		m = next
+	}
+	return m
+}
+
+// fleetShimKey feeds one program key through the model's tea entry point, which
+// is where the pane routing lives until run-port moves the loop onto the runtime.
+func fleetShimKey(t *testing.T, m fleetViewModel, k tea.KeyMsg) fleetViewModel {
+	t.Helper()
+	next, _ := m.Update(k)
+	return next.(fleetViewModel)
+}
+
 // A key printed in the actions box runs its action. Arrow keys and enter still
 // choose, but a named shortcut must not need a second press to fire.
 func TestFleetActionBoxKeysRunDirectly(t *testing.T) {
@@ -29,7 +56,9 @@ func TestFleetActionBoxKeysRunDirectly(t *testing.T) {
 	}
 
 	m.overlay = "actions"
-	m.actionKey("e")
+	if cmds := m.actionKey(Key{Name: "e"}); len(cmds) != 0 {
+		t.Fatalf("a fold toggles in place, it asks the loop for nothing: %+v", cmds)
+	}
 	if m.overlay != "" {
 		t.Fatalf("running an action must close the box, overlay %q", m.overlay)
 	}
@@ -40,11 +69,11 @@ func TestFleetActionBoxKeysRunDirectly(t *testing.T) {
 	// h on a row with no hunk session answers with a notice, not silence.
 	m.rebuildOrder(fleetRowKey(model.Rows[0]))
 	m.overlay = "actions"
-	cmd := m.actionKey("h")
-	if cmd == nil {
-		t.Fatal("h must run the hunk action")
+	cmds := m.actionKey(Key{Name: "h"})
+	if len(cmds) != 1 || cmds[0].read == nil {
+		t.Fatalf("h must ask the loop for the hunk read: %+v", cmds)
 	}
-	msg, ok := cmd().(fleetNoticeMsg)
+	msg, ok := cmds[0].read().msg.(fleetNoticeMsg)
 	if !ok || !strings.Contains(msg.text, "no hunk session") {
 		t.Fatalf("h ran nothing useful: %+v", msg)
 	}
@@ -87,12 +116,11 @@ func fleetSplitFixture(t *testing.T) fleetViewModel {
 	m.model = model
 	m.rebuildOrder(fleetRowKey(model.Rows[1])) // B
 
-	cmd := m.key("enter")
-	if cmd == nil {
+	cmds := fleetPress(&m, "enter")
+	if len(cmds) == 0 {
 		t.Fatal("enter must load the encounter")
 	}
-	next, _ := m.Update(cmd())
-	return next.(fleetViewModel)
+	return fleetRun(t, m, cmds)
 }
 
 // Enter on any row opens that encounter under the fleet: the split keeps the
@@ -143,12 +171,11 @@ func TestFleetEnterOpensAPlanWithoutState(t *testing.T) {
 		Sources:    plan.FleetSources{Worktrunk: plan.FleetSource{Available: true}, Hunk: plan.FleetSource{Available: true}},
 	}
 	m.rebuildOrder(fleetRowKey(m.model.Rows[0]))
-	cmd := m.key("enter")
-	if cmd == nil || m.plan == nil {
+	cmds := fleetPress(&m, "enter")
+	if len(cmds) == 0 || m.plan == nil {
 		t.Fatal("enter must open a plan even without a state file")
 	}
-	next, _ := m.Update(cmd())
-	mm := next.(fleetViewModel)
+	mm := fleetRun(t, m, cmds)
 	if mm.plan.err != nil {
 		t.Fatalf("a missing state is not an unreadable plan: %v", mm.plan.err)
 	}
@@ -159,8 +186,9 @@ func TestFleetEnterOpensAPlanWithoutState(t *testing.T) {
 func TestFleetSplitTabAndEsc(t *testing.T) {
 	m := fleetSplitFixture(t)
 
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
-	m = next.(fleetViewModel)
+	// The split's routing runs through the bridge: the plan pane is still a
+	// program model until run-port moves the loop onto the runtime.
+	m = fleetShimKey(t, m, tea.KeyMsg{Type: tea.KeyTab})
 	if m.focus != "fleet" {
 		t.Fatalf("tab must move the focus to the fleet, got %q", m.focus)
 	}
@@ -168,8 +196,7 @@ func TestFleetSplitTabAndEsc(t *testing.T) {
 		t.Fatal("the footer must name the pane that holds the focus")
 	}
 
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
-	m = next.(fleetViewModel)
+	m = fleetShimKey(t, m, tea.KeyMsg{Type: tea.KeyTab})
 	if m.focus != "plan" {
 		t.Fatalf("tab must move the focus back to the plan, got %q", m.focus)
 	}
@@ -179,8 +206,7 @@ func TestFleetSplitTabAndEsc(t *testing.T) {
 
 	// Esc inside an overlay closes the overlay, never the split.
 	m.plan.overlay = "detail"
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = next.(fleetViewModel)
+	m = fleetShimKey(t, m, tea.KeyMsg{Type: tea.KeyEsc})
 	if m.plan == nil {
 		t.Fatal("esc inside a plan overlay must not close the split")
 	}
@@ -188,8 +214,7 @@ func TestFleetSplitTabAndEsc(t *testing.T) {
 		t.Fatalf("esc must close the plan overlay first, overlay %q", m.plan.overlay)
 	}
 
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = next.(fleetViewModel)
+	m = fleetShimKey(t, m, tea.KeyMsg{Type: tea.KeyEsc})
 	if m.plan != nil || m.focus != "fleet" {
 		t.Fatalf("esc at rest must close the split: open %v focus %q", m.plan != nil, m.focus)
 	}
@@ -214,7 +239,7 @@ func TestFleetEnterOnAnUnreadablePlanSaysWhy(t *testing.T) {
 	if !ok || !it.broken {
 		t.Fatalf("the broken encounter must be selectable, got %+v", it)
 	}
-	if cmd := m.key("enter"); cmd != nil {
+	if cmds := fleetPress(&m, "enter"); len(cmds) != 0 {
 		t.Fatal("a plan that will not read must not start a load")
 	}
 	if m.plan != nil {

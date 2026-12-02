@@ -1,19 +1,19 @@
 package planview
 
 import (
+	"bytes"
 	"context"
+	"dm/internal/cells"
 	"dm/internal/plan"
+	"dm/internal/segment"
+	"dm/internal/theme"
 	"encoding/base64"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
-
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 // The fleet view is a renderer over FleetModel. The list reads no plan and no
@@ -21,6 +21,12 @@ import (
 // read is the selected lane's preview on the refresh tick. An opened encounter
 // is the exception: it keeps a whole viewModel, refreshed on the same tick, so
 // the split shows the encounter view's own facts and not a copy of them.
+//
+// The frame is the runtime's: the table paints segment runs into a Screen, the
+// columns are measured by cells, and the keys are the runtime's decoded Key
+// events. Deferred work is a fleetCmd, so the loop that runs it is not this
+// file's business. frame.go carries the one bridge still left: the program's
+// tea.Model entry points, which run.go needs and which run-port deletes.
 
 const (
 	fleetSectionWorking = iota
@@ -36,7 +42,7 @@ const (
 // FAILED and SETTLED fold to one row per encounter.
 var fleetSectionDefs = []struct {
 	label    string
-	style    string
+	status   string
 	folded   bool
 	foldStat string // the status a folded summary carries, empty when it never folds
 }{
@@ -90,6 +96,28 @@ type fleetNoticeMsg struct {
 	err  error
 }
 
+// fleetEvent is one read's answer, wrapped so a read can report any of the
+// fleet's messages without the loop naming their types.
+type fleetEvent struct{ msg any }
+
+// fleetProcess is a program the loop runs with the terminal in its hands: the
+// hunk session, which no renderer can own. The loop reports the two notices.
+type fleetProcess struct {
+	args       []string
+	dir        string
+	doneText   string // the notice when the program exits clean
+	errorLabel string // the notice's label when it does not
+}
+
+// fleetCmd is what a key or a tick asks the loop to do. Exactly one field is
+// set; the zero value is nothing to do. A read runs off the key path, a process
+// runs on the terminal, and quit ends the view.
+type fleetCmd struct {
+	read func() fleetEvent
+	exec *fleetProcess
+	quit bool
+}
+
 type fleetViewModel struct {
 	interval time.Duration
 	backend  string
@@ -140,15 +168,13 @@ func newFleetViewModel(interval time.Duration, backend string) fleetViewModel {
 	}
 }
 
-func (m fleetViewModel) Init() tea.Cmd {
-	return tea.Batch(m.refresh(), tick(m.interval))
-}
-
-func (m fleetViewModel) refresh() tea.Cmd {
+// refresh builds the snapshot read. The loop runs it off the key path and hands
+// the fleetMsg back through update: this file starts no goroutine.
+func (m fleetViewModel) refresh() fleetCmd {
 	backend, keep := m.backend, m.selectedKey()
 	expanded := m.expanded
 	cache, run := m.cache, m.run
-	return func() tea.Msg {
+	return fleetCmd{read: func() fleetEvent {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		model := plan.BuildFleetModel(ctx, plan.FleetOptions{Run: run, Cache: cache})
@@ -162,7 +188,7 @@ func (m fleetViewModel) refresh() tea.Cmd {
 		if m.plan == nil {
 			preview, forKey, header, previewErr = fleetPreview(ctx, m.session, backend, model, keep)
 		}
-		return fleetMsg{
+		return fleetEvent{msg: fleetMsg{
 			model:         model,
 			keep:          keep,
 			preview:       preview,
@@ -170,19 +196,16 @@ func (m fleetViewModel) refresh() tea.Cmd {
 			previewHeader: header,
 			previewErr:    previewErr,
 			at:            at,
-		}
-	}
+		}}
+	}}
 }
 
-func (m fleetViewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+// update applies one message the loop feeds back and returns the work that
+// message asks for.
+func (m fleetViewModel) update(msg any) (fleetViewModel, []fleetCmd) {
 	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.width, m.height = msg.Width, msg.Height
-		m.sizePlan()
-		return m, nil
-
-	case tickMsg:
-		return m, tea.Batch(m.planCmd(), m.refresh(), tick(m.interval))
+	case fleetEvent:
+		return m.update(msg.msg)
 
 	case fleetMsg:
 		m.model = msg.model
@@ -220,27 +243,37 @@ func (m fleetViewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case tea.KeyMsg:
-		return m, m.keyMsg(msg)
+	case Key:
+		return m, m.key(msg)
 	}
 	return m, nil
 }
 
-func (m *fleetViewModel) key(key string) tea.Cmd {
-	if key == "ctrl+c" || key == "q" {
-		return tea.Quit
+// onTick is one refresh tick: the fleet's snapshot and the open plan's, on the
+// same tick so the split never drifts against itself. The loop owns the timer.
+func (m fleetViewModel) onTick() (fleetViewModel, []fleetCmd) {
+	cmds := []fleetCmd{m.refresh()}
+	if cmd := m.planCmd(); cmd.read != nil {
+		cmds = append(cmds, cmd)
+	}
+	return m, cmds
+}
+
+func (m *fleetViewModel) key(k Key) []fleetCmd {
+	if k.Name == "ctrl+c" || k.Name == "q" {
+		return []fleetCmd{{quit: true}}
 	}
 	if m.overlay == "actions" {
-		return m.actionKey(key)
+		return m.actionKey(k)
 	}
 	if m.overlay == "detail" {
-		if key == "esc" {
+		if k.Name == "esc" {
 			m.overlay = ""
 		}
 		return nil
 	}
 	m.notice = ""
-	switch key {
+	switch k.Name {
 	case "tab":
 		if m.plan != nil {
 			m.focus = "plan"
@@ -267,7 +300,7 @@ func (m *fleetViewModel) key(key string) tea.Cmd {
 			m.overlay = "detail"
 		}
 	case "r":
-		return m.refresh()
+		return []fleetCmd{m.refresh()}
 	case " ":
 		if _, ok := m.selectedItem(); ok {
 			m.overlay = "actions"
@@ -290,7 +323,8 @@ var fleetActions = []fleetAction{
 	{"e", "expand or fold failed and settled units"},
 }
 
-func (m *fleetViewModel) actionKey(key string) tea.Cmd {
+func (m *fleetViewModel) actionKey(k Key) []fleetCmd {
+	key := k.Name
 	// The key printed in the box runs its action. Only j, k and enter move the
 	// cursor, so a named shortcut needs no second keypress.
 	for i, action := range fleetActions {
@@ -324,11 +358,11 @@ func (m *fleetViewModel) actionKey(key string) tea.Cmd {
 		}
 		switch fleetActions[m.action].key {
 		case "f":
-			return m.jumpCmd(it)
+			return []fleetCmd{m.jumpCmd(it)}
 		case "h":
-			return m.hunkCmd(it)
+			return []fleetCmd{m.hunkCmd(it)}
 		case "c":
-			return m.copyPaneCmd(it)
+			return []fleetCmd{m.copyPaneCmd(it)}
 		case "e":
 			if it.fold == "" {
 				m.notice = "not a folded row: failed and settled units fold"
@@ -346,34 +380,6 @@ func (m *fleetViewModel) actionKey(key string) tea.Cmd {
 	return nil
 }
 
-// keyMsg routes a key to the pane that holds the focus. The plan pane is a
-// whole dungeon view, so it takes every key it can use except the two that
-// move between the panes.
-func (m *fleetViewModel) keyMsg(msg tea.KeyMsg) tea.Cmd {
-	if m.plan != nil && m.focus == "plan" {
-		return m.planKey(msg)
-	}
-	return m.key(msg.String())
-}
-
-func (m *fleetViewModel) planKey(msg tea.KeyMsg) tea.Cmd {
-	p := m.plan
-	switch msg.String() {
-	case "tab":
-		m.focus = "fleet"
-		return nil
-	case "esc":
-		if m.planAtRest() {
-			m.closePlan()
-			// The preview comes back the moment the split closes, not on the tick.
-			return m.refresh()
-		}
-	}
-	next, cmd := p.Update(msg)
-	*p = next.(viewModel)
-	return cmd
-}
-
 // planAtRest is true when the plan pane holds nothing of its own, so esc hands
 // the keyboard back to the fleet instead of closing something inside the
 func (m *fleetViewModel) planAtRest() bool {
@@ -383,7 +389,7 @@ func (m *fleetViewModel) planAtRest() bool {
 
 // openPlan shows one encounter under the fleet. A unit row lands the plan
 // cursor on that unit, so the innards open where the operator was looking.
-func (m *fleetViewModel) openPlan(it fleetItem) tea.Cmd {
+func (m *fleetViewModel) openPlan(it fleetItem) []fleetCmd {
 	var enc *plan.FleetEncounter
 	for i := range m.model.Encounters {
 		if m.model.Encounters[i].Name == it.encounter {
@@ -415,7 +421,7 @@ func (m *fleetViewModel) openPlan(it fleetItem) tea.Cmd {
 		m.want = it.row.ID
 	}
 	m.sizePlan()
-	return p.refresh()
+	return []fleetCmd{m.planCmd()}
 }
 
 func (m *fleetViewModel) closePlan() {
@@ -428,11 +434,12 @@ func (m *fleetViewModel) closePlan() {
 
 // planCmd re-reads the open plan on the fleet's own tick. One ticker drives
 // both panes, so the split never drifts against itself.
-func (m *fleetViewModel) planCmd() tea.Cmd {
+func (m *fleetViewModel) planCmd() fleetCmd {
 	if m.plan == nil {
-		return nil
+		return fleetCmd{}
 	}
-	return m.plan.refresh()
+	run := m.plan.refresh()
+	return fleetCmd{read: func() fleetEvent { return fleetEvent{msg: run()} }}
 }
 
 // splitHeights gives the fleet the top third of the frame and the open plan
@@ -454,130 +461,84 @@ func (m *fleetViewModel) sizePlan() {
 	m.plan.width, m.plan.height = m.width, planH
 }
 
-// splitView puts the fleet on top and the open plan underneath. The plan keeps
-// its own header, its own footer and its own keys: the split is a geometry,
-// not a second renderer.
-func (m fleetViewModel) splitView() string {
-	if m.height < 16 {
-		// Too short for two panes: the plan takes the frame, and the fleet keeps
-		// only the footer hint that names it.
-		return m.planPane(max(4, m.height-2)) + "\n" + m.footerView()
-	}
-	fleetH, planH := m.splitHeights()
-	if m.overlay == "actions" {
-		// The box needs its rows, and the plan lends them while it is open.
-		fleetH = min(max(fleetH, 10), max(3, m.height-9))
-		planH = max(4, m.height-fleetH-2)
-	}
-	top := m.fleetPane(fleetH)
-	if m.overlay == "actions" {
-		top = overlayBottomRight(top, m.actionBox(), m.width)
-	}
-	return top + "\n" + m.planPane(planH) + "\n" + m.footerView()
-}
-
-// fleetPane draws the list without the preview, sized to the split.
-func (m fleetViewModel) fleetPane(height int) string {
-	rows := max(1, height-m.headerHeight())
-	lines, cursorLine := m.listLines(m.width)
-	lines = window(lines, cursorLine, rows)
-	block := m.headerView() + "\n" + strings.Join(lines, "\n")
-	if pad := height - m.headerHeight() - len(lines); pad > 0 {
-		block += strings.Repeat("\n", pad)
-	}
-	return block
-}
-
-// planPane draws the open plan at the height the split gives it. The plan
-// renders to its own size, so the split hands it one before every frame.
-func (m fleetViewModel) planPane(height int) string {
-	if m.plan == nil {
-		return ""
-	}
-	if m.planLoading {
-		return dimStyle.Render(plan.Truncate("loading "+m.planName+" …", max(1, m.width)))
-	}
-	m.plan.width, m.plan.height = m.width, height
-	lines := strings.Split(m.plan.View(), "\n")
-	if len(lines) > height {
-		lines = lines[:height]
-	}
-	for len(lines) < height {
-		lines = append(lines, "")
-	}
-	return strings.Join(lines, "\n")
-}
-
-func (m fleetViewModel) jumpCmd(it fleetItem) tea.Cmd {
+func (m fleetViewModel) jumpCmd(it fleetItem) fleetCmd {
 	row, backend := it.row, m.backend
 	if row.Pane == "" {
-		return func() tea.Msg { return fleetNoticeMsg{text: "no pane on this row"} }
+		return fleetCmd{read: func() fleetEvent {
+			return fleetEvent{msg: fleetNoticeMsg{text: "no pane on this row"}}
+		}}
 	}
-	return func() tea.Msg {
+	return fleetCmd{read: func() fleetEvent {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		h, err := m.session.open(backend)
 		if err != nil {
-			return fleetNoticeMsg{text: "cannot jump", err: err}
+			return fleetEvent{msg: fleetNoticeMsg{text: "cannot jump", err: err}}
 		}
 		agents, err := h.Agents(ctx)
 		if err != nil {
-			return fleetNoticeMsg{text: "cannot read the lanes", err: err}
+			return fleetEvent{msg: fleetNoticeMsg{text: "cannot read the lanes", err: err}}
 		}
 		for name, agent := range agents {
 			if agent.Pane == row.Pane {
 				if err := m.session.focus(ctx, h, name, ""); err != nil {
-					return fleetNoticeMsg{text: "cannot jump", err: err}
+					return fleetEvent{msg: fleetNoticeMsg{text: "cannot jump", err: err}}
 				}
-				return fleetNoticeMsg{text: "focused " + name}
+				return fleetEvent{msg: fleetNoticeMsg{text: "focused " + name}}
 			}
 		}
 		// No agent answers to the pane, so the focus falls back to the pane's
 		// tab: the same call with an empty name and the pane as its hint.
 		if err := m.session.focus(ctx, h, "", row.Pane); err != nil {
-			return fleetNoticeMsg{text: "pane is gone", err: err}
+			return fleetEvent{msg: fleetNoticeMsg{text: "pane is gone", err: err}}
 		}
-		return fleetNoticeMsg{text: "focused pane " + row.Pane}
-	}
+		return fleetEvent{msg: fleetNoticeMsg{text: "focused pane " + row.Pane}}
+	}}
 }
 
-func (m fleetViewModel) hunkCmd(it fleetItem) tea.Cmd {
+func (m fleetViewModel) hunkCmd(it fleetItem) fleetCmd {
 	row := it.row
 	if !m.model.Sources.Hunk.Available {
 		why := m.model.Sources.Hunk.Err
 		if why == "" {
 			why = "no answer"
 		}
-		return func() tea.Msg { return fleetNoticeMsg{text: "hunk could not be asked: " + why} }
+		return fleetCmd{read: func() fleetEvent {
+			return fleetEvent{msg: fleetNoticeMsg{text: "hunk could not be asked: " + why}}
+		}}
 	}
 	if row.Review == nil || row.Review.Session == "" {
-		return func() tea.Msg { return fleetNoticeMsg{text: "no hunk session on this worktree"} }
+		return fleetCmd{read: func() fleetEvent {
+			return fleetEvent{msg: fleetNoticeMsg{text: "no hunk session on this worktree"}}
+		}}
 	}
 	dir := row.Worktree
 	if dir == "" {
-		return func() tea.Msg { return fleetNoticeMsg{text: "no worktree for this row"} }
+		return fleetCmd{read: func() fleetEvent {
+			return fleetEvent{msg: fleetNoticeMsg{text: "no worktree for this row"}}
+		}}
 	}
-	cmd := exec.Command("hunk", "diff")
-	cmd.Dir = dir
-	return tea.ExecProcess(cmd, func(err error) tea.Msg {
-		if err != nil {
-			return fleetNoticeMsg{text: "hunk", err: err}
-		}
-		return fleetNoticeMsg{text: "closed the hunk session"}
-	})
+	return fleetCmd{exec: &fleetProcess{
+		args:       []string{"hunk", "diff"},
+		dir:        dir,
+		doneText:   "closed the hunk session",
+		errorLabel: "hunk",
+	}}
 }
 
-func (m fleetViewModel) copyPaneCmd(it fleetItem) tea.Cmd {
+func (m fleetViewModel) copyPaneCmd(it fleetItem) fleetCmd {
 	if it.row.Pane == "" {
-		return func() tea.Msg { return fleetNoticeMsg{text: "no pane id on this row"} }
+		return fleetCmd{read: func() fleetEvent {
+			return fleetEvent{msg: fleetNoticeMsg{text: "no pane id on this row"}}
+		}}
 	}
 	pane := it.row.Pane
-	return func() tea.Msg {
+	return fleetCmd{read: func() fleetEvent {
 		// OSC 52 asks the terminal to copy, so no clipboard tool is needed and
 		// the pane never leaves the fleet view.
 		_, _ = fmt.Fprintf(os.Stdout, "\x1b]52;c;%s\a", base64.StdEncoding.EncodeToString([]byte(pane)))
-		return fleetNoticeMsg{text: "asked the terminal to copy " + pane}
-	}
+		return fleetEvent{msg: fleetNoticeMsg{text: "asked the terminal to copy " + pane}}
+	}}
 }
 
 func (m *fleetViewModel) clampCursor() {
@@ -1133,6 +1094,177 @@ func fleetFoldedNoun(it fleetItem) string {
 	return "settled"
 }
 
+// --- the runs the table paints ---------------------------------------------
+
+// fleetTheme is the palette every run carries. The fleet view is one of the
+// renderers stage 3 moved off the old style layer: its colours are the theme's
+// now, so a
+// theme file restyles the table with the rail and the client.
+var fleetTheme = theme.DefaultTheme()
+
+// Every run carries a foreground and a ground: segment.Write paints both, so a
+// run that named neither would inherit whatever the last one left.
+
+func fleetPlain(text string) segment.Seg {
+	return segment.Seg{Text: text, FG: fleetTheme.Palette.RailText, BG: fleetTheme.Palette.RailBG}
+}
+
+func fleetDim(text string) segment.Seg {
+	return segment.Seg{Text: text, FG: fleetTheme.Palette.RailDim, BG: fleetTheme.Palette.RailBG}
+}
+
+func fleetBold(text string) segment.Seg {
+	return segment.Seg{Text: text, FG: fleetTheme.Palette.RailText, BG: fleetTheme.Palette.RailBG, Bold: true}
+}
+
+// fleetSection is the section chip and the PREVIEW head: bold and quiet, so it
+// names a group without competing with the rows under it.
+func fleetSection(text string) segment.Seg {
+	return segment.Seg{Text: text, FG: fleetTheme.Palette.RailHeader, BG: fleetTheme.Palette.RailBG, Bold: true}
+}
+
+// fleetSelected is the row under the cursor: the theme's focus ground, which is
+// the rail's own selected-row idiom. segment has no reverse attribute.
+func fleetSelected(text string) segment.Seg {
+	return segment.Seg{Text: text, FG: fleetTheme.Palette.RailText, BG: fleetTheme.Palette.RailFocusBG, Bold: true}
+}
+
+// fleetStatusRGB maps a unit status to the colour its cell paints, from the
+// theme's own state colours and accents. The families stay the ones the old
+// 256-colour styles used: live amber, ready cyan, blocked red, failed orange,
+// done green, unproven violet, and quiet dim for a unit with nothing to say.
+func fleetStatusRGB(status string) theme.RGB {
+	states := fleetTheme.States
+	switch status {
+	case "working":
+		return states["working"].Colour
+	case "ready":
+		return states["idle"].Colour
+	case "blocked", "unreadable", "rejected":
+		return states["blocked"].Colour
+	case "failed":
+		return fleetTheme.Accents[4]
+	case "done":
+		return states["done"].Colour
+	case "unproven":
+		return fleetTheme.Accents[2]
+	case "waiting", "canceled":
+		return fleetTheme.Palette.RailDim
+	}
+	// planned, and any status the view does not know, read as ordinary text:
+	// the old table had no style for them either.
+	return fleetTheme.Palette.RailText
+}
+
+// fleetStatusBold is the weight the old styles gave a live or failed status.
+func fleetStatusBold(status string) bool {
+	switch status {
+	case "working", "blocked", "failed", "unreadable", "rejected":
+		return true
+	}
+	return false
+}
+
+func fleetStatus(status, text string) segment.Seg {
+	return segment.Seg{
+		Text: text,
+		FG:   fleetStatusRGB(status),
+		BG:   fleetTheme.Palette.RailBG,
+		Bold: fleetStatusBold(status),
+	}
+}
+
+// fleetRule is the full-width rule under the header and above the footer.
+func (m fleetViewModel) fleetRule() []segment.Seg {
+	return []segment.Seg{fleetDim(strings.Repeat("─", max(0, m.width)))}
+}
+
+// fleetSpread puts left and right on one row, right flush against the width,
+// with one cell between them when they would otherwise touch.
+func fleetSpread(left, right []segment.Seg, width int) []segment.Seg {
+	gap := width - segment.SegCells(left) - segment.SegCells(right)
+	gap = max(gap, 1)
+	out := append(append([]segment.Seg{}, left...), fleetPlain(strings.Repeat(" ", gap)))
+	return append(out, right...)
+}
+
+// fleetWindow keeps the cursor visible in a fixed number of rows.
+func fleetWindow(rows [][]segment.Seg, cursor, n int) [][]segment.Seg {
+	if len(rows) <= n {
+		return rows
+	}
+	start := cursor - n/2
+	if start < 0 {
+		start = 0
+	}
+	if start+n > len(rows) {
+		start = len(rows) - n
+	}
+	return rows[start : start+n]
+}
+
+// fleetBox draws a border round content that is inner cells wide, one cell of
+// padding each side. A content row longer than inner is clipped and a shorter
+// one is padded, so every row of the box is the same width.
+func fleetBox(rows [][]segment.Seg, inner int, border theme.RGB) [][]segment.Seg {
+	edge := func(text string) segment.Seg {
+		return segment.Seg{Text: text, FG: border, BG: fleetTheme.Palette.RailBG}
+	}
+	run := func(n int) segment.Seg {
+		return segment.Seg{Text: strings.Repeat(fleetTheme.Glyphs.BorderHorizontal, max(0, n)), FG: border, BG: fleetTheme.Palette.RailBG}
+	}
+	out := make([][]segment.Seg, 0, len(rows)+2)
+	out = append(out, []segment.Seg{
+		edge(fleetTheme.Glyphs.BorderTopLeft),
+		run(inner + 2),
+		edge(fleetTheme.Glyphs.BorderTopRight),
+	})
+	for _, row := range rows {
+		row = segment.ClipSegs(row, inner)
+		if pad := inner - segment.SegCells(row); pad > 0 {
+			row = append(row, fleetPlain(strings.Repeat(" ", pad)))
+		}
+		line := []segment.Seg{edge(fleetTheme.Glyphs.BorderVertical), fleetPlain(" ")}
+		line = append(append(line, row...), fleetPlain(" "), edge(fleetTheme.Glyphs.BorderVertical))
+		out = append(out, line)
+	}
+	out = append(out, []segment.Seg{
+		edge(fleetTheme.Glyphs.BorderBottomLeft),
+		run(inner + 2),
+		edge(fleetTheme.Glyphs.BorderBottomRight),
+	})
+	return out
+}
+
+// fleetOverlay lays box over the last rows of body, flush right. It replaces the
+// covered row whole, as the old overlay did: the box needs its air, and a
+// half covered row reads as neither.
+func fleetOverlay(body, box [][]segment.Seg, width int) [][]segment.Seg {
+	out := append([][]segment.Seg{}, body...)
+	pad := max(0, width-fleetMaxCells(box))
+	offset := len(out) - len(box)
+	for i, line := range box {
+		y := offset + i
+		if y < 0 || y >= len(out) {
+			continue
+		}
+		row := []segment.Seg{fleetPlain(strings.Repeat(" ", pad))}
+		out[y] = append(row, line...)
+	}
+	return out
+}
+
+// fleetMaxCells is the widest row of a block, in cells.
+func fleetMaxCells(rows [][]segment.Seg) int {
+	w := 0
+	for _, row := range rows {
+		w = max(w, segment.SegCells(row))
+	}
+	return w
+}
+
+// --- the table --------------------------------------------------------------
+
 type fleetMetrics struct {
 	status  int
 	id      int
@@ -1143,16 +1275,19 @@ type fleetMetrics struct {
 	age     int
 }
 
+// metrics measures the columns for the rows about to be drawn. Each column is
+// as wide as its widest cell, with the cap the operator's eye needs and the
+// floor that keeps a column from vanishing when no row fills it.
 func (m fleetViewModel) metrics(items []fleetItem) fleetMetrics {
 	mt := fleetMetrics{status: 6, id: 4, lane: 4, pane: 4, branch: 4, changed: 6, age: 4}
 	for _, it := range items {
-		mt.status = max(mt.status, plan.RuneLen(it.status))
-		mt.id = max(mt.id, plan.RuneLen(it.label))
-		mt.lane = max(mt.lane, plan.RuneLen(fleetItemLane(it)))
-		mt.pane = max(mt.pane, plan.RuneLen(fleetItemPane(it)))
-		mt.branch = max(mt.branch, plan.RuneLen(fleetItemBranch(it)))
-		mt.changed = max(mt.changed, plan.RuneLen(fleetItemChanged(it)))
-		mt.age = max(mt.age, plan.RuneLen(fleetAge(it.lastTouch)))
+		mt.status = max(mt.status, cells.Cells(it.status))
+		mt.id = max(mt.id, cells.Cells(it.label))
+		mt.lane = max(mt.lane, cells.Cells(fleetItemLane(it)))
+		mt.pane = max(mt.pane, cells.Cells(fleetItemPane(it)))
+		mt.branch = max(mt.branch, cells.Cells(fleetItemBranch(it)))
+		mt.changed = max(mt.changed, cells.Cells(fleetItemChanged(it)))
+		mt.age = max(mt.age, cells.Cells(fleetAge(it.lastTouch)))
 	}
 	mt.id = min(mt.id, 28)
 	mt.lane = min(mt.lane, 20)
@@ -1161,35 +1296,45 @@ func (m fleetViewModel) metrics(items []fleetItem) fleetMetrics {
 	return mt
 }
 
-func (m fleetViewModel) rowLine(it fleetItem, mt fleetMetrics, width int, selected bool) string {
-	status := plan.Pad(plan.Truncate(it.status, mt.status), mt.status)
-	id := plan.Pad(plan.Truncate(it.label, mt.id), mt.id)
-	lane := plan.Pad(plan.Truncate(fleetItemLane(it), mt.lane), mt.lane)
-	pane := plan.Pad(plan.Truncate(fleetItemPane(it), mt.pane), mt.pane)
-	branch := plan.Pad(plan.Truncate(fleetItemBranch(it), mt.branch), mt.branch)
-	changed := plan.Pad(plan.Truncate(fleetItemChanged(it), mt.changed), mt.changed)
-	when := plan.Pad(plan.Truncate(fleetAge(it.lastTouch), mt.age), mt.age)
+// rowLine draws one row: seven fixed cells and the did column. A cell longer
+// than its column is elided with the theme's mark. The assembled row can still
+// outrun a narrow terminal, so the last rule is the frame's: the cursor row is
+// elided with a mark and padded to the edge, and every other row is clipped
+// where the old frame clamp cut it, without one.
+func (m fleetViewModel) rowLine(it fleetItem, mt fleetMetrics, width int, selected bool) []segment.Seg {
+	status := cells.Pad(cells.Elide(it.status, mt.status), mt.status)
+	id := cells.Pad(cells.Elide(it.label, mt.id), mt.id)
+	lane := cells.Pad(cells.Elide(fleetItemLane(it), mt.lane), mt.lane)
+	pane := cells.Pad(cells.Elide(fleetItemPane(it), mt.pane), mt.pane)
+	branch := cells.Pad(cells.Elide(fleetItemBranch(it), mt.branch), mt.branch)
+	changed := cells.Pad(cells.Elide(fleetItemChanged(it), mt.changed), mt.changed)
+	when := cells.Pad(cells.Elide(fleetAge(it.lastTouch), mt.age), mt.age)
 	did := fleetItemDid(it)
-	plain := fmt.Sprintf("%s  %s  %s  %s  %s  %s  %s  %s", status, id, lane, pane, branch, changed, when, did)
-	plain = plan.Truncate(plain, max(1, width))
+	plain := strings.Join([]string{status, id, lane, pane, branch, changed, when, did}, "  ")
+	plain = cells.Elide(plain, max(1, width))
 	if selected {
-		return selectedStyle.Render(plan.Pad(plain, width))
+		// The cursor covers the whole row, so the ground reaches the frame edge.
+		return []segment.Seg{fleetSelected(cells.Pad(plain, width))}
 	}
-	style := statusStyles[it.status]
+	state := it.status
 	if it.broken {
-		style = statusStyles["blocked"]
+		state = "blocked"
 	}
-	return style.Render(status) + "  " + boldStyle.Render(id) + "  " +
-		dimStyle.Render(lane+"  "+pane+"  "+branch+"  "+changed+"  "+when+"  "+did)
+	runs := []segment.Seg{
+		fleetStatus(state, status), fleetPlain("  "),
+		fleetBold(id), fleetPlain("  "),
+		fleetDim(lane + "  " + pane + "  " + branch + "  " + changed + "  " + when + "  " + did),
+	}
+	return segment.ClipSegs(runs, max(1, width))
 }
 
-func (m fleetViewModel) listLines(width int) ([]string, int) {
+func (m fleetViewModel) listLines(width int) ([][]segment.Seg, int) {
 	items := m.items()
 	if len(items) == 0 {
-		return []string{dimStyle.Render("no encounters under .dungeon")}, 0
+		return [][]segment.Seg{{fleetDim("no encounters under .dungeon")}}, 0
 	}
 	mt := m.metrics(items)
-	var lines []string
+	var lines [][]segment.Seg
 	cursorLine := 0
 	selected := m.selectedKey()
 	section := -1
@@ -1198,9 +1343,11 @@ func (m fleetViewModel) listLines(width int) ([]string, int) {
 		sec := fleetSectionOf(it.status)
 		if sec != section {
 			if section != -1 {
-				lines = append(lines, "")
+				lines = append(lines, nil)
 			}
-			lines = append(lines, sectionStyle.Render(fmt.Sprintf("%s %d", fleetSectionDefs[sec].label, sectionCount[sec])))
+			lines = append(lines, []segment.Seg{
+				fleetSection(fmt.Sprintf("%s %d", fleetSectionDefs[sec].label, sectionCount[sec])),
+			})
 			section = sec
 		}
 		if fleetItemKey(it) == selected {
@@ -1211,53 +1358,177 @@ func (m fleetViewModel) listLines(width int) ([]string, int) {
 	return lines, cursorLine
 }
 
-func (m fleetViewModel) render() string {
+// --- the frame --------------------------------------------------------------
+
+// render is the whole frame, top down, before the frame is clipped to the
+// window. View paints it as text; fill writes it into the runtime's Screen.
+func (m fleetViewModel) render() [][]segment.Seg {
 	if m.err != nil {
-		return titleStyle.Render("dungeon fleet") + "\n\n" + m.err.Error() + "\n\n" +
-			dimStyle.Render("r retry · q quit") + "\n"
+		return [][]segment.Seg{
+			{fleetBold("dungeon fleet")},
+			nil,
+			{fleetPlain(m.err.Error())},
+			nil,
+			{fleetDim("r retry · q quit")},
+			nil,
+		}
 	}
 	if m.overlay == "detail" {
 		// The card is a full frame: a card squeezed into the top third is
 		// unreadable, and esc brings the split back.
-		return m.headerView() + "\n" + m.detailOverlay() + "\n" + m.footerView()
+		out := m.header()
+		out = append(out, m.detailOverlay()...)
+		return append(out, m.footer()...)
 	}
 	if m.plan != nil {
 		return m.splitView()
 	}
+	out := m.header()
 	if m.overlay == "actions" {
-		return m.headerView() + "\n" + overlayBottomRight(m.listBody(), m.actionBox(), m.width) + "\n" + m.footerView()
+		return append(out, append(fleetOverlay(m.listBody(), m.actionBox(), m.width), m.footer()...)...)
 	}
-	return m.headerView() + "\n" + m.listBody() + "\n" + m.footerView()
+	return append(out, append(m.listBody(), m.footer()...)...)
 }
 
-// View clamps the frame to the terminal exactly as the encounter view does.
-func (m fleetViewModel) View() string {
-	if m.width <= 0 || m.height <= 0 {
-		return m.render()
+// rows is the frame clipped to the window: a frame one line taller than the
+// screen scrolls the alt screen and pushes the header off the top, and the
+// operator then loses the counts they were reading. The clamp is the guarantee:
+// the renderer may be wrong about its budget, the frame still fits.
+func (m fleetViewModel) rows() [][]segment.Seg {
+	out := m.render()
+	if m.height > 0 && len(out) > m.height {
+		out = out[:m.height]
 	}
-	return lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(m.height).Render(m.render())
-}
-
-func (m fleetViewModel) headerView() string {
-	left := titleStyle.Render("dungeon fleet")
-	counts := fleetSectionCounts(m.items())
-	right := dimStyle.Render(fmt.Sprintf("%d encounters · %d units", len(m.model.Encounters), len(m.model.Rows)))
-	chips := ""
-	for i, sec := range fleetSectionDefs {
-		if n := counts[i]; n > 0 {
-			chips += "  " + statusStyles[sec.style].Render(fmt.Sprintf("%d %s", n, strings.ToLower(sec.label)))
+	if m.width > 0 {
+		for i := range out {
+			// Every row reaches the frame edge: the block's rule is the full
+			// width, and a row that stopped short would leave the ground behind
+			// it to the terminal.
+			out[i] = segment.ClipSegs(out[i], m.width)
+			if pad := m.width - segment.SegCells(out[i]); pad > 0 {
+				out[i] = append(out[i], fleetPlain(strings.Repeat(" ", pad)))
+			}
 		}
 	}
-	out := spread(left, right, m.width) + "\n" + chips + "\n" +
-		dimStyle.Render(plan.Truncate(fleetSourceLine(m.model, m.modelAt), max(1, m.width))) + "\n"
-	if missing := fleetMissingState(m.model); len(missing) > 0 {
-		note := "state  no state.json for " + strings.Join(missing, ", ") + ": those units read as planned"
-		out += statusStyles["blocked"].Render(plan.Truncate(note, max(1, m.width))) + "\n"
-	}
-	return out + ruleStyle.Render(strings.Repeat("─", max(0, m.width)))
+	return out
 }
 
-// headerHeight counts the lines headerView draws, so the list keeps the frame
+// fill paints the frame into s, one row per screen row. The loop owns the screen
+// transitions and the write; this only fills the rows.
+func (m fleetViewModel) fill(s *Screen) {
+	if s == nil {
+		return
+	}
+	m.width, m.height = s.Cols, s.Rows
+	for y, row := range m.rows() {
+		if y >= s.Rows {
+			break
+		}
+		s.Row(0, y, row)
+	}
+}
+
+// View is the frame as text with the runs' escapes: what --once prints and what
+// the program in frame.go draws.
+func (m fleetViewModel) View() string {
+	rows := m.rows()
+	var buf bytes.Buffer
+	for i, row := range rows {
+		if i > 0 {
+			buf.WriteByte('\n')
+		}
+		for _, s := range row {
+			segment.Write(&buf, s)
+		}
+	}
+	return buf.String()
+}
+
+// splitView puts the fleet on top and the open plan underneath. The plan keeps
+// its own header, its own footer and its own keys: the split is a geometry,
+// not a second renderer.
+func (m fleetViewModel) splitView() [][]segment.Seg {
+	if m.height < 16 {
+		// Too short for two panes: the plan takes the frame, and the fleet keeps
+		// only the footer hint that names it.
+		out := m.planPane(max(4, m.height-2))
+		return append(out, m.footer()...)
+	}
+	fleetH, planH := m.splitHeights()
+	if m.overlay == "actions" {
+		// The box needs its rows, and the plan lends them while it is open.
+		fleetH = min(max(fleetH, 10), max(3, m.height-9))
+		planH = max(4, m.height-fleetH-2)
+	}
+	top := m.fleetPane(fleetH)
+	if m.overlay == "actions" {
+		top = fleetOverlay(top, m.actionBox(), m.width)
+	}
+	out := append(top, m.planPane(planH)...)
+	return append(out, m.footer()...)
+}
+
+// fleetPane draws the list without the preview, sized to the split.
+func (m fleetViewModel) fleetPane(height int) [][]segment.Seg {
+	rows := max(1, height-m.headerHeight())
+	lines, cursorLine := m.listLines(m.width)
+	lines = fleetWindow(lines, cursorLine, rows)
+	out := append(m.header(), lines...)
+	for len(out) < m.headerHeight()+rows {
+		out = append(out, nil)
+	}
+	return out
+}
+
+// planPane draws the open plan at the height the split gives it. The plan
+// renders to its own size, so the split hands it one before every frame. Its
+// lines keep the escapes the encounter view painted; each is one run on the
+// theme's ground, so the plan's own colours stand and its plain text reads on
+// the theme's background rather than black.
+func (m fleetViewModel) planPane(height int) [][]segment.Seg {
+	if m.plan == nil {
+		return nil
+	}
+	if m.planLoading {
+		return [][]segment.Seg{{fleetDim(plan.Truncate("loading "+m.planName+" …", max(1, m.width)))}}
+	}
+	m.plan.width, m.plan.height = m.width, height
+	lines := strings.Split(m.plan.View(), "\n")
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	for len(lines) < height {
+		lines = append(lines, "")
+	}
+	out := make([][]segment.Seg, 0, len(lines))
+	for _, line := range lines {
+		out = append(out, []segment.Seg{fleetPlain(line)})
+	}
+	return out
+}
+
+func (m fleetViewModel) header() [][]segment.Seg {
+	counts := fleetSectionCounts(m.items())
+	right := fleetDim(fmt.Sprintf("%d encounters · %d units", len(m.model.Encounters), len(m.model.Rows)))
+	var chips []segment.Seg
+	for i, sec := range fleetSectionDefs {
+		if n := counts[i]; n > 0 {
+			chips = append(chips, fleetPlain("  "), fleetStatus(sec.status, fmt.Sprintf("%d %s", n, strings.ToLower(sec.label))))
+		}
+	}
+	out := [][]segment.Seg{
+		fleetSpread([]segment.Seg{fleetBold("dungeon fleet")}, []segment.Seg{right}, m.width),
+		chips,
+		{fleetDim(plan.Truncate(fleetSourceLine(m.model, m.modelAt), max(1, m.width)))},
+	}
+	if missing := fleetMissingState(m.model); len(missing) > 0 {
+		note := "state  no state.json for " + strings.Join(missing, ", ") + ": those units read as planned"
+		out = append(out, []segment.Seg{fleetStatus("blocked", plan.Truncate(note, max(1, m.width)))})
+	}
+	return append(out, m.fleetRule())
+}
+
+// headerHeight counts the rows header draws, so the list keeps the frame
 // inside the terminal.
 func (m fleetViewModel) headerHeight() int {
 	h := 4 // title, chips, sources, rule
@@ -1267,31 +1538,30 @@ func (m fleetViewModel) headerHeight() int {
 	return h
 }
 
-func (m fleetViewModel) listBody() string {
+func (m fleetViewModel) listBody() [][]segment.Seg {
 	room := max(6, m.height-m.headerHeight()-2) // 2 is the footer rule and its key line
 	previewH := min(10, max(3, room/3))
 	rows := max(3, room-previewH)
 	lines, cursorLine := m.listLines(m.width)
-	lines = window(lines, cursorLine, rows)
-	body := strings.Join(lines, "\n")
-	if pad := rows - len(lines); pad > 0 {
-		body += strings.Repeat("\n", pad)
+	out := fleetWindow(lines, cursorLine, rows)
+	for len(out) < rows {
+		out = append(out, nil)
 	}
-	return body + "\n" + m.previewView(previewH)
+	return append(out, m.previewRows(previewH)...)
 }
 
-func (m fleetViewModel) previewView(height int) string {
-	head := sectionStyle.Render("PREVIEW")
+func (m fleetViewModel) previewRows(height int) [][]segment.Seg {
+	head := []segment.Seg{fleetSection("PREVIEW")}
 	if m.previewFor != "" {
-		head += " " + dimStyle.Render(m.previewHeader)
+		head = append(head, fleetPlain(" "), fleetDim(m.previewHeader))
 	}
-	lines := []string{ruleStyle.Render(strings.Repeat("─", max(0, m.width))), head}
+	rows := [][]segment.Seg{m.fleetRule(), head}
 	if m.previewErr != "" {
 		// The error stands even when a report fills the pane: a dead lane
 		// reading as a live one is the failure this view must not make.
-		lines = append(lines, statusStyles["blocked"].Render(plan.Truncate("! "+m.previewErr, max(1, m.width))))
+		rows = append(rows, []segment.Seg{fleetStatus("blocked", plan.Truncate("! "+m.previewErr, max(1, m.width)))})
 	}
-	room := max(1, height-len(lines))
+	room := max(1, height-len(rows))
 	var text []string
 	if m.preview != "" {
 		text = strings.Split(strings.ReplaceAll(m.preview, "\t", "    "), "\n")
@@ -1302,35 +1572,50 @@ func (m fleetViewModel) previewView(height int) string {
 			text = text[len(text)-room:]
 		}
 	} else if m.previewErr == "" {
-		text = []string{dimStyle.Render("no lane selected")}
+		rows = append(rows, []segment.Seg{fleetDim("no lane selected")})
 	}
-	lines = append(lines, text...)
-	return strings.Join(lines, "\n")
+	for _, line := range text {
+		rows = append(rows, []segment.Seg{fleetPlain(line)})
+	}
+	return rows
 }
 
-func (m fleetViewModel) detailOverlay() string {
+func (m fleetViewModel) detailOverlay() [][]segment.Seg {
 	it, ok := m.selectedItem()
 	if !ok {
-		return dimStyle.Render("no row selected")
+		return [][]segment.Seg{{fleetDim("no row selected")}}
 	}
 	inner := max(30, min(m.width-6, 110))
-	var b strings.Builder
+	var rows [][]segment.Seg
 	if it.broken {
-		b.WriteString(titleStyle.Render(it.label) + "  " + statusStyles["blocked"].Render("unreadable") + "\n\n")
-		b.WriteString(wrap(it.err, inner) + "\n")
+		rows = append(rows, []segment.Seg{
+			fleetBold(it.label), fleetPlain("  "), fleetStatus("blocked", "unreadable"),
+		})
+		rows = append(rows, nil)
+		for _, line := range strings.Split(wrap(it.err, inner), "\n") {
+			rows = append(rows, []segment.Seg{fleetPlain(plan.Truncate(line, inner))})
+		}
 	} else if it.summary {
 		noun := fleetFoldedNoun(it)
-		b.WriteString(titleStyle.Render(it.label) + "  " + statusStyles[it.status].Render(noun) + "\n\n")
-		b.WriteString(fmt.Sprintf("%d %s units · newest %s\n", it.count, noun, fleetAge(it.lastTouch)))
+		rows = append(rows, []segment.Seg{
+			fleetBold(it.label), fleetPlain("  "), fleetStatus(it.status, noun),
+		})
+		rows = append(rows, nil)
+		rows = append(rows, []segment.Seg{
+			fleetPlain(plan.Truncate(fmt.Sprintf("%d %s units · newest %s", it.count, noun, fleetAge(it.lastTouch)), inner)),
+		})
 		if it.live {
-			b.WriteString(dimStyle.Render("the encounter still has units outside this fold") + "\n")
+			rows = append(rows, []segment.Seg{fleetDim("the encounter still has units outside this fold")})
 		} else {
-			b.WriteString(dimStyle.Render("nothing live in this encounter") + "\n")
+			rows = append(rows, []segment.Seg{fleetDim("nothing live in this encounter")})
 		}
 	} else {
 		row := it.row
-		b.WriteString(titleStyle.Render(row.ID) + "  " + statusStyles[row.Status].Render(row.Status) +
-			dimStyle.Render(fmt.Sprintf("  %s %s", row.Role, row.Minion)) + "\n\n")
+		rows = append(rows, []segment.Seg{
+			fleetBold(row.ID), fleetPlain("  "), fleetStatus(row.Status, row.Status),
+			fleetDim(fmt.Sprintf("  %s %s", row.Role, row.Minion)),
+		})
+		rows = append(rows, nil)
 		fields := [][2]string{
 			{"encounter", row.Encounter},
 			{"pane", fleetPane(row)},
@@ -1367,50 +1652,48 @@ func (m fleetViewModel) detailOverlay() string {
 			fields = append(fields, [2]string{"state", "no state.json, this unit reads as planned"})
 		}
 		for _, field := range fields {
-			b.WriteString(dimStyle.Render(fmt.Sprintf("%-14s", field[0])) + plan.Truncate(field[1], max(1, inner-14)) + "\n")
+			rows = append(rows, []segment.Seg{
+				fleetDim(fmt.Sprintf("%-14s", field[0])),
+				fleetPlain(plan.Truncate(field[1], max(1, inner-14))),
+			})
 		}
-		b.WriteString(dimStyle.Render(plan.Truncate(fleetSourceLine(m.model, m.modelAt), max(1, inner))) + "\n")
+		rows = append(rows, []segment.Seg{fleetDim(plan.Truncate(fleetSourceLine(m.model, m.modelAt), max(1, inner)))})
 	}
 	if m.preview != "" {
-		b.WriteString("\n" + sectionStyle.Render("PREVIEW") + "\n")
+		rows = append(rows, nil, []segment.Seg{fleetSection("PREVIEW")})
 		if m.previewErr != "" {
-			b.WriteString(statusStyles["blocked"].Render(plan.Truncate("! "+m.previewErr, inner)) + "\n")
+			rows = append(rows, []segment.Seg{fleetStatus("blocked", plan.Truncate("! "+m.previewErr, inner))})
 		}
 		preview := strings.Split(strings.ReplaceAll(m.preview, "\t", "    "), "\n")
 		if len(preview) > 12 {
 			preview = preview[len(preview)-12:]
 		}
 		for _, line := range preview {
-			b.WriteString(plan.Truncate(line, inner) + "\n")
+			rows = append(rows, []segment.Seg{fleetPlain(plan.Truncate(line, inner))})
 		}
 	} else if m.previewErr != "" {
-		b.WriteString("\n" + dimStyle.Render(plan.Truncate(m.previewErr, inner)) + "\n")
+		rows = append(rows, nil, []segment.Seg{fleetDim(plan.Truncate(m.previewErr, inner))})
 	}
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		Padding(0, 1).
-		Width(inner).
-		Render(b.String())
-	return box
+	// The text the card is built from ends on a newline, and the box it was
+	// drawn in kept that last empty line.
+	rows = append(rows, nil)
+	return fleetBox(rows, inner, fleetTheme.Palette.RailDim)
 }
 
-func (m fleetViewModel) actionBox() string {
-	rows := []string{dimStyle.Render("space") + "   " + dimStyle.Render("esc closes")}
+func (m fleetViewModel) actionBox() [][]segment.Seg {
+	rows := [][]segment.Seg{{fleetDim("space"), fleetPlain("   "), fleetDim("esc closes")}}
 	for i, action := range fleetActions {
 		line := fmt.Sprintf("%s  %s", action.key, action.label)
 		if i == m.action {
-			line = selectedStyle.Render(line)
+			rows = append(rows, []segment.Seg{fleetSelected(line)})
+			continue
 		}
-		rows = append(rows, line)
+		rows = append(rows, []segment.Seg{fleetPlain(line)})
 	}
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("63")).
-		Padding(0, 1).
-		Render(strings.Join(rows, "\n"))
+	return fleetBox(rows, fleetMaxCells(rows), fleetTheme.Accents[0])
 }
 
-func (m fleetViewModel) footerView() string {
+func (m fleetViewModel) footer() [][]segment.Seg {
 	keys := "j/k move · enter plan · d detail · space actions · q quit"
 	if m.plan != nil {
 		keys = "FLEET · tab plan · j/k move · enter plan · d detail · space actions · q quit"
@@ -1427,5 +1710,5 @@ func (m fleetViewModel) footerView() string {
 	if m.notice != "" {
 		keys = m.notice
 	}
-	return ruleStyle.Render(strings.Repeat("─", max(0, m.width))) + "\n" + dimStyle.Render(keys)
+	return [][]segment.Seg{m.fleetRule(), {fleetDim(keys)}}
 }

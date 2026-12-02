@@ -1,6 +1,7 @@
 package planview
 
 import (
+	"dm/internal/cells"
 	"dm/internal/plan"
 	"fmt"
 	"os"
@@ -254,7 +255,7 @@ func TestFleetHunkActionSaysWhenHunkCouldNotBeAsked(t *testing.T) {
 	model.Sources.Hunk = plan.FleetSource{Err: "hunk: exit status 1"}
 	m.model = model
 	it := fleetItem{row: model.Rows[0], encounter: row.Encounter, label: row.ID}
-	msg, ok := m.hunkCmd(it)().(fleetNoticeMsg)
+	msg, ok := m.hunkCmd(it).read().msg.(fleetNoticeMsg)
 	if !ok {
 		t.Fatal("the hunk action should answer with a notice")
 	}
@@ -267,7 +268,7 @@ func TestFleetHunkActionSaysWhenHunkCouldNotBeAsked(t *testing.T) {
 
 	model.Sources.Hunk = plan.FleetSource{Available: true}
 	m.model = model
-	msg, _ = m.hunkCmd(it)().(fleetNoticeMsg)
+	msg, _ = m.hunkCmd(it).read().msg.(fleetNoticeMsg)
 	if !strings.Contains(msg.text, "no hunk session on this worktree") {
 		t.Fatalf("an answered source with no session should say so, got %q", msg.text)
 	}
@@ -465,5 +466,34 @@ func TestFleetFoldsFailedAndSettledIndependently(t *testing.T) {
 	items = fleetItems(model, map[string]bool{fleetFoldKey("alpha", fleetSectionFailed): true})
 	if len(items) != 2 || items[0].label != "review-1" || !items[1].summary {
 		t.Fatalf("opening FAILED must leave SETTLED folded: %+v", items)
+	}
+}
+
+// The actions box is drawn from the theme's glyphs, flush right, over the last
+// rows of the body: the port must draw the box the style layer drew.
+func TestFleetActionBoxIsDrawnAndFlushRight(t *testing.T) {
+	_, m, _ := fleetViewFixture(t)
+	m.overlay = "actions"
+	out := m.View()
+	for _, want := range []string{fleetTheme.Glyphs.BorderTopLeft, "jump to the lane", "esc closes"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "jump to the lane") && !strings.HasSuffix(line, fleetTheme.Glyphs.BorderVertical) {
+			t.Fatalf("the box must reach the frame edge: %q", line)
+		}
+	}
+}
+
+// Every row paints to the frame's last column, so the table's ground reaches
+// the edge instead of leaving the tail to the terminal.
+func TestFleetRowsReachTheFrameEdge(t *testing.T) {
+	_, m, _ := fleetViewFixture(t)
+	for _, line := range strings.Split(m.View(), "\n") {
+		if n := cells.Cells(line); n != m.width {
+			t.Fatalf("row is %d cells, want %d: %q", n, m.width, line)
+		}
 	}
 }
