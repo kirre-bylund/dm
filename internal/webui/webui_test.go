@@ -95,8 +95,15 @@ func fakeSession(t *testing.T, rootDir, session string, snap wire.Snapshot, entr
 	})
 }
 
-// handler serves cfg over a test server.
-func handler(cfg Config) http.Handler { return NewHandler(cfg) }
+// handler serves cfg over a test server. A missing embedded asset is a broken
+// build, and a test has no caller to hand that error to.
+func handler(cfg Config) http.Handler {
+	h, err := NewHandler(cfg)
+	if err != nil {
+		panic(err)
+	}
+	return h
+}
 
 // get sends one request with the token in the query.
 func get(t *testing.T, url string, query string) *http.Response {

@@ -21,15 +21,15 @@ parser behind every user-facing word (`internal/cli/cli.go#Run`).
 
 | Word | Runs | Role | Starts |
 |---|---|---|---|
-| `__server` | `server.Run` (`internal/server/server_core.go#Run`) | one per session: the state (`state.json`, the saved layout and pane records), its clients, one connection per pane | pane daemons |
-| `__pane` | `pane.Run` (`internal/pane/pane.go#Run`) | one per pane: a PTY, the screen (the cell grid parsed from its output), the scrollback buffer (a byte budget from `history-lines`: 2.5 MiB at the default 10000 lines, `internal/keymap/config_model.go#Config.HistoryBytes`) | a shell or a named program |
-| `__client` | `client.RunResumed` (`internal/client/client_model.go#RunResumed`) | a restart's continuation: the same terminal and the same alternate screen, so the client that follows draws over the handover instead of leaving and re-entering the screen | a server, on its first dial |
+| `__server` | `server.Run` (`internal/server/server_run.go#Run`) | one per session: the state (`state.json`, the saved layout and pane records), its clients, one connection per pane | pane daemons |
+| `__pane` | `pane.Run` (`internal/pane/run.go#Run`) | one per pane: a PTY, the screen (the cell grid parsed from its output), the scrollback buffer (a byte budget from `history-lines`: 2.5 MiB at the default 10000 lines, `internal/keymap/config_access.go#Config.HistoryBytes`) | a shell or a named program |
+| `__client` | `client.RunResumed` (`internal/client/client_model_run.go#RunResumed`) | a restart's continuation: the same terminal and the same alternate screen, so the client that follows draws over the handover instead of leaving and re-entering the screen | a server, on its first dial |
 | `__probe` | `runProbe` (`probe.go#runProbe`) | a terminal test harness, with no state and no daemon | nothing |
 | `__update-check` | `client.RunUpdateCheck` (`internal/client/update.go#RunUpdateCheck`) | a one-shot release refresh: one read of the latest tag, one cache write, then exit | nothing |
 | anything else, once the `help` branch has passed (`main.go#main`) | `cli.Run` (`internal/cli/cli.go#Run`) | the CLI, and the client for an attach | the server, on its first dial |
 
 The server passes that budget on every spawn, so `ringDefault`
-(`internal/pane/pane.go#ringDefault`) is only the `dm __pane` flag default.
+(`internal/pane/ring.go#ringDefault`) is only the `dm __pane` flag default.
 
 `runProbe` writes the OSC 7501 query, `ESC ] 7501 ; ?`, which asks the terminal
 whether it speaks the program-status escape that dm defines
@@ -49,7 +49,7 @@ Everything that is not a sentinel word and not a help request goes to
 - `ls`, `kill`, `reset` and `purge` work on the session directory and the pid
   files beside the sockets (`internal/cli/cli.go#Run`). `ls` reads a dead
   session's state file directly. A live session answers from its server with a
-  snapshot, the layout a client draws from (`internal/cli/cli.go#runLs`).
+  snapshot, the layout a client draws from (`internal/cli/cli_list.go#runLs`).
 - the `default` case treats a bare word as a session name and attaches
   (`internal/cli/cli.go#Run`).
 
@@ -102,13 +102,13 @@ flowchart TD
   state root survives the spawn. The server rebuilds its paths from
   `paths.StateDir` (`internal/paths/paths.go#StateDir`).
 - The server calls `server.ensurePane` for every pane the state file lists
-  (`internal/server/server_core.go#server.ensurePane`). It dials
+  (`internal/server/server_pane.go#server.ensurePane`). It dials
   `panes/<id>.sock` first. On failure it builds `dm __pane` with `paneCommand`,
   starts it with `Setsid`, and points stdout and stderr at `panes/<id>.log`.
 - The pane starts the shell with `pty.StartWithSize` in `startShell`
-  (`internal/pane/pane.go#paneProc.startShell`), so the shell leads its own
+  (`internal/pane/run.go#paneProc.startShell`), so the shell leads its own
   process group and `paneProc.reap` can kill that group
-  (`internal/pane/pane.go#paneProc.reap`).
+  (`internal/pane/run.go#paneProc.reap`).
 
 Pane ids are `w<N>p<M>`, with `M` counting per window, so `w1p1` is window 1's
 first pane. [Lifecycle and state](02-lifecycle.md) owns the id scheme.
@@ -137,18 +137,18 @@ sequenceDiagram
 
 `server.Run` calls `paths.LockSession`, which takes an exclusive `flock` on
 `sessions/<name>/server.lock`, before it loads state
-(`internal/server/server_core.go#Run`, `internal/paths/lock_unix.go#LockSession`).
+(`internal/server/server_run.go#Run`, `internal/paths/lock_unix.go#LockSession`).
 A second server for the same name stops there instead of fighting over the
 socket.
 
 To adopt a pane is to dial its daemon and keep the connection. The server hands
 it the redaction set, the secret values it must blank out of its output, and the
 terminal's colour pair, the answers the pane gives to OSC 10 and OSC 11 colour
-queries (`internal/server/server_core.go#server.adoptPane`).
+queries (`internal/server/server_pane.go#server.adoptPane`).
 
 An attach brings no backlog and no replay of earlier output. The client gets one
 snapshot, the layout it draws, then one screen per pane
-(`internal/server/server_view.go#server.attach`). It asks for scrollback with a
+(`internal/server/server_conn.go#server.attach`). It asks for scrollback with a
 `replay` request when it needs it.
 
 ## Where the sockets live
@@ -159,17 +159,17 @@ One session is one directory, `sessions/<name>`
 | Path | Who creates it | Who opens it |
 |---|---|---|
 | `server.lock` | `paths.LockSession` (`internal/paths/lock_unix.go#LockSession`) | `paths.SessionLockHeld` (`internal/paths/lock_unix.go#SessionLockHeld`) asks whether a live server owns the directory. Every path that removes a directory takes the lock first |
-| `server.sock` | `server.Run` (`internal/server/server_core.go#Run`) | `transport.EnsureAt` (`internal/transport/transport.go#EnsureAt`), CLI RPC (`internal/transport/transport.go#RPCAt`), `dm ls` (`internal/transport/transport.go#ListSessionsAt`), and a sibling session's server pushing the secret values it must redact (`internal/server/server_secrets.go#server.coverSiblings`) |
-| `panes/<id>.sock` | `pane.Run` (`internal/pane/pane.go#Run`) | the server, in `ensurePane` and every pane request; `dm wait`, which dials the pane to stream its output until a command ends |
-| `panes/<id>.sock.pid` | the pane (`internal/pane/pane.go#Run`) | `transport.reapPanes` (`internal/transport/transport.go#reapPanes`) |
+| `server.sock` | `server.Run` (`internal/server/server_run.go#Run`) | `transport.EnsureAt` (`internal/transport/transport.go#EnsureAt`), CLI RPC (`internal/transport/transport.go#RPCAt`), `dm ls` (`internal/transport/transport.go#ListSessionsAt`), and a sibling session's server pushing the secret values it must redact (`internal/server/server_secrets_cover.go#server.coverSiblings`) |
+| `panes/<id>.sock` | `pane.Run` (`internal/pane/run.go#Run`) | the server, in `ensurePane` and every pane request; `dm wait`, which dials the pane to stream its output until a command ends |
+| `panes/<id>.sock.pid` | the pane (`internal/pane/run.go#Run`) | `transport.reapPanes` (`internal/transport/transport.go#reapPanes`) |
 | `server.pid` | the server (`internal/server/server_core.go#writePID`) | `transport.KillSessionAt` (`internal/transport/transport.go#KillSessionAt`), `transport.stopServer` |
 | `server.log` | `transport.EnsureAt` (`internal/transport/transport.go#EnsureAt`) | you, after a start that failed. `EnsureAt` quotes its tail in the error it returns |
-| `panes/<id>.log` | `server.ensurePane` (`internal/server/server_core.go#server.ensurePane`) | you, after a pane stops |
+| `panes/<id>.log` | `server.ensurePane` (`internal/server/server_pane.go#server.ensurePane`) | you, after a pane stops |
 | `webpush.json` | the phone page handler, on a subscribe (`internal/webui/push.go#Handler.pushSubscribe`) | the server's push sender (`internal/server/push_notify.go`) |
 | `webpush.key` | the phone page handler, on first use (`internal/webui/push.go#Handler.vapidKeys`) | the server's push sender (`internal/server/push_notify.go`) |
 
 There are no fifos. Both sockets come from `net.Listen("unix", ...)`
-(`internal/server/server_core.go#Run`, `internal/pane/pane.go#Run`), and each is
+(`internal/server/server_run.go#Run`, `internal/pane/run.go#Run`), and each is
 chmod 0600 at creation. `server.lock` is 0600 too. Pane and server output go to
 plain log files beside them.
 
@@ -180,7 +180,7 @@ Do these in order. This path skips the CLI surface on purpose.
 1. `main.go`: add a case to the switch, before the `cli.Run` fallback, that
    calls the new package's `Run`.
 2. That package: parse its own flags with a `flag.FlagSet` named after the
-   sentinel, as `parsePaneArgs` does (`internal/pane/pane.go#parsePaneArgs`).
+   sentinel, as `parsePaneArgs` does (`internal/pane/args.go#parsePaneArgs`).
 3. The spawner: name the word in the command line. The two existing sites are
    `transport.EnsureAt` and `server.ensurePane`.
 4. A pid file: teach `transport.reapPanes` the word. It looks for `__pane` by

@@ -42,7 +42,7 @@ colour that header keeps.
   cwd, cols, rows, argv, and the environment a plugin adds. A plugin is a pane
   that a `plugin` block in `dm/config.kdl` under `$XDG_CONFIG_HOME` or
   `~/.config` declares (`internal/keymap/config_load.go#defaultConfigPath`,
-  `internal/keymap/config_parse.go#findPlugins`). A pane also records the agent
+  `internal/keymap/config_decls.go#findPlugins`). A pane also records the agent
   name a `set-pane-name` request set
   (`internal/server/server_rpc.go#server.handleReq`), the app name its program
   last reported (`internal/session/state.go#PaneState.App`), whether it reported
@@ -77,15 +77,15 @@ temp file in the session directory, calls `Sync`, then renames it into place. A
 reader sees the old file or the new one, never a torn one. The session's server
 is the only writer, and the flock in `server.Run` keeps it that way. Nothing
 takes a read lock, so `dm ls` reads a dead session's file directly
-(`internal/cli/cli.go#sessionSummary`).
+(`internal/cli/cli_list.go#sessionSummary`).
 
 ## Where state is saved
 
 | Site | When it fires |
 |---|---|
-| `server.Run` (`internal/server/server_core.go#Run`) | at startup, before the socket exists |
+| `server.Run` (`internal/server/server_run.go#Run`) | at startup, before the socket exists |
 | `server.mutation` (`internal/server/server_mutate.go#server.mutation`) | around most mutating actions |
-| a handler that saves itself | a sidebar width (`internal/server/server_view.go#server.setRail`), a collapsed group (`internal/server/server_mutate.go#server.toggleFold`), a project group (`internal/server/server_mutate.go#server.toggleProjectFold`), a pane cwd (`internal/server/server_mutate.go#server.setPaneCwd`), a status report (`internal/server/server_view.go#server.noteStatus`), a pane exit (`internal/server/server_view.go#server.paneExited`), a log post (`internal/server/server_box.go#server.boxStoreLocked`), a log clear (`internal/server/server_box.go#server.boxClear`), and a size fit, which is why a detach rewrites the file (`internal/server/server_view.go#server.syncSizes`) |
+| a handler that saves itself | a sidebar width (`internal/server/server_view.go#server.setRail`), a collapsed group (`internal/server/server_mutate.go#server.toggleFold`), a project group (`internal/server/server_mutate.go#server.toggleProjectFold`), a pane cwd (`internal/server/server_mutate.go#server.setPaneCwd`), a status report (`internal/server/server_view.go#server.noteStatus`), a pane exit (`internal/server/server_view.go#server.paneExited`), a log post (`internal/server/server_box.go#server.boxStoreLocked`), a log clear (`internal/server/server_box.go#server.boxClear`), and a size fit, which is why a detach rewrites the file (`internal/server/server_frame.go#server.syncSizes`) |
 | `LoadStateAt` (`internal/session/state.go#LoadStateAt`) | on load, when a migration changed something |
 
 A migration is a load-time rewrite of an older state file
@@ -113,18 +113,18 @@ sequenceDiagram
 ```
 
 Attach registers a client and builds one snapshot: the layout and its ids, not a
-backlog (`internal/server/server_view.go#server.attach`). The client asks for
+backlog (`internal/server/server_conn.go#server.attach`). The client asks for
 history with a `replay` request when it enters scrollback. Several clients may
 attach at once and share one layout. `server.fitToClientsLocked` takes the size
 from the largest terminal, and a smaller client's copy is clipped to its own
 screen (`internal/server/server_view.go#server.fitToClientsLocked`).
 
 Detach sends nothing. The client sets `quit`
-(`internal/client/client_keys.go#tui.runAction`) and closes the socket. The
+(`internal/client/client_keys_action.go#tui.runAction`) and closes the socket. The
 server's `serve` defer drops it, refits the remaining clients and pushes a
-snapshot (`internal/server/server_view.go#server.serve`). The client does not
+snapshot (`internal/server/server_conn.go#server.serve`). The client does not
 reconnect: a dead connection ends it
-(`internal/client/client_model.go#runSession`).
+(`internal/client/client_model_run.go#runSession`).
 
 Kill the client and nothing is lost. Reattach and the layout, the panes and
 their scrollback come back.
@@ -134,12 +134,12 @@ their scrollback come back.
 | Crash | Panes | Session directory | Recovery |
 |---|---|---|---|
 | the server dies or exits, by `kill -9` or a logout | keep running, sockets intact | untouched | the client exits. The next dial spawns a server that adopts each pane, and a client that heard `close` with the restart reason re-execs and redials instead |
-| a pane daemon dies | its shell loses the PTY and exits | kept, and `state.json` is rewritten when the record goes (`internal/server/server_view.go#server.paneExited`) | `server.watcherLoop` re-dials a lost connection (`internal/server/server_core.go#server.watcherLoop`). When that dial is refused or finds the socket gone, the record goes and the split collapses. Focus moves to a live neighbour |
-| the last pane exits | none left | removed by `server.endSession` (`internal/server/server_view.go#server.endSession`) | the session is gone, and every attached client returns to its shell |
-| machine reboot | gone | intact | fresh panes spawn from the state, each marked `restarted` (`internal/server/server_core.go#server.ensurePane`) |
+| a pane daemon dies | its shell loses the PTY and exits | kept, and `state.json` is rewritten when the record goes (`internal/server/server_view.go#server.paneExited`) | `server.watcherLoop` re-dials a lost connection (`internal/server/server_watch.go#server.watcherLoop`). When that dial is refused or finds the socket gone, the record goes and the split collapses. Focus moves to a live neighbour |
+| the last pane exits | none left | removed by `server.endSession` (`internal/server/server_lifecycle.go#server.endSession`) | the session is gone, and every attached client returns to its shell |
+| machine reboot | gone | intact | fresh panes spawn from the state, each marked `restarted` (`internal/server/server_pane.go#server.ensurePane`) |
 
 Adoption is the whole trick. The server dials `panes/<id>.sock` before it
-considers a spawn (`internal/server/server_core.go#server.ensurePane`), so a
+considers a spawn (`internal/server/server_pane.go#server.ensurePane`), so a
 surviving daemon keeps its screen, its scrollback and the terminal colours it
 answers the OSC 10 and OSC 11 queries with.
 
@@ -148,17 +148,17 @@ answers the OSC 10 and OSC 11 queries with.
 | Word or actor | What it does | Panes | Session directory |
 |---|---|---|---|
 | `dm kill` | SIGTERM to the pid in `server.pid`, after checking that `/proc` names `__server` (`internal/transport/transport.go#KillSessionAt`) | survive | kept |
-| `dm restart`, or the restart key | a `restart` request. The server removes its socket and pid file, tells every client to reconnect rather than quit, drains that frame, and exits (`internal/server/server_view.go#server.restartServer`). Each client re-execs the binary on disk and dials the successor, which adopts the panes | survive | kept |
+| `dm restart`, or the restart key | a `restart` request. The server removes its socket and pid file, tells every client to reconnect rather than quit, drains that frame, and exits (`internal/server/server_lifecycle.go#server.restartServer`). Each client re-execs the binary on disk and dials the successor, which adopts the panes | survive | kept |
 | `dm reset --force` | SIGTERM, then SIGKILL the server, reap every pane group, remove the directory (`internal/transport/transport.go#ResetSessionAt`) | killed | removed |
-| `dm purge` | remove a directory whose server does not answer and whose pids are dead (`internal/cli/cli.go#runPurge`) | already gone | removed |
-| the pane, every 5 s | check its own socket path (`internal/pane/pane.go#paneProc.reapOrphans`). If the path is gone or names another file, kill the shell group and exit | itself | untouched |
+| `dm purge` | remove a directory whose server does not answer and whose pids are dead (`internal/cli/cli_reset.go#runPurge`) | already gone | removed |
+| the pane, every 5 s | check its own socket path (`internal/pane/run.go#paneProc.reapOrphans`). If the path is gone or names another file, kill the shell group and exit | itself | untouched |
 
 To reap a pane is to kill its shell's process group and then the daemon. `reset`
 needs `--force`. Without it, it prints the plan, one `would reset <name>` line
-per session, and refuses (`internal/cli/cli.go#runReset`). `purge` skips a
+per session, and refuses (`internal/cli/cli_reset.go#runReset`). `purge` skips a
 session whose socket answers, then one whose `server.pid` names a running
 process, then one whose `panes/*.sock.pid` names a running process
-(`internal/cli/cli.go#runPurge`). `reapPanes` reads `panes/*.sock.pid`, kills
+(`internal/cli/cli_reset.go#runPurge`). `reapPanes` reads `panes/*.sock.pid`, kills
 each shell group, then the daemon
 (`internal/transport/transport.go#reapPanes`).
 
@@ -178,7 +178,7 @@ cwd (`internal/session/state.go#LoadStateAt`,
 ## A wedged session
 
 1. `dm ls` shows `live` or `dead` per session. It reads a dead session's state
-   file without spawning a server (`internal/cli/cli.go#runLs`).
+   file without spawning a server (`internal/cli/cli_list.go#runLs`).
 2. Read `sessions/<name>/server.log` and `panes/<id>.log`. `EnsureAt` quotes the
    log tail in its own error (`internal/transport/transport.go#EnsureAt`).
 3. `dm kill -s <name>` stops a hung server and leaves the panes adoptable. `-s`

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -212,17 +214,31 @@ func TestAskAnswerReachesTheDaemon(t *testing.T) {
 	}
 }
 
-// appScript is the page's script as the build carries it. The ask form is the
-// page's own, so the rules it keeps stay in the page, and a test reads them
-// where they live.
+// appScript is the page's script as the build carries it: every file the page
+// loads, in the order the page loads them, joined into one source. The split
+// into files is the build's, not the page's, so a test reads the script the
+// browser runs. The ask form is the page's own, so the rules it keeps stay in
+// the page, and a test reads them where they live.
 func appScript(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile("static/app.js")
-	if err != nil {
-		t.Fatalf("read the page's script: %v", err)
+	page := pageSource(t)
+	srcs := scriptTag.FindAllStringSubmatch(page, -1)
+	if len(srcs) == 0 {
+		t.Fatal("the page loads no script")
 	}
-	return string(b)
+	var src strings.Builder
+	for _, m := range srcs {
+		b, err := os.ReadFile(filepath.Join("static", m[1]))
+		if err != nil {
+			t.Fatalf("read the page's script %s: %v", m[1], err)
+		}
+		src.Write(b)
+	}
+	return src.String()
 }
+
+// scriptTag is one script the page loads, in the order it loads them.
+var scriptTag = regexp.MustCompile(`<script src="/static/([^"]*\.js)"></script>`)
 
 // funcSource is one top level function's source, from its name to the closing
 // brace at column zero.

@@ -32,11 +32,11 @@ dm runs these processes: a session server, one daemon per pane, the TUI
 
 They share no address space, so a call cannot be a function call. It becomes a message.
 
-Three properties need the boundary. A pane outlives its server (`internal/pane/pane.go#paneProc`). The CLI starts the server when a dial fails (`internal/transport/transport.go#EnsureAt`). A sibling server reaches in over the socket (`internal/server/server_secrets.go#server.coverSession`).
+Three properties need the boundary. A pane outlives its server (`internal/pane/pane.go#paneProc`). The CLI starts the server when a dial fails (`internal/transport/transport.go#EnsureAt`). A sibling server reaches in over the socket (`internal/server/server_secrets_cover.go#server.coverSession`).
 
 The boundary costs three things.
 
-Serialisation costs an encode, a decode and often a re-encode. A `read` reply carries a whole screen, and a `replay` reply carries a whole scrollback buffer. The buffer holds at most 8 MiB (`ringMax`, `internal/pane/pane.go#ringMax`), so both replies fit under the 16 MiB frame limit.
+Serialisation costs an encode, a decode and often a re-encode. A `read` reply carries a whole screen, and a `replay` reply carries a whole scrollback buffer. The buffer holds at most 8 MiB (`ringMax`, `internal/pane/ring.go#ringMax`), so both replies fit under the 16 MiB frame limit.
 
 A peer can be absent, wedged or torn mid-frame. A stream cannot resynchronise, so a timed-out write poisons that pane connection for good (`internal/server/server_core.go#paneConn.send`).
 
@@ -130,7 +130,7 @@ The envelope has forty five fields.
 
 ## The action matrix
 
-`handleReq` (`internal/server/server_rpc.go#server.handleReq`) switches on `Action` and has 72 cases over 77 names. The pane switches on `Action` alone (`internal/pane/pane.go#paneProc.serve`). The server switches on `Type` first (`internal/server/server_view.go#server.serve`).
+`handleReq` (`internal/server/server_rpc.go#server.handleReq`) switches on `Action` and has 72 cases over 77 names. The pane switches on `Action` alone (`internal/pane/serve.go#paneProc.serve`). The server switches on `Type` first (`internal/server/server_conn.go#server.serve`).
 
 Every action ends in a `resp` frame, except `msg-sub`, which streams.
 
@@ -277,11 +277,11 @@ Every read from a pane and every wait from a pane leaves a reader position: the 
 
 The pane takes 17 actions on its own socket. The server keeps two channels to it.
 
-Most actions ride a one-shot dial. `paneRequest` (`internal/server/server_view.go#paneRequest`) dials `sessions/<name>/panes/<id>.sock` with a one second timeout and sends one request. It reads the reply under a two second deadline. `paneScreenRequest` (`internal/server/server_view.go#paneScreenRequest`) and `readPaneReplay` (`internal/server/server_view.go#readPaneReplay`) do the same for a screen or a scrollback buffer.
+Most actions ride a one-shot dial. `paneRequest` (`internal/server/server_conn.go#paneRequest`) dials `sessions/<name>/panes/<id>.sock` with a one second timeout and sends one request. It reads the reply under a two second deadline. `paneScreenRequest` (`internal/server/server_conn.go#paneScreenRequest`) and `readPaneReplay` (`internal/server/server_conn.go#readPaneReplay`) do the same for a screen or a scrollback buffer.
 
-Five push actions ride the persistent connection `adoptPane` builds (`internal/server/server_core.go#server.adoptPane`), written with `paneConn.send` (`internal/server/server_core.go#paneConn.send`): `write`, `resize`, `kill`, `set-secrets` and `term-colours`.
+Five push actions ride the persistent connection `adoptPane` builds (`internal/server/server_pane.go#server.adoptPane`), written with `paneConn.send` (`internal/server/server_core.go#paneConn.send`): `write`, `resize`, `kill`, `set-secrets` and `term-colours`.
 
-The server writes a push and never reads it. One watcher goroutine per pane (`watcherLoop`, `internal/server/server_core.go#server.watcherLoop`) reads the connection. Its `Type` switch has no `resp` case, so it drops a `resp` the pane sends (`internal/server/server_core.go#server.watchConn`). `dm wait` dials the pane itself (`internal/cli/cli.go#runWaitAt`).
+The server writes a push and never reads it. One watcher goroutine per pane (`watcherLoop`, `internal/server/server_watch.go#server.watcherLoop`) reads the connection. Its `Type` switch has no `resp` case, so it drops a `resp` the pane sends (`internal/server/server_watch.go#server.watchConn`). `dm wait` dials the pane itself (`internal/cli/cli_wait.go#runWaitAt`).
 
 `screen-sub` makes one connection a screen subscriber. The pane sends a `screen` frame at once, then one `screen` frame per output burst, and never a `bytes` frame (`internal/pane/pane.go#subConn.pics`). The phone page's thumbnail stream uses it (`internal/webui/thumbs.go#Handler.shots`).
 
@@ -306,7 +306,7 @@ In a pane reply, `lines` and `st` are envelope fields on `read` and `status`. `y
 
 `EnsureAt` (`internal/transport/transport.go#EnsureAt`) dials `sessions/<name>/server.sock`, or spawns the server. `RPCAt` (`internal/transport/transport.go#RPCAt`) sets `Type: "req"`, `ID: 1` and a 10 s read deadline.
 
-`server.serve` (`internal/server/server_view.go#server.serve`) takes `case "req"`. `handleReq` does the work, and `s.reply` (`internal/server/server_view.go#server.reply`) queues the reply through `client.deliver` (`internal/server/server_core.go#client.deliver`). `RPCAt` reads until `Type == "resp"`.
+`server.serve` (`internal/server/server_conn.go#server.serve`) takes `case "req"`. `handleReq` does the work, and `s.reply` (`internal/server/server_conn.go#server.reply`) queues the reply through `client.deliver` (`internal/server/server_client.go#client.deliver`). `RPCAt` reads until `Type == "resp"`.
 
 ```mermaid
 sequenceDiagram
@@ -334,24 +334,24 @@ flowchart TD
     J -- unknown --> L["s.reply with unknown action"]
 ```
 
-**The split flow.** `dm split w1p1 --dir right`: `Run` (`internal/cli/cli.go#Run`) sends `dir`. `handleReq` (`internal/server/server_rpc.go#server.handleReq`) calls `s.split` (`internal/server/server_mutate.go#server.split`), which releases the layout lock. Then `s.ensurePane` (`internal/server/server_core.go#server.ensurePane`) spawns the daemon, and `s.reply` returns `pane: w1p2`.
+**The split flow.** `dm split w1p1 --dir right`: `Run` (`internal/cli/cli.go#Run`) sends `dir`. `handleReq` (`internal/server/server_rpc.go#server.handleReq`) calls `s.split` (`internal/server/server_mutate_tree.go#server.split`), which releases the layout lock. Then `s.ensurePane` (`internal/server/server_pane.go#server.ensurePane`) spawns the daemon, and `s.reply` returns `pane: w1p2`.
 
-**Errors.** `printRPC` (`internal/cli/cli.go#printRPC`) turns a reply with `ok` false into a Go error. A pane answers nothing to an unknown action, so `paneRequest` times out.
+**Errors.** `printRPC` (`internal/cli/cli_secret.go#printRPC`) turns a reply with `ok` false into a Go error. A pane answers nothing to an unknown action, so `paneRequest` times out.
 
 ## Protocol limits
 
 There is no version and no handshake. `wire.Msg` carries no version and no capability list, and `json.Unmarshal` drops a field the reader does not know (`internal/wire/wire.go#ReadMsg`).
 
-On the server socket a connection joins `s.clients` only after `attach` (`internal/server/server_view.go#server.serve`), and `broadcastLocked` sends to `s.clients` alone (`internal/server/server_core.go#server.broadcastLocked`).
+On the server socket a connection joins `s.clients` only after `attach` (`internal/server/server_conn.go#server.serve`), and `broadcastLocked` sends to `s.clients` alone (`internal/server/server_core.go#server.broadcastLocked`).
 
-On the pane socket a connection is a subscriber at once. `serve` adds it to `p.subs` (`internal/pane/pane.go#paneProc.subs`), and the pane's broadcast writes to every connection there (`internal/pane/pane.go#paneProc.broadcastLocked`). A silent connection still reads the pane's frames.
+On the pane socket a connection is a subscriber at once. `serve` adds it to `p.subs` (`internal/pane/pane.go#paneProc.subs`), and the pane's broadcast writes to every connection there (`internal/pane/stream.go#paneProc.broadcastLocked`). A silent connection still reads the pane's frames.
 
-There is no resync and no auth. A bad frame ends the connection, and the socket is mode 0600 (`internal/pane/pane.go#Run`).
+There is no resync and no auth. A bad frame ends the connection, and the socket is mode 0600 (`internal/pane/run.go#Run`).
 
 ## Add an action
 
 1. Add a `case` to `handleReq` (`internal/server/server_rpc.go#server.handleReq`) ending in `s.reply`. Wrap a layout change in `s.mutation`, which saves, and `s.afterMutation`, which resyncs. A new `wire.Msg` field is additive and `omitempty`.
-2. If a pane must act, add the `case` to `paneProc.serve` (`internal/pane/pane.go#paneProc.serve`) and call it through `paneRequest`. Keep the reply a `resp` frame.
+2. If a pane must act, add the `case` to `paneProc.serve` (`internal/pane/serve.go#paneProc.serve`) and call it through `paneRequest`. Keep the reply a `resp` frame.
 3. Add the verb as a `case` in `Run` (`internal/cli/cli.go#Run`) and a row to `cliCommands` (`internal/clidoc/clidoc.go#cliCommands`). Add the name to `manActionNames` (`internal/clidoc/man.go#manActionNames`) and `actionExamples` (`internal/clidoc/actions.go#actionExamples`), and a test to `internal/server/rpc_actions_test.go`. `TestUnknownActionFails` pins the default arm.
 4. Refresh the generated docs with `dm man -o docs/dm.1`, `dm llms -o docs/llms.txt` and `dm html -o docs/dm.html`.
 
