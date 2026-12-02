@@ -1,0 +1,91 @@
+package dungeon
+
+import (
+	"dm/internal/plan"
+	"flag"
+	"fmt"
+	"io"
+	"path/filepath"
+)
+
+// Choosing the encounter: an explicit flag wins, one encounter under .dungeon
+// is used, and two or more are refused, or offered to --all.
+
+// planFlagSet reports whether --plan was passed. An empty value means the
+// command has not chosen an encounter yet.
+func planFlagSet(fs *flag.FlagSet) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "plan" {
+			set = true
+		}
+	})
+	return set
+}
+
+// resolvePlan refuses to guess between encounters. An explicit flag or
+// positional wins. With exactly one encounter under .dungeon it uses that one;
+// with none it leaves the default path so the error names it.
+func resolvePlan(fs *flag.FlagSet, planPath *string, stderr io.Writer) int {
+	return resolvePlanIn(fs, planPath, stderr, false)
+}
+
+// resolvePlanIn is resolvePlan for a command that also takes --all: its refusal
+// names the sweep, because sweeping is the other way to answer the question.
+func resolvePlanIn(fs *flag.FlagSet, planPath *string, stderr io.Writer, fleet bool) int {
+	if planFlagSet(fs) || *planPath != "" {
+		return 0
+	}
+	found := plan.DiscoverPlans()
+	if len(found) == 0 {
+		*planPath = plan.DefaultPlan()
+		return 0
+	}
+	if len(found) == 1 {
+		*planPath = found[0].Path
+		return 0
+	}
+	if fleet {
+		return refuseAmbiguous(found, stderr)
+	}
+	fmt.Fprintf(stderr, "dungeon: %d encounters under %s\n", len(found), plan.ShortPath(filepath.Dir(found[0].Path)))
+	plan.PrintEncounters(stderr, found)
+	fmt.Fprintln(stderr, "pass --plan to choose one")
+	return 2
+}
+
+// refuseAmbiguous is the refusal a command with --all prints: the encounters,
+// then both ways out of the choice.
+func refuseAmbiguous(found []plan.Encounter, stderr io.Writer) int {
+	fmt.Fprintf(stderr, "dungeon: %d encounters under %s\n", len(found), plan.ShortPath(filepath.Dir(found[0].Path)))
+	plan.PrintEncounters(stderr, found)
+	fmt.Fprintln(stderr, "pass --plan to choose one, or --all to sweep every encounter")
+	return 2
+}
+
+// loadPlanFor resolves the encounter first, so a nested plan and a refusal are
+// decided before anything reads the wrong file.
+func loadPlanFor(fs *flag.FlagSet, planPath *string, stderr io.Writer) (plan.Plan, int) {
+	if code := resolvePlan(fs, planPath, stderr); code != 0 {
+		return plan.Plan{}, code
+	}
+	return loadValidPlan(*planPath, stderr)
+}
+
+// loadValidPlan refuses to work on a plan that does not validate: a status
+// table over a broken plan is a lie with columns.
+func loadValidPlan(path string, stderr io.Writer) (plan.Plan, int) {
+	p, findings, err := plan.LoadPlan(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "dungeon: %v\n", err)
+		return plan.Plan{}, 2
+	}
+	if len(findings) > 0 {
+		for _, f := range findings {
+			fmt.Fprintln(stderr, f)
+		}
+		fmt.Fprintf(stderr, "dungeon: %d findings in %s\n", len(findings), path)
+		return plan.Plan{}, 1
+	}
+	return p, 0
+}
