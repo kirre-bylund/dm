@@ -13,6 +13,9 @@ ids, verbs, flags and JSON shapes.
 A worker agent is one you start in a pane and supervise. The group of agents is
 every worker agent you have running.
 
+A plan graph is driven with `dm plan <verb>`. `dungeon <verb>` is the same
+command under the old name.
+
 ## Inside dm
 
 ```sh
@@ -41,8 +44,9 @@ turn.
 
 Pick the smallest shape that holds the work. A split shares your window. A new
 window holds its own layout. A plan graph is one graph of units, one worker per
-unit, ordered by dependency. `dungeon init` writes a starter plan, and
-`dungeon up` spawns one pane per worker.
+unit, ordered by dependency. `dm plan init` writes a starter plan, `dm plan up`
+spawns one pane per worker, and `dm plan next` settles and dispatches a round
+until nothing is left to do.
 
 | the work | shape | why |
 | --- | --- | --- |
