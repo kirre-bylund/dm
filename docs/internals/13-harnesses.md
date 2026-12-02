@@ -7,8 +7,8 @@ second harness costs.
 
 ## Four mounts
 
-`dm provision` links four mounts from this checkout
-(`internal/provision/provision.go#kit`):
+`dm provision` installs the four mounts below
+(`internal/provision/provision.go#repoSources`):
 
 - The skill, `skills/dm-fleet`, mounts as `KindSkill`
   (`internal/provision/provision.go#KindSkill`). It is a directory holding
@@ -42,9 +42,9 @@ The installer is data plus link rules, and it names no harness:
   (`internal/provision/provision.go#Mount`). A mount names a `Kind`, the harness
   directory the link lands in, and the leaf name it takes there.
 - `New` (`internal/provision/provision.go#New`) turns those mounts into
-  `Target`s through the `kit` table. It refuses an absent root, an empty mount
-  list, an unknown kind, a mount with no directory or name, and two mounts on
-  one path. Nothing else in the package asks which harness it holds.
+  `Target`s through the `repoSources` table. It refuses an absent root, an
+  empty mount list, an unknown kind, a mount with no directory or name, and two
+  mounts on one path. Nothing else in the package asks which harness it holds.
 - `Check`, `Apply` and `Remove` (`internal/provision/link.go#Check`,
   `internal/provision/link.go#Apply`, `internal/provision/link.go#Remove`) work
   on the plan's targets. Apply creates a mount's directory when it is absent.
@@ -55,10 +55,10 @@ The installer is data plus link rules, and it names no harness:
 - The verb (`internal/cli/provision.go#runProvision`) builds that one adapter
   and passes it to `New`. It is the only caller.
 
-The guarantee is mechanical. `TestNewSecondHarness`
-(`internal/provision/provision_test.go#TestNewSecondHarness`) plans, applies and
-checks a harness that is not pi, and mounts no extension. If that test needs a
-change to the engine, the extension point has leaked.
+The guarantee is mechanical. `TestProvisionSecondHarness`
+(`internal/provision/provision_test.go#TestProvisionSecondHarness`) plans,
+applies and checks a harness that is not pi, and mounts no extension. If that
+test needs a change to the engine, the extension point has leaked.
 
 ## Adding a harness
 
