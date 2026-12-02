@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"dm/internal/paths"
+	"dm/internal/plan"
 )
 
 //go:embed static
@@ -54,6 +55,10 @@ type Config struct {
 	Token string
 	// ReadOnly refuses the write endpoints: keys and messages.
 	ReadOnly bool
+	// PlanRun is the subprocess the plan viewer's scan uses for worktrunk and
+	// hunk. Nil runs them for real; a test passes a runner that answers
+	// nothing, so a test never depends on a tool being installed.
+	PlanRun plan.CommandRunner
 }
 
 // Run serves cfg until the listener fails. It prints the URL that carries the
@@ -330,6 +335,9 @@ func NewHandler(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /api/push/config", h.pushConfig)
 	mux.HandleFunc("POST /api/push/subscribe", h.pushSubscribe)
 	mux.HandleFunc("POST /api/push/unsubscribe", h.pushUnsubscribe)
+	// The plan viewer reads the same session, so it hangs off the same token:
+	// one link pairs the device for both pages.
+	h.registerPlan(mux)
 
 	// The public assets sit outside the token: a manifest fetch can omit
 	// credentials, and none of them carries session data. Everything else keeps
@@ -421,17 +429,24 @@ func embedFile(name, contentType string) (http.Handler, error) {
 // breaks, and an installed app has no address bar to paste one into.
 const cookieDays = 400
 
+// setCookie pairs this device: a token that arrived in the query is traded for
+// a cookie, so a link opened once keeps working and a later request needs no
+// token in its address.
+func (h *Handler) setCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     tokenCookie,
+		Value:    h.cfg.Token,
+		Path:     "/",
+		MaxAge:   cookieDays * 24 * 60 * 60,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
 // index serves the page and remembers a token that arrived in the query.
 func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("t") != "" {
-		http.SetCookie(w, &http.Cookie{
-			Name:     tokenCookie,
-			Value:    h.cfg.Token,
-			Path:     "/",
-			MaxAge:   cookieDays * 24 * 60 * 60,
-			HttpOnly: true,
-			SameSite: http.SameSiteStrictMode,
-		})
+		h.setCookie(w)
 	}
 	b, err := fs.ReadFile(staticFS, "static/index.html")
 	if err != nil {
@@ -473,6 +488,11 @@ func (h *Handler) auth(next http.Handler) http.Handler {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="dm"`)
 			http.Error(w, "dm web: bad or missing token", http.StatusUnauthorized)
 			return
+		}
+		// A token in the query pairs the device on any page, not only the one
+		// the QR code opens: the plan pages are links a reader can be handed.
+		if r.Method == http.MethodGet && r.URL.Query().Get("t") != "" {
+			h.setCookie(w)
 		}
 		next.ServeHTTP(w, r)
 	})

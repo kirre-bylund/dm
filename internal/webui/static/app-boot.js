@@ -1,4 +1,4 @@
-/* global $, activeScroll, attachImage, closePane, closePictures, closeSheet, closeTextStream, composePost, dismissSheet, fleet, jumpLatest, loadFleet, loadNotify, loadOlder, markFollow, notifyOn, openSheet, paintNotify, pane, refreshPane, renderPaneActions, renderThumbs, repaintThumbs, repaintTimer, route, sendGrow, sendText, setCollapsed, setThumbs, sheetOpen, startTimers, stopPane, stopTimers, storedCollapsed, storedNotify, tab, thumbsOn, toggleNotify */
+/* global $, activeScroll, attachImage, closePane, closePictures, closeSheet, closeTextStream, composePost, dismissSheet, fleet, jumpLatest, loadFleet, loadNotify, loadOlder, markFollow, notifyOn, openPane, openSheet, paintNotify, pane, refreshPane, renderPaneActions, renderThumbs, repaintThumbs, repaintTimer, route, sendGrow, sendText, setCollapsed, setThumbs, sheetOpen, startTimers, stopPane, stopTimers, storedCollapsed, storedNotify, tab, thumbsOn, toggleNotify */
 
 $("pane-close").addEventListener("click", () => closePane());
 $("pane-stop").addEventListener("click", stopPane);
@@ -103,4 +103,10 @@ loadNotify();
 // credential. The fleet answers 401 when neither is usable, and that is where
 // the token hint comes from.
 loadFleet();
+
+// The plan viewer links a lane here with ?pane=. Open it, so the reader lands on
+// that lane's transcript instead of on a list to search. A pane that is gone by
+// the time the fleet answers is closed by the reply, not by this line.
+const wanted = new URLSearchParams(location.search).get("pane");
+if (wanted) openPane(wanted);
 startTimers();

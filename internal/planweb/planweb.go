@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"path/filepath"
 	"sort"
+	"sync"
+	"time"
 
 	"dm/internal/plan"
 )
@@ -34,6 +36,9 @@ type Config struct {
 	// runs them for real; a test passes a runner that answers nothing, so a
 	// test never depends on a tool being installed.
 	Run plan.CommandRunner
+	// SessionURL is the page a reader came from, which the plan pages link
+	// back to. Empty serves the plan on its own, with no session page.
+	SessionURL string
 }
 
 // Register mounts every plan route on mux. The patterns are absolute, so one
@@ -51,10 +56,20 @@ func Register(mux *http.ServeMux, cfg Config) {
 	mux.HandleFunc("GET /api/plan/{project}/{encounter}/{$}", s.encounterJSON)
 }
 
-// server is the viewer's state: the configuration and the one cache.
+// modelTTL is how long one scan answers every client. The page polls at 2 s, so
+// two tabs, a phone and a browser share one scan and one worktrunk call instead
+// of running the scan each: the scan is the expensive part, not the reply.
+const modelTTL = 2 * time.Second
+
+// server is the viewer's state: the configuration, the worktrunk cache and the
+// last scan.
 type server struct {
 	cfg   Config
 	cache *plan.FleetCache
+
+	mu      sync.Mutex
+	scanned time.Time
+	last    plan.FleetModel
 }
 
 // roots is the scan's roots. A configured source that answers nothing is an
@@ -71,13 +86,27 @@ func (s *server) roots(ctx context.Context) []string {
 	return roots
 }
 
-// model is the fleet as the pane and the page both read it.
+// model is the fleet as the pane and the page both read it. One scan answers
+// every client for modelTTL, so a page that polls costs one scan per window and
+// not one per reader.
 func (s *server) model(ctx context.Context) plan.FleetModel {
-	return plan.BuildFleetModel(ctx, plan.FleetOptions{
+	s.mu.Lock()
+	if !s.scanned.IsZero() && time.Since(s.scanned) < modelTTL {
+		last := s.last
+		s.mu.Unlock()
+		return last
+	}
+	s.mu.Unlock()
+
+	m := plan.BuildFleetModel(ctx, plan.FleetOptions{
 		Roots: s.roots(ctx),
 		Cache: s.cache,
 		Run:   s.cfg.Run,
 	})
+	s.mu.Lock()
+	s.last, s.scanned = m, time.Now()
+	s.mu.Unlock()
+	return m
 }
 
 // locate finds the encounter two route segments address. It reads only the plan

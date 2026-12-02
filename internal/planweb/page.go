@@ -28,6 +28,12 @@ type pageData struct {
 	Title string
 	Path  string
 	Body  string
+	// Live is true on a page that polls: the fleet and one encounter, where a
+	// status changes under the reader. A unit page is a record and loads once.
+	Live bool
+	// Session is the session page a reader came from, empty when the plan is
+	// served on its own.
+	Session string
 }
 
 func (p *pageData) setBody(body string) { p.Body = body }
@@ -55,9 +61,10 @@ type fleetRowView struct {
 	Row    plan.FleetRow
 	Href   string
 	Colour string
-	// Raw is the status word the state holds. It can differ from the band,
-	// because the band folds planned, waiting, unproven and rejected to ready.
-	Raw   string
+	// Band is the word the pane paints for this row. The state's own word can
+	// be finer (planned, unproven, rejected); the page reads the band, because
+	// it is the fleet's own vocabulary and the unit's page carries the rest.
+	Band  string
 	Touch string
 }
 
@@ -124,7 +131,7 @@ func (s *server) fleetPage(w http.ResponseWriter, r *http.Request) {
 	model := s.model(ctx)
 	index := s.routeIndex(ctx)
 	data := fleetData{
-		pageData: pageData{Title: "plan", Path: "/plan/"},
+		pageData: s.page("plan", "/plan/", true),
 		Model:    model,
 	}
 	byBand := map[string][]plan.FleetRow{}
@@ -151,7 +158,7 @@ func (s *server) fleetPage(w http.ResponseWriter, r *http.Request) {
 			view := fleetRowView{
 				Row:    row,
 				Colour: band.Colour,
-				Raw:    row.Status,
+				Band:   band.Label,
 				Touch:  touch(row.UnitTouch),
 			}
 			if key, ok := index.lookup(row); ok {
@@ -181,7 +188,7 @@ func (s *server) encounterPage(w http.ResponseWriter, r *http.Request) {
 		declared[u.ID] = u
 	}
 	data := encounterData{
-		pageData: pageData{Title: d.plan.Encounter, Path: d.key.String() + "/"},
+		pageData: s.page(d.plan.Encounter, d.key.String()+"/", true),
 		Key:      d.key,
 		Enc:      d.enc,
 		Plan:     d.plan,
@@ -238,7 +245,7 @@ func (s *server) unitPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data := unitData{
-		pageData: pageData{Title: row.ID, Path: d.key.String() + "/" + row.ID + "/"},
+		pageData: s.page(row.ID, d.key.String()+"/"+row.ID+"/", false),
 		Key:      d.key,
 		Enc:      d.enc,
 		Row:      row,
@@ -259,6 +266,12 @@ func (s *server) unitPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data.Files = files(st, statePath, row.ID)
 	s.render(w, r, "unit", &data)
+}
+
+// page is the layout's data for one route: the title, the route itself, and
+// whether the page polls.
+func (s *server) page(title, path string, live bool) pageData {
+	return pageData{Title: title, Path: path, Live: live, Session: s.cfg.SessionURL}
 }
 
 // files resolves a unit's record: the report first, then the brief, then what

@@ -3,13 +3,25 @@ package planweb
 import (
 	"html/template"
 	"strings"
+	"time"
 )
+
+// at is a history timestamp as a reader reads it. An unreadable stamp is
+// printed as it came, because a page is a record and not a validator.
+func at(stamp string) string {
+	t, err := time.Parse(time.RFC3339, stamp)
+	if err != nil {
+		return stamp
+	}
+	return t.Local().Format("2006-01-02 15:04")
+}
 
 // tmpl is the viewer's only renderer. Every value a page shows goes through it,
 // so a unit id, a goal or a report cannot carry markup into the document; only
 // the rendered prose is trusted, and prose.HTML is what makes it safe.
 var tmpl = template.Must(template.New("plan").Funcs(template.FuncMap{
 	"join": strings.Join,
+	"at":   at,
 }).Parse(planTemplates))
 
 const planTemplates = `{{define "head"}}<!doctype html>
@@ -64,18 +76,51 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .md table { width: auto; }
 .md td, .md th { border: 1px solid var(--rule); }
 .empty { margin-top: 20px; color: var(--dim); }
+#stale-note { display: none; margin: 0 0 12px; color: #f0c674; }
+body.stale #stale-note { display: block; }
+body.stale #live { opacity: .7; }
 footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule); padding-top: 10px; font-size: 12px; }
 @media (max-width: 720px) { dl.facts { grid-template-columns: 1fr; } table.wide { display: block; overflow-x: auto; } }
 </style>
 </head>
-<body class="{{.Body}}">{{end}}
+<body class="{{.Body}}"{{if .Live}} data-live="1"{{end}}>
+<p id="stale-note">the session stopped answering: this page is the last good read</p>{{end}}
 
 {{define "foot"}}
-<footer>dm plan, served by dm web. Read only.</footer>
+<footer>dm plan, read only.{{if .Session}} <a href="{{.Session}}">the session</a>.{{end}}</footer>
+{{if .Live}}<script>
+(() => {
+  // A live plan page swaps its own body from the server's fragment. The server
+  // keeps the only renderer, so the page holds no formatting code, and a poll
+  // that fails keeps the last good read rather than blanking the screen.
+  if (!document.body.dataset.live) return;
+  const live = document.getElementById("live");
+  if (!live) return;
+  let busy = false;
+  async function poll() {
+    if (document.hidden || busy) return;
+    busy = true;
+    try {
+      const res = await fetch(location.pathname + (location.search ? location.search + "&" : "?") + "frag=1", { cache: "no-store" });
+      if (!res.ok) throw new Error(res.status);
+      const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+      const next = doc.getElementById("live");
+      if (next) live.replaceWith(next);
+      document.body.classList.remove("stale");
+    } catch {
+      document.body.classList.add("stale");
+    } finally {
+      busy = false;
+    }
+  }
+  setInterval(poll, 2000);
+})();
+</script>{{end}}
 </body>
 </html>{{end}}
 
 {{define "fleet"}}
+<div id="live">
 <header>
 <h1>plan</h1>
 <p class="meta">{{.Model.Summary.Plans}} plans &middot; {{.Model.Summary.Repos}} repos &middot; {{.Model.Summary.Units}} units &middot; {{.Model.Summary.Working}} working &middot; {{.Model.Summary.Blocked}} blocked &middot; {{.Model.Summary.Ready}} ready &middot; {{.Model.Summary.Settled}} settled</p>
@@ -89,7 +134,7 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 <tbody>
 {{- range .Rows}}
 <tr>
-<td><span class="status" style="color:{{.Colour}}">{{.Raw}}</span></td>
+<td><span class="status" style="color:{{.Colour}}">{{.Band}}</span></td>
 <td>{{if .Href}}<a href="{{.Href}}">{{.Row.ID}}</a>{{else}}{{.Row.ID}}{{end}}</td>
 <td class="dim">{{if .Href}}<a class="dim" href="{{.Href}}">{{.Row.Encounter}}</a>{{else}}{{.Row.Encounter}}{{end}}</td>
 <td class="dim">{{.Row.Minion}}{{if .Row.Role}} &middot; {{.Row.Role}}{{end}}</td>
@@ -105,11 +150,13 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 <p class="empty">No plan under any root. Start one with <code>dm plan init</code>.</p>
 {{- end}}
 </main>
+</div>
 {{end}}
 
 {{define "encounter"}}
+<div id="live">
 <header>
-<nav class="crumbs"><a href="/plan/">plan</a> / {{.Key.Project}}</nav>
+<nav class="crumbs">{{if .Session}}<a href="{{.Session}}">session</a> / {{end}}<a href="/plan/">plan</a> / {{.Key.Project}}</nav>
 <h1>{{.Key.Encounter}}</h1>
 <p class="meta">{{with .Plan.Repo}}{{.}}{{else}}no repo named{{end}}{{with .Plan.Base}} &middot; base {{.}}{{end}} &middot; concurrency {{.Plan.Concurrency}}</p>
 <p class="meta">{{.Enc.Path}}</p>
@@ -184,11 +231,12 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 </section>
 {{- end}}
 </main>
+</div>
 {{end}}
 
 {{define "unit"}}
 <header>
-<nav class="crumbs"><a href="/plan/">plan</a> / <a href="/plan/{{.Key.Project}}/">{{.Key.Project}}</a> / <a href="{{.Key.String}}/">{{.Key.Encounter}}</a></nav>
+<nav class="crumbs">{{if .Session}}<a href="{{.Session}}">session</a> / {{end}}<a href="/plan/">plan</a> / <a href="/plan/{{.Key.Project}}/">{{.Key.Project}}</a> / <a href="{{.Key.String}}/">{{.Key.Encounter}}</a></nav>
 <h1>{{.Row.ID}}</h1>
 <p class="meta"><span class="status" style="color:{{.Colour}}">{{.Row.Status}}</span> &middot; {{.Row.Minion}}{{if .Row.Role}} &middot; {{.Row.Role}}{{end}}{{if .PaneLink}} &middot; <a href="{{.PaneLink}}" class="dim">lane {{.Row.Pane}}</a>{{else if .Row.Pane}} &middot; <span class="dim">lane {{.Row.Pane}}</span>{{end}}</p>
 </header>
@@ -224,7 +272,7 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 <thead><tr><th>when</th><th>from</th><th>to</th><th>note</th></tr></thead>
 <tbody>
 {{- range .History}}
-<tr><td class="dim">{{.At}}</td><td class="dim">{{.From}}</td><td>{{.To}}</td><td class="dim">{{.Note}}</td></tr>
+<tr><td class="dim">{{at .At}}</td><td class="dim">{{.From}}</td><td>{{.To}}</td><td class="dim">{{.Note}}</td></tr>
 {{- end}}
 </tbody>
 </table>

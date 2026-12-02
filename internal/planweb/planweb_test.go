@@ -210,7 +210,7 @@ func TestUnitPageRefusesCode(t *testing.T) {
 
 	_, body := get(t, h, "/plan/alpha/alpha-run/first/")
 	if strings.Contains(body, "<script") {
-		t.Fatal("a report carried a script into the page")
+		t.Fatal("a read-only record page must ship no script")
 	}
 	_, second := get(t, h, "/plan/alpha/alpha-run/second/")
 	if !strings.Contains(second, "&lt;b&gt;longer&lt;/b&gt;") {
