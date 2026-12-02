@@ -14,10 +14,6 @@ import (
 	"dm/internal/lesson"
 )
 
-// progressKey is the one key the tour writes. It is versioned, so a later layout
-// can be told from this one.
-const progressKey = "dm.tour.v1"
-
 // progress is what the tour saved: the chosen track and how many of its steps
 // are done, which is also the index of the step a person is on.
 type progress struct {

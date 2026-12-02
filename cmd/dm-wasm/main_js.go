@@ -257,6 +257,11 @@ func storage() js.Value {
 	return ls
 }
 
+// progressKey is the one key the tour writes. It is versioned, so a later layout
+// can be told from this one. Only the js build touches storage, so the key
+// lives beside the calls that read and write it.
+const progressKey = "dm.tour.v1"
+
 // savedRaw reads the saved record, empty when it cannot be read. The wasm side
 // is the only writer; the page only draws what it is told.
 func savedRaw() (raw string) {

@@ -37,10 +37,11 @@ func lockFile(path string) (*fileLock, error) {
 }
 
 // release drops the lock. Closing the file is the release, and the file stays
-// in place for the next holder.
-func (l *fileLock) release() error {
+// in place for the next holder. A close that fails has already dropped the
+// lock, so its error cannot change what the caller does next.
+func (l *fileLock) release() {
 	if l == nil || l.f == nil {
-		return nil
+		return
 	}
-	return l.f.Close()
+	_ = l.f.Close()
 }

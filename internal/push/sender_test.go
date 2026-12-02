@@ -122,7 +122,7 @@ func TestSendServerError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		// The body names the request endpoint, as a real service might.
-		io.WriteString(w, "cannot deliver to https://"+r.Host+"/cap/secret-token\nsecond line must not appear\n")
+		_, _ = io.WriteString(w, "cannot deliver to https://"+r.Host+"/cap/secret-token\nsecond line must not appear\n")
 	}))
 	defer srv.Close()
 

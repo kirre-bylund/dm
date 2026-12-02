@@ -207,7 +207,7 @@ func TestStoreFailedWriteKeepsMemory(t *testing.T) {
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
 	if err := store.Add(sub("https://push.example.com/b", "phone")); err == nil {
 		t.Fatal("Add returned no error in a read-only directory")
@@ -269,7 +269,7 @@ func TestStoreFailedOpenLeavesState(t *testing.T) {
 	if err := os.Chmod(dir, 0o300); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
 	second := sub("https://push.example.com/b", "phone")
 	if err := store.Add(second); err == nil {

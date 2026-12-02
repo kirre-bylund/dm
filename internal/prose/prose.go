@@ -49,7 +49,8 @@ func HTML(src string) string {
 // schemes a reader expects are kept; anything else loses its target and stays
 // as its own text.
 func guardLinks(doc ast.Node) {
-	ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+	// The walker never fails: it rewrites destinations and keeps walking.
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}

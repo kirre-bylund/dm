@@ -121,7 +121,9 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, msg Message) (Resul
 		// capability URL, so it must not reach a log through the error.
 		return Result{}, fmt.Errorf("push: send to %s: %w", endpoint.Host, withoutURL(err))
 	}
-	defer resp.Body.Close()
+	// A close failure reports that the connection could not be reused, not that
+	// the response was lost, and the status is already read.
+	defer func() { _ = resp.Body.Close() }()
 
 	result := Result{Status: resp.StatusCode}
 	switch {
@@ -211,5 +213,7 @@ func withoutURL(err error) error {
 // drain reads a bounded prefix of a response body so the connection can be
 // reused.
 func drain(body io.Reader) {
-	io.Copy(io.Discard, io.LimitReader(body, drainLimit))
+	// A drain that fails costs connection reuse, not the answer the status
+	// already gave.
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, drainLimit))
 }

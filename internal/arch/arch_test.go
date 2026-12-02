@@ -220,7 +220,8 @@ func buildTag(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
+	// A close failure on a read-only file says nothing about the tag.
+	defer func() { _ = file.Close() }()
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())

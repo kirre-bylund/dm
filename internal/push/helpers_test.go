@@ -232,9 +232,9 @@ func vapidPublic(t *testing.T, encoded string) *ecdsa.PublicKey {
 	if len(raw) != 65 || raw[0] != 0x04 {
 		t.Fatalf("VAPID public key is not a 65-byte uncompressed point")
 	}
-	return &ecdsa.PublicKey{
-		Curve: elliptic.P256(),
-		X:     new(big.Int).SetBytes(raw[1:33]),
-		Y:     new(big.Int).SetBytes(raw[33:65]),
+	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), raw)
+	if err != nil {
+		t.Fatalf("parse VAPID public key: %v", err)
 	}
+	return pub
 }
