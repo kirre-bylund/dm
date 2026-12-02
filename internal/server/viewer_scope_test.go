@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -169,10 +170,6 @@ func (v *paneView) apply(t *testing.T, id string, m wire.Msg) {
 
 func (v *paneView) row(y int) string {
 	return v.term.Grid().Text(y)
-}
-
-func (v *paneView) size() (int, int) {
-	return v.term.Grid().Size()
 }
 
 // readLane reads the viewer's frames for one pane, applies each to view and
@@ -668,7 +665,10 @@ func TestViewerGridComesFromStateLane(t *testing.T) {
 		cancel()
 		_ = cli.Close()
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Errorf("the viewer stopped with: %v", err)
+			}
 		case <-time.After(3 * time.Second):
 			t.Error("the viewer did not stop")
 		}

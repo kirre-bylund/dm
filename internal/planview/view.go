@@ -13,14 +13,12 @@ import (
 )
 
 // The TUI is a renderer over the same Snapshot the plain table uses. It adds no
-// truth: everything on screen comes from the plan, the state, and the
-// multiplexer.
+// truth: every row derives from the snapshot, the state, and the multiplexer.
 //
 // The styles are the theme's, not a styling library's: a viewStyle is a settable
 // set of colours and weights, and it paints one run of text. The rows are
 // composed here and written through the runtime's Screen; the box, the centring
-// and the padding the old renderer got from that library are rows and cells in
-// viewrender.go.
+// and the padding are rows and cells in viewrender.go.
 
 // viewStyle is one run's emphasis: a foreground, a ground and the theme's
 // attribute bits. The zero style paints nothing, so prose stays plain.

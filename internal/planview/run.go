@@ -167,8 +167,6 @@ func Frame(planPath, statePath string, width, height int) string {
 	return m.View()
 }
 
-// --- the loop ---------------------------------------------------------------
-
 // live is the model the loop drives: it takes a size, a key and an answer,
 // asks for work on a tick, and paints one frame. Every view in this package is
 // one of these, so the loop knows neither of them by name.

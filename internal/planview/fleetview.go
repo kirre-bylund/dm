@@ -1182,12 +1182,8 @@ func fleetFoldedNoun(it fleetItem) string {
 	return "settled"
 }
 
-// --- the runs the table paints ---------------------------------------------
-
-// fleetTheme is the palette every run carries. The fleet view is one of the
-// renderers stage 3 moved off the old style layer: its colours are the theme's
-// now, so a
-// theme file restyles the table with the rail and the client.
+// fleetTheme is the palette every run carries: the theme's, so a theme file
+// restyles the table with the rail and the client.
 var fleetTheme = theme.DefaultTheme()
 
 // Every run carries a foreground and a ground: segment.Write paints both, so a
@@ -1350,8 +1346,6 @@ func fleetMaxCells(rows [][]segment.Seg) int {
 	}
 	return w
 }
-
-// --- the table --------------------------------------------------------------
 
 // fleetRepoOf labels one repo: the plan's project when it set one, else the
 // repo directory's name. A plan that names no repo has no label.
@@ -1525,8 +1519,6 @@ func (m fleetViewModel) listLines(width int) ([][]segment.Seg, int) {
 	}
 	return lines, cursorLine
 }
-
-// --- the frame --------------------------------------------------------------
 
 // fleetRow is one row of the frame. runs are what the fleet paints, on the rail
 // ground the table uses; painted says text is a row another renderer already

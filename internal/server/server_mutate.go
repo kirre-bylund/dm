@@ -681,9 +681,10 @@ func (s *server) moveWindow(id, dir string) error {
 			}
 			// Active indexes the slice, so it follows the window it named
 			// through the swap; a reorder never changes the active window.
-			if ws.Active == i {
+			switch ws.Active {
+			case i:
 				ws.Active = j
-			} else if ws.Active == j {
+			case j:
 				ws.Active = i
 			}
 			ws.Windows[i], ws.Windows[j] = ws.Windows[j], ws.Windows[i]
@@ -721,9 +722,10 @@ func (s *server) moveWorkspace(id, dir string) error {
 			return nil
 		}
 		s.st.Workspaces[i], s.st.Workspaces[j] = s.st.Workspaces[j], s.st.Workspaces[i]
-		if s.st.Active == i {
+		switch s.st.Active {
+		case i:
 			s.st.Active = j
-		} else if s.st.Active == j {
+		case j:
 			s.st.Active = i
 		}
 		return nil
@@ -1550,5 +1552,3 @@ func (s *server) cycleWorkspace(step int) error {
 	s.st.Active = (s.st.Active + step + n) % n
 	return nil
 }
-
-// ---- client side helpers ----

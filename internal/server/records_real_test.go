@@ -10,6 +10,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -71,8 +72,11 @@ func startRealPane(t *testing.T, root, name, id string, cols, rows int) {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start the pane daemon: %v", err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	done := make(chan struct{}, 1)
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
 	t.Cleanup(func() {
 		// The daemon's own handler closes the pty, which hangs the shell up.
 		_ = cmd.Process.Signal(syscall.SIGTERM)
@@ -641,7 +645,10 @@ func startRecViewer(t *testing.T, sock string, onRecord func(string)) *recViewer
 	t.Cleanup(func() {
 		cancel()
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Errorf("the viewer stopped with: %v", err)
+			}
 		case <-time.After(5 * time.Second):
 			t.Error("the viewer did not stop")
 		}
@@ -672,13 +679,6 @@ func parseSeen(t *testing.T, rec []byte) seenRec {
 		}
 	}
 	return seenRec{typ: body.T, text: b.String()}
-}
-
-// seen reports how many records the viewer's callback took.
-func (rv *recViewer) seen() int {
-	rv.mu.Lock()
-	defer rv.mu.Unlock()
-	return len(rv.records)
 }
 
 // dialCount reports how many connections the viewer made.

@@ -548,10 +548,6 @@ func (s *server) exitFunc() func(int) {
 	return os.Exit
 }
 
-// endSessionExit terminates the process. It is a variable so a test can
-// survive a last-pane exit's shutdown and assert on what came before it.
-var endSessionExit = os.Exit
-
 // endSession closes every client, removes the session directory and exits. A
 // session with no panes is gone, the same way tmux ends one. Removing the
 // directory is legal here because this server holds the session lock, and it is

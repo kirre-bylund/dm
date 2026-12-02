@@ -22,7 +22,9 @@ func TestReaderRendersMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
-	st.Attach("A", report)
+	if err := st.Attach("A", report); err != nil {
+		t.Fatal(err)
+	}
 	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +59,9 @@ func TestReaderLeavesPlainTextAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
-	st.Attach("A", log)
+	if err := st.Attach("A", log); err != nil {
+		t.Fatal(err)
+	}
 	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +87,9 @@ func writeReport(t *testing.T, body string) (p, state string) {
 		t.Fatal(err)
 	}
 	st := plan.State{Encounter: "st", Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
-	st.Attach("A", report)
+	if err := st.Attach("A", report); err != nil {
+		t.Fatal(err)
+	}
 	if err := plan.SaveState(state, st); err != nil {
 		t.Fatal(err)
 	}
