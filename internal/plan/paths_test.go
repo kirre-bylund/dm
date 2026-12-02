@@ -23,11 +23,7 @@ func TestDefaultPlanIsSearchedUpwards(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wd, _ := os.Getwd()
-	defer os.Chdir(wd)
-	if err := os.Chdir(deep); err != nil {
-		t.Fatal(err)
-	}
+	t.Chdir(deep)
 	if got := DefaultPlan(); got != plan {
 		t.Fatalf("got %q, want %q", got, plan)
 	}
@@ -35,11 +31,7 @@ func TestDefaultPlanIsSearchedUpwards(t *testing.T) {
 
 func TestDefaultPlanFallsBackWhenThereIsNone(t *testing.T) {
 	empty := t.TempDir()
-	wd, _ := os.Getwd()
-	defer os.Chdir(wd)
-	if err := os.Chdir(empty); err != nil {
-		t.Fatal(err)
-	}
+	t.Chdir(empty)
 	// /tmp has no ancestor plan in a normal checkout, but the fallback must still
 	// be the relative default rather than an error.
 	if got := DefaultPlan(); got == "" {

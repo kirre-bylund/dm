@@ -131,7 +131,7 @@ func PromoteLoopFix(p Plan, st *State, unitID string) {
 	if st.UnitStatus(fixID) != "unproven" {
 		return
 	}
-	st.SetUnit(fixID, "done", "proved by "+unitID)
+	st.recordStatus(fixID, "done", "proved by "+unitID)
 }
 
 // StopLoopAfter cancels the planned units of the same loop that a passing
@@ -152,7 +152,7 @@ func StopLoopAfter(p Plan, st *State, unitID string) {
 			continue
 		}
 		if st.UnitStatus(u.ID) == "planned" {
-			st.SetUnit(u.ID, "canceled", note)
+			st.recordStatus(u.ID, "canceled", note)
 		}
 	}
 }

@@ -126,7 +126,9 @@ func EnsureWorktree(repo, base, encounter, minion, path string) (LaneCut, error)
 	branch := encounter + "/" + minion
 	lane := LaneCut{Path: path, Branch: branch}
 	if _, err := os.Stat(path); err == nil {
-		fillLaneFacts(repo, base, &lane)
+		if err := fillLaneFacts(repo, base, &lane); err != nil {
+			return lane, err
+		}
 		return lane, nil
 	}
 	create := true
@@ -147,7 +149,9 @@ func EnsureWorktree(repo, base, encounter, minion, path string) (LaneCut, error)
 	if err := cutWorktree(repo, base, branch, path, create); err != nil {
 		return lane, err
 	}
-	fillLaneFacts(repo, base, &lane)
+	if err := fillLaneFacts(repo, base, &lane); err != nil {
+		return lane, err
+	}
 	return lane, nil
 }
 
@@ -163,11 +167,20 @@ func commitsAhead(repo, base, branch string) int {
 	return n
 }
 
-func fillLaneFacts(repo, base string, lane *LaneCut) {
-	lane.Head, _ = GitRun(repo, "rev-parse", "--short", "refs/heads/"+lane.Branch)
-	lane.Subject, _ = GitRun(repo, "log", "-1", "--format=%s", "refs/heads/"+lane.Branch)
+func fillLaneFacts(repo, base string, lane *LaneCut) error {
+	head, err := GitRun(repo, "rev-parse", "--short", "refs/heads/"+lane.Branch)
+	if err != nil {
+		return err
+	}
+	lane.Head = head
+	subject, err := GitRun(repo, "log", "-1", "--format=%s", "refs/heads/"+lane.Branch)
+	if err != nil {
+		return err
+	}
+	lane.Subject = subject
 	lane.Ahead = commitsAhead(repo, base, lane.Branch)
 	if files, err := ChangedFiles(lane.Path); err == nil {
 		lane.Dirty = len(files)
 	}
+	return nil
 }
