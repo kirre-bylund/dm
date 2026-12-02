@@ -65,7 +65,10 @@ func panelScreen(t *testing.T, cols, rows int, draw func(*bytes.Buffer)) *vt.Ter
 func TestPanelWithoutTitle(t *testing.T) {
 	r := layout.Rect{X: 3, Y: 2, W: 6, H: 3}
 	screen := panelScreen(t, 20, 10, func(b *bytes.Buffer) {
-		PaintPanel(b, theme.DefaultTheme(), r, PanelTitle{}, nil, true, func(w *bytes.Buffer, inner layout.Rect) {
+		PaintPanel(b, Box{
+			Theme: theme.DefaultTheme(), Rect: r, Title: PanelTitle{},
+			Hint: nil, Active: true,
+		}, func(w *bytes.Buffer, inner layout.Rect) {
 			fmt.Fprintf(w, "\x1b[%d;%dHAB", inner.Y+1, inner.X+1)
 		})
 	})
@@ -93,7 +96,10 @@ func TestPanelTitleAndBar(t *testing.T) {
 	r := layout.Rect{X: 3, Y: 2, W: 16, H: 3}
 	screen := panelScreen(t, 24, 10, func(b *bytes.Buffer) {
 		hint := &hintbar.Bar{Hints: []hintbar.Hint{{Keys: []string{"esc"}, Label: "close"}}}
-		PaintPanel(b, theme.DefaultTheme(), r, PanelTitle{Text: "title", Style: PanelTitleStyle}, hint, false, nil)
+		PaintPanel(b, Box{
+			Theme: theme.DefaultTheme(), Rect: r, Title: PanelTitle{Text: "title", Style: PanelTitleStyle},
+			Hint: hint, Active: false,
+		}, nil)
 	})
 	if got, want := panelRow(screen, r.Y-1, r.X-1, r.W+2), "╭─title──────────╮"; got != want {
 		t.Fatalf("title row = %q, want %q", got, want)
@@ -112,7 +118,10 @@ func TestPanelBarKeepsTheCorners(t *testing.T) {
 			{Keys: []string{"j/k"}, Label: "move"},
 			{Keys: []string{"esc"}, Label: "close"},
 		}}
-		PaintPanel(b, theme.DefaultTheme(), r, PanelTitle{}, hint, false, nil)
+		PaintPanel(b, Box{
+			Theme: theme.DefaultTheme(), Rect: r, Title: PanelTitle{},
+			Hint: hint, Active: false,
+		}, nil)
 	})
 	row := []rune(panelRow(screen, r.Y+r.H, r.X-1, r.W+2))
 	if row[0] != '╰' {
@@ -131,7 +140,10 @@ func TestPanelBarKeepsTheCorners(t *testing.T) {
 func TestPanelNilBarLeavesTheRule(t *testing.T) {
 	r := layout.Rect{X: 3, Y: 2, W: 6, H: 2}
 	screen := panelScreen(t, 20, 10, func(b *bytes.Buffer) {
-		PaintPanel(b, theme.DefaultTheme(), r, PanelTitle{}, nil, false, nil)
+		PaintPanel(b, Box{
+			Theme: theme.DefaultTheme(), Rect: r, Title: PanelTitle{},
+			Hint: nil, Active: false,
+		}, nil)
 	})
 	if got, want := panelRow(screen, r.Y+r.H, r.X-1, r.W+2), "╰──────╯"; got != want {
 		t.Fatalf("bottom row = %q, want %q", got, want)
@@ -147,7 +159,10 @@ func TestPanelBarCarriesNoStatus(t *testing.T) {
 			Hints: []hintbar.Hint{{Keys: []string{"esc"}}},
 			Right: []segment.Seg{{Text: "recent 40%"}},
 		}
-		PaintPanel(b, theme.DefaultTheme(), r, PanelTitle{}, hint, false, nil)
+		PaintPanel(b, Box{
+			Theme: theme.DefaultTheme(), Rect: r, Title: PanelTitle{},
+			Hint: hint, Active: false,
+		}, nil)
 	})
 	if got := panelRow(screen, r.Y+r.H, r.X-1, r.W+2); strings.Contains(got, "recent") {
 		t.Fatalf("bottom row = %q, want no status on a border", got)
@@ -159,7 +174,10 @@ func TestPanelBarCarriesNoStatus(t *testing.T) {
 func TestPanelDropsTitleWhenNarrow(t *testing.T) {
 	r := layout.Rect{X: 3, Y: 2, W: 2, H: 2}
 	screen := panelScreen(t, 20, 10, func(b *bytes.Buffer) {
-		PaintPanel(b, theme.DefaultTheme(), r, PanelTitle{Text: "title", Style: PanelTitleStyle}, nil, true, nil)
+		PaintPanel(b, Box{
+			Theme: theme.DefaultTheme(), Rect: r, Title: PanelTitle{Text: "title", Style: PanelTitleStyle},
+			Hint: nil, Active: true,
+		}, nil)
 	})
 	if got, want := panelRow(screen, r.Y-1, r.X-1, r.W+2), "╭──╮"; got != want {
 		t.Fatalf("top row = %q, want the plain border %q", got, want)
@@ -177,7 +195,10 @@ func TestPanelDropsTitleWhenNarrow(t *testing.T) {
 func TestPanelTruncatesTitleAtThreeWide(t *testing.T) {
 	r := layout.Rect{X: 4, Y: 3, W: 3, H: 2}
 	var b bytes.Buffer
-	PaintPanel(&b, theme.DefaultTheme(), r, PanelTitle{Text: "title", Style: PanelTitleStyle}, nil, false, nil)
+	PaintPanel(&b, Box{
+		Theme: theme.DefaultTheme(), Rect: r, Title: PanelTitle{Text: "title", Style: PanelTitleStyle},
+		Hint: nil, Active: false,
+	}, nil)
 	screen := panelFilled(t, 20, 10, b.Bytes())
 	if got, want := panelRow(screen, r.Y-1, r.X-1, r.W+2), "╭─t─╮"; got != want {
 		t.Fatalf("title row = %q, want the title cut to its one cell %q", got, want)
@@ -203,11 +224,14 @@ func TestPanelTruncatesTitleAtThreeWide(t *testing.T) {
 func TestPanelFillTitleRowWritesOnce(t *testing.T) {
 	r := layout.Rect{X: 4, Y: 3, W: 10, H: 2}
 	var b bytes.Buffer
-	PaintPanel(&b, theme.DefaultTheme(), r, PanelTitle{
-		Text:  " title ",
-		Style: "\x1b[0m\x1b[90m",
-		Fill:  theme.DefaultTheme().Glyphs.BorderHorizontal,
-	}, nil, false, nil)
+	PaintPanel(&b, Box{
+		Theme: theme.DefaultTheme(), Rect: r, Title: PanelTitle{
+			Text:  " title ",
+			Style: "\x1b[0m\x1b[90m",
+			Fill:  theme.DefaultTheme().Glyphs.BorderHorizontal,
+		},
+		Hint: nil, Active: false,
+	}, nil)
 	out := b.String()
 	// The style carries the panel ground, so the fill glyphs are opaque too.
 	if want := "\x1b[0m\x1b[90m" + theme.DefaultTheme().Palette.RailBG.BG() + "\x1b[3;4H╭ title ───╮"; !strings.HasPrefix(out, want) {
@@ -237,7 +261,10 @@ func TestPanelFillTitleRowWritesOnce(t *testing.T) {
 func TestPanelClipsInterior(t *testing.T) {
 	r := layout.Rect{X: 4, Y: 3, W: 4, H: 2}
 	var b bytes.Buffer
-	PaintPanel(&b, theme.DefaultTheme(), r, PanelTitle{Text: "T", Style: PanelTitleStyle}, nil, true, func(w *bytes.Buffer, inner layout.Rect) {
+	PaintPanel(&b, Box{
+		Theme: theme.DefaultTheme(), Rect: r, Title: PanelTitle{Text: "T", Style: PanelTitleStyle},
+		Hint: nil, Active: true,
+	}, func(w *bytes.Buffer, inner layout.Rect) {
 		// Past the right edge, the row would run over the border.
 		fmt.Fprintf(w, "\x1b[%d;%dHABCDEFG", inner.Y+1, inner.X+1)
 		// Above, below and left of the box.

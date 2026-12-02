@@ -56,7 +56,7 @@ func TestBarBadgeRendersRightAligned(t *testing.T) {
 
 	// The drawn frame carries the badge.
 	var b bytes.Buffer
-	drawBar(&b, th, snap, true, info, set, badge)
+	drawBar(&b, barFrame{snap: snap, th: th, set: set, armed: true, info: info, badge: badge})
 	if !strings.Contains(b.String(), glyph+" 3") {
 		t.Fatalf("frame misses the badge: %q", b.String())
 	}
@@ -82,9 +82,9 @@ func TestBarBadgeHiddenAtZero(t *testing.T) {
 		}
 	}
 	var b bytes.Buffer
-	drawBar(&b, th, snap, true, info, set, barBadge{})
+	drawBar(&b, barFrame{snap: snap, th: th, set: set, armed: true, info: info})
 	var bare bytes.Buffer
-	drawBar(&bare, th, snap, true, info, set)
+	drawBar(&bare, barFrame{snap: snap, th: th, set: set, armed: true, info: info})
 	if b.String() != bare.String() {
 		t.Fatalf("a zero badge changed the frame:\n%q\n%q", b.String(), bare.String())
 	}

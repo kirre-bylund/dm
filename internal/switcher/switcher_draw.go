@@ -257,7 +257,7 @@ func DrawSwitcher(buf *bytes.Buffer, th theme.Theme, s *Switcher, snap *wire.Sna
 		return l.r.X, l.r.Y
 	}
 	cols := switcherColumns(l.listW)
-	panel.PaintPanel(buf, th, l.inner, panel.PanelTitle{}, nil, true, func(b *bytes.Buffer, _ layout.Rect) {
+	panel.PaintPanel(buf, panel.Box{Theme: th, Rect: l.inner, Active: true}, func(b *bytes.Buffer, _ layout.Rect) {
 		cx, cy = paintSwitcherQuery(b, th, s, l, km)
 		paintSwitcherHead(b, th, l, cols)
 		paintSwitcherBody(b, th, s, vts, l, cols, paint, set)

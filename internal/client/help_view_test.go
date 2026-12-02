@@ -21,7 +21,7 @@ import (
 func helpBoxDraw(t *testing.T, cols, rows int, cfg *keymap.Config) string {
 	t.Helper()
 	var buf bytes.Buffer
-	drawHelp(&buf, theme.DefaultTheme(), cols, rows, false, helpBoxHint(cfg), cfg.HelpEntries(), cfg.HelpNotes())
+	drawHelp(&buf, theme.DefaultTheme(), helpModal{cols: cols, rows: rows, hint: helpBoxHint(cfg), keys: cfg.HelpEntries(), notes: cfg.HelpNotes()})
 	return buf.String()
 }
 
@@ -243,7 +243,7 @@ func TestHelpBoxShadow(t *testing.T) {
 		t.Fatal("helpBoxGeometry returned false")
 	}
 	var on bytes.Buffer
-	drawHelp(&on, theme.DefaultTheme(), cols, rows, true, helpBoxHint(cfg), keys, cfg.HelpNotes())
+	drawHelp(&on, theme.DefaultTheme(), helpModal{cols: cols, rows: rows, shadow: true, hint: helpBoxHint(cfg), keys: keys, notes: cfg.HelpNotes()})
 	p := helpBoxParse(t, on.String())
 	x1, y1 := g.x+g.inner, g.y+g.h
 	if got := p.writes[[2]int{y1, x1 + 1}]; len(got) == 0 || got[0] != '░' {
@@ -260,7 +260,7 @@ func TestHelpBoxShadow(t *testing.T) {
 		}
 	}
 	var off bytes.Buffer
-	drawHelp(&off, theme.DefaultTheme(), cols, rows, false, helpBoxHint(cfg), keys, cfg.HelpNotes())
+	drawHelp(&off, theme.DefaultTheme(), helpModal{cols: cols, rows: rows, hint: helpBoxHint(cfg), keys: keys, notes: cfg.HelpNotes()})
 	p = helpBoxParse(t, off.String())
 	for rc, got := range p.writes {
 		if len(got) > 0 && got[0] == '░' {

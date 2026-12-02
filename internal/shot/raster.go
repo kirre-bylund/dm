@@ -102,7 +102,7 @@ func Rasterise(g *Grid, opts Options) (*Raster, error) {
 	defer func() { _ = face.Close() }()
 
 	img := image.NewRGBA(image.Rect(0, 0, g.W*opts.CellW, g.H*opts.CellH))
-	base := baseline(face, opts.CellH)
+	cv := cellCanvas{img: img, face: face, opts: opts, base: baseline(face, opts.CellH)}
 	rows := make([]Row, g.H)
 	for y := 0; y < g.H; y++ {
 		pen := 0
@@ -111,7 +111,7 @@ func Rasterise(g *Grid, opts Options) (*Raster, error) {
 			if c.Cont {
 				continue
 			}
-			drawCell(img, face, opts, base, pen, y, c)
+			drawCell(cv, pen, y, c)
 			pen += cellWidth(c.Content)
 		}
 		rows[y] = Row{Y: y, Pen: pen}
@@ -134,7 +134,17 @@ func baseline(face font.Face, cellH int) int {
 	return (cellH-h)/2 + m.Ascent.Ceil()
 }
 
-func drawCell(img *image.RGBA, face font.Face, o Options, base, pen, y int, c Cell) {
+// cellCanvas is the paint state one rasterise pass shares: the image, the face,
+// the cell geometry and the baseline every row starts on.
+type cellCanvas struct {
+	img  *image.RGBA
+	face font.Face
+	opts Options
+	base int
+}
+
+func drawCell(cv cellCanvas, pen, y int, c Cell) {
+	img, face, o, base := cv.img, cv.face, cv.opts, cv.base
 	fg, bg := c.Fg, c.Bg
 	if c.Attr&Reverse != 0 {
 		fg, bg = bg, fg

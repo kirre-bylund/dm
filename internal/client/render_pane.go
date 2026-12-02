@@ -70,10 +70,20 @@ func (m *searchMark) current(row int) bool {
 	return m != nil && m.model != nil && m.model.CurrentRow() == row
 }
 
+// paneBand is the part of a pane's content one paint covers: the tall row it
+// starts at, the selection and hover ranges over it, and the search highlight.
+// A nil range marks nothing.
+type paneBand struct {
+	row0  int
+	sel   *selRange
+	hover *selRange
+	mark  *searchMark
+}
+
 // drawPaneFrom paints rows [row0, row0+r.H) of term into r with no search
 // highlight.
 func drawPaneFrom(buf *bytes.Buffer, term *vt.Term, r layout.Rect, row0 int, sel, hover *selRange) {
-	drawPaneFromMarked(buf, term, r, row0, sel, hover, nil)
+	drawPaneFromMarked(buf, term, r, paneBand{row0: row0, sel: sel, hover: hover})
 }
 
 // drawPaneFromMarked paints rows [row0, row0+r.H) of term into r. row0 > 0
@@ -81,8 +91,8 @@ func drawPaneFrom(buf *bytes.Buffer, term *vt.Term, r layout.Rect, row0 int, sel
 // video on top of the pane's own colours; cells inside hover get an underline;
 // rows the search marks take its highlight. A wide cluster is written once and
 // the cursor advances over its continuation slot.
-func drawPaneFromMarked(buf *bytes.Buffer, term *vt.Term, r layout.Rect, row0 int, sel, hover *selRange, mark *searchMark) {
-	drawPaneFromMarkedClip(buf, term, r, 0, r.W, row0, sel, hover, mark)
+func drawPaneFromMarked(buf *bytes.Buffer, term *vt.Term, r layout.Rect, band paneBand) {
+	drawPaneFromMarkedClip(buf, term, r, band, 0, r.W)
 }
 
 // drawPaneFromMarkedClip paints the same picture with the columns limited to
@@ -90,7 +100,8 @@ func drawPaneFromMarked(buf *bytes.Buffer, term *vt.Term, r layout.Rect, row0 in
 // runs past the screen paints only the cells inside it, so a frame drawn on a
 // stale snapshot cannot carry cursor moves or cells past the edge. The sel and
 // hover ranges stay row-major over the rect's full width.
-func drawPaneFromMarkedClip(buf *bytes.Buffer, term *vt.Term, r layout.Rect, xFrom, xTo, row0 int, sel, hover *selRange, mark *searchMark) {
+func drawPaneFromMarkedClip(buf *bytes.Buffer, term *vt.Term, r layout.Rect, band paneBand, xFrom, xTo int) {
+	row0, sel, hover, mark := band.row0, band.sel, band.hover, band.mark
 	if term == nil || r.W <= 0 || r.H <= 0 || xFrom < 0 || xTo > r.W || xFrom >= xTo {
 		return
 	}
@@ -181,7 +192,7 @@ func clusterSpan(c vt.Cell) int {
 // paint writes for that row. cols is the screen width: the row clips to the
 // columns the pane shares with the screen, so a frame drawn on a stale
 // snapshot after a shrink cannot carry cursor moves or cells past the edge.
-func drawPaneRow(buf *bytes.Buffer, term *vt.Term, r layout.Rect, row, row0 int, sel, hover *selRange, mark *searchMark, cols int) {
+func drawPaneRow(buf *bytes.Buffer, term *vt.Term, r layout.Rect, row int, band paneBand, cols int) {
 	xFrom, xTo := 0, r.W
 	if r.X < 0 {
 		xFrom = -r.X
@@ -189,7 +200,14 @@ func drawPaneRow(buf *bytes.Buffer, term *vt.Term, r layout.Rect, row, row0 int,
 	if xTo > cols-r.X {
 		xTo = cols - r.X
 	}
-	drawPaneFromMarkedClip(buf, term, layout.Rect{X: r.X, Y: r.Y + row, W: r.W, H: 1}, xFrom, xTo, row0+row, selRow(sel, row, r.W), selRow(hover, row, r.W), mark)
+	one := layout.Rect{X: r.X, Y: r.Y + row, W: r.W, H: 1}
+	rowBand := paneBand{
+		row0:  band.row0 + row,
+		sel:   selRow(band.sel, row, r.W),
+		hover: selRow(band.hover, row, r.W),
+		mark:  band.mark,
+	}
+	drawPaneFromMarkedClip(buf, term, one, rowBand, xFrom, xTo)
 }
 
 // cellSGR returns the escape sequence that moves a terminal from cur to st.

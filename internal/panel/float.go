@@ -32,5 +32,8 @@ type FloatingPane struct {
 // Draw writes the pane's content and border into buf. The content comes from
 // Paint alone; a float with no Paint paints its border and nothing inside.
 func (f *FloatingPane) Draw(buf *bytes.Buffer, th theme.Theme) {
-	PaintPanel(buf, th, f.Rect, PanelTitle{Text: f.Title, Style: PanelTitleStyle}, f.Hint, f.Active, f.Paint)
+	PaintPanel(buf, Box{
+		Theme: th, Rect: f.Rect, Title: PanelTitle{Text: f.Title, Style: PanelTitleStyle},
+		Hint: f.Hint, Active: f.Active,
+	}, f.Paint)
 }

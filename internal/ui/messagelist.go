@@ -185,15 +185,29 @@ func (l MessageList) Draw(buf *bytes.Buffer, th theme.Theme, p MessageListProps)
 		if i == l.View.Sel && p.Active {
 			base = p.Text
 		}
-		paintMessageRow(buf, th, e, r.W, receipt, e.Seq > l.Read, base, messageAge(e.At, now))
+		paintMessageRow(buf, th, messageRow{
+			entry: e, w: r.W, receipt: receipt, unread: e.Seq > l.Read, base: base, age: messageAge(e.At, now),
+		})
 	}
+}
+
+// messageRow is one entry as one row paints it: the entry, the width it clips
+// to, the receipt count, the unread mark, the base colour and the age cell.
+type messageRow struct {
+	entry   box.Entry
+	w       int
+	receipt int
+	unread  bool
+	base    theme.RGB
+	age     string
 }
 
 // paintMessageRow writes one entry row as runs: the plain text in base, the
 // state word in the colour the rail gives that state. A state column the clip
 // cut in half keeps the base colour, so a clip never paints a half-coloured
 // word.
-func paintMessageRow(buf *bytes.Buffer, th theme.Theme, e box.Entry, w, receipt int, unread bool, base theme.RGB, age string) {
+func paintMessageRow(buf *bytes.Buffer, th theme.Theme, r messageRow) {
+	e, w, receipt, unread, age, base := r.entry, r.w, r.receipt, r.unread, r.age, r.base
 	row, start := messageRowText(e, w, receipt, unread, age)
 	state := string(e.State)
 	buf.WriteString(theme.Style{Fg: styleColor(base)}.SGR())

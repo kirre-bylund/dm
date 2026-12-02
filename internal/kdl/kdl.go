@@ -31,114 +31,165 @@ type Token struct {
 // Scan splits src into tokens. It accepts comments and blank lines. It is
 // the minimal scanner for the frozen keymap shape.
 func Scan(src string) ([]Token, error) {
-	var toks []Token
-	i := 0
-	line := 1
-	atBOL := true
-	emit := func(t Token) {
-		t.Bol = atBOL
-		atBOL = false
-		toks = append(toks, t)
+	s := scanner{src: src, line: 1, atBOL: true}
+	if err := s.run(); err != nil {
+		return nil, err
 	}
-	for i < len(src) {
-		c := src[i]
+	s.toks = append(s.toks, Token{Kind: EOF, Line: s.line})
+	return s.toks, nil
+}
+
+// scanner is Scan's place in src: the offset, the line it sits on, whether the
+// next token starts its line, and the tokens emitted so far.
+type scanner struct {
+	src   string
+	i     int
+	line  int
+	atBOL bool
+	toks  []Token
+}
+
+// run skips or scans one run at a time until src ends.
+func (s *scanner) run() error {
+	for s.i < len(s.src) {
+		c := s.src[s.i]
 		switch {
 		case c == '\n':
-			line++
-			atBOL = true
-			i++
+			s.line++
+			s.atBOL = true
+			s.i++
 		case c == ' ' || c == '\t' || c == '\r':
-			i++
-		case c == '/' && i+1 < len(src) && src[i+1] == '/':
-			for i < len(src) && src[i] != '\n' {
-				i++
-			}
-		case c == '/' && i+1 < len(src) && src[i+1] == '*':
-			start := line
-			i += 2
-			closed := false
-			for i < len(src) {
-				if src[i] == '*' && i+1 < len(src) && src[i+1] == '/' {
-					i += 2
-					closed = true
-					break
-				}
-				if src[i] == '\n' {
-					line++
-				}
-				i++
-			}
-			if !closed {
-				return nil, fmt.Errorf("line %d: unterminated block comment", start)
+			s.i++
+		case c == '/' && s.at(1) == '/':
+			s.skipLineComment()
+		case c == '/' && s.at(1) == '*':
+			if err := s.skipBlockComment(); err != nil {
+				return err
 			}
 		case c == '{':
-			emit(Token{Kind: LBrace, Value: "{", Line: line})
-			i++
+			s.emit(Token{Kind: LBrace, Value: "{", Line: s.line})
+			s.i++
 		case c == '}':
-			emit(Token{Kind: RBrace, Value: "}", Line: line})
-			i++
+			s.emit(Token{Kind: RBrace, Value: "}", Line: s.line})
+			s.i++
 		case c == '"':
-			start := line
-			i++
-			var b strings.Builder
-			closed := false
-			for i < len(src) {
-				ch := src[i]
-				if ch == '\\' && i+1 < len(src) {
-					i++
-					switch src[i] {
-					case 'n':
-						b.WriteByte('\n')
-					case 't':
-						b.WriteByte('\t')
-					case 'r':
-						b.WriteByte('\r')
-					case '"':
-						b.WriteByte('"')
-					case '\\':
-						b.WriteByte('\\')
-					case '\n':
-						line++
-						b.WriteByte('\n')
-					default:
-						b.WriteByte(src[i])
-					}
-					i++
-					continue
-				}
-				if ch == '"' {
-					i++
-					closed = true
-					break
-				}
-				if ch == '\n' {
-					line++
-				}
-				b.WriteByte(ch)
-				i++
+			if err := s.scanString(); err != nil {
+				return err
 			}
-			if !closed {
-				return nil, fmt.Errorf("line %d: unterminated string", start)
-			}
-			emit(Token{Kind: String, Value: b.String(), Line: start})
 		default:
-			start := i
-			for i < len(src) {
-				ch := src[i]
-				if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '{' || ch == '}' || ch == '"' {
-					break
-				}
-				if ch == '/' && i+1 < len(src) && (src[i+1] == '/' || src[i+1] == '*') {
-					break
-				}
-				i++
+			if err := s.scanIdent(); err != nil {
+				return err
 			}
-			if i == start {
-				return nil, fmt.Errorf("line %d: unexpected character %q", line, c)
-			}
-			emit(Token{Kind: Ident, Value: src[start:i], Line: line})
 		}
 	}
-	toks = append(toks, Token{Kind: EOF, Line: line})
-	return toks, nil
+	return nil
+}
+
+// at is the byte n past the offset, and zero past the end of src.
+func (s *scanner) at(n int) byte {
+	if s.i+n >= len(s.src) {
+		return 0
+	}
+	return s.src[s.i+n]
+}
+
+// emit appends one token and records whether it starts its line.
+func (s *scanner) emit(t Token) {
+	t.Bol = s.atBOL
+	s.atBOL = false
+	s.toks = append(s.toks, t)
+}
+
+// skipLineComment moves past a // comment to the end of its line.
+func (s *scanner) skipLineComment() {
+	for s.i < len(s.src) && s.src[s.i] != '\n' {
+		s.i++
+	}
+}
+
+// skipBlockComment moves past a /* */ comment and counts the lines it spans.
+func (s *scanner) skipBlockComment() error {
+	start := s.line
+	s.i += 2
+	for s.i < len(s.src) {
+		if s.src[s.i] == '*' && s.at(1) == '/' {
+			s.i += 2
+			return nil
+		}
+		if s.src[s.i] == '\n' {
+			s.line++
+		}
+		s.i++
+	}
+	return fmt.Errorf("line %d: unterminated block comment", start)
+}
+
+// scanString reads one quoted string, honouring its escapes, and emits it.
+func (s *scanner) scanString() error {
+	start := s.line
+	s.i++
+	var b strings.Builder
+	for s.i < len(s.src) {
+		ch := s.src[s.i]
+		if ch == '\\' && s.i+1 < len(s.src) {
+			s.i++
+			s.writeEscape(&b)
+			s.i++
+			continue
+		}
+		if ch == '"' {
+			s.i++
+			s.emit(Token{Kind: String, Value: b.String(), Line: start})
+			return nil
+		}
+		if ch == '\n' {
+			s.line++
+		}
+		b.WriteByte(ch)
+		s.i++
+	}
+	return fmt.Errorf("line %d: unterminated string", start)
+}
+
+// writeEscape writes the byte an escape stands for, and counts the line a
+// backslash-newline spans.
+func (s *scanner) writeEscape(b *strings.Builder) {
+	switch s.src[s.i] {
+	case 'n':
+		b.WriteByte('\n')
+	case 't':
+		b.WriteByte('\t')
+	case 'r':
+		b.WriteByte('\r')
+	case '"':
+		b.WriteByte('"')
+	case '\\':
+		b.WriteByte('\\')
+	case '\n':
+		s.line++
+		b.WriteByte('\n')
+	default:
+		b.WriteByte(s.src[s.i])
+	}
+}
+
+// scanIdent reads one bare word up to a delimiter and emits it.
+func (s *scanner) scanIdent() error {
+	start := s.i
+	line := s.line
+	for s.i < len(s.src) {
+		ch := s.src[s.i]
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '{' || ch == '}' || ch == '"' {
+			break
+		}
+		if ch == '/' && (s.at(1) == '/' || s.at(1) == '*') {
+			break
+		}
+		s.i++
+	}
+	if s.i == start {
+		return fmt.Errorf("line %d: unexpected character %q", s.line, s.src[s.i])
+	}
+	s.emit(Token{Kind: Ident, Value: s.src[start:s.i], Line: line})
+	return nil
 }

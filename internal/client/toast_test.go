@@ -202,7 +202,7 @@ func TestBarDropsToastSuffix(t *testing.T) {
 	}
 
 	var b bytes.Buffer
-	drawBar(&b, theme.DefaultTheme(), snap, false, info, theme.GlyphNerd)
+	drawBar(&b, barFrame{snap: snap, th: theme.DefaultTheme(), set: theme.GlyphNerd, info: info})
 	out := b.String()
 	if !strings.Contains(out, info) {
 		t.Fatalf("bar lost its scroll segment: %q", out)

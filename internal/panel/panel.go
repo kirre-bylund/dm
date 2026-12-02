@@ -32,25 +32,37 @@ type PanelTitle struct {
 	Fill  string
 }
 
-// PaintPanel paints one bordered box and nothing outside it. rect is the
-// interior: the border sits one cell around it, the title on the row above and
-// the hint bar on the row below. The title is a label clipped to the interior.
-// The bar is a hintbar.Bar fitted to the interior width minus two and painted
-// one cell clear of the left corner, so its caps replace the rule cells and the
-// rest of the row stays the rule; a nil bar paints no hint. paint, when set, writes the inside
-// with absolute moves; the panel clips it to rect, so an interior painter that
-// writes past its box cannot reach the border or the cells beside it.
+// Box is one panel paint: the interior rect, the labels its border carries, the
+// state the border draws in, and the theme every cell takes its colour from.
+// Rect is the interior, so the border sits one cell around it, the title on the
+// row above and the hint bar on the row below.
+type Box struct {
+	Theme  theme.Theme
+	Rect   layout.Rect
+	Title  PanelTitle
+	Hint   *hintbar.Bar
+	Active bool
+}
+
+// PaintPanel paints one bordered box and nothing outside it. The title is a
+// label clipped to the interior. The bar is a hintbar.Bar fitted to the interior
+// width minus two and painted one cell clear of the left corner, so its caps
+// replace the rule cells and the rest of the row stays the rule; a nil bar
+// paints no hint. paint, when set, writes the inside with absolute moves; the
+// panel clips it to the box's rect, so an interior painter that writes past its
+// box cannot reach the border or the cells beside it.
 //
 // The painter holds no state and keeps no buffer between frames: the clip needs
 // to see a whole run before it can cut it, so it collects the inside in a
 // scratch buffer and throws it away. Only buf reaches the frame.
-func PaintPanel(buf *bytes.Buffer, th theme.Theme, rect layout.Rect, title PanelTitle, hint *hintbar.Bar, active bool, paint func(*bytes.Buffer, layout.Rect)) {
+func PaintPanel(buf *bytes.Buffer, b Box, paint func(*bytes.Buffer, layout.Rect)) {
+	rect, th := b.Rect, b.Theme
 	if rect.W <= 0 || rect.H <= 0 || rect.X < 1 || rect.Y < 1 {
 		return
 	}
-	titled := title.Fill != ""
+	titled := b.Title.Fill != ""
 	if titled {
-		paintTitleRow(buf, th, rect, title)
+		paintTitleRow(buf, th, rect, b.Title)
 	}
 	// The panel owns a solid ground: the interior fills before the content
 	// paints, so a cell the painter leaves alone shows the panel's ground
@@ -63,12 +75,12 @@ func PaintPanel(buf *bytes.Buffer, th theme.Theme, rect layout.Rect, title Panel
 		panelClip(buf, rect, inside.Bytes())
 	}
 	if titled {
-		DrawPaneBoxRows(buf, th, rect, active, true)
+		DrawPaneBoxRows(buf, th, rect, b.Active, true)
 	} else {
-		DrawPaneBox(buf, th, rect, active)
-		paintBorderText(buf, rect, rect.Y-1, title.Text, title.Style)
+		DrawPaneBox(buf, th, rect, b.Active)
+		paintBorderText(buf, rect, rect.Y-1, b.Title.Text, b.Title.Style)
 	}
-	paintBorderBar(buf, th, rect, rect.Y+rect.H, hint)
+	paintBorderBar(buf, th, rect, rect.Y+rect.H, b.Hint)
 }
 
 // paintTitleRow writes the top border row as one run: the left corner, the

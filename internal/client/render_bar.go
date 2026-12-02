@@ -27,11 +27,14 @@ func drawMenu(buf *bytes.Buffer, th theme.Theme, m *menu) {
 		return
 	}
 	inner := layout.Rect{X: m.x + 1, Y: m.y + 1, W: m.w - 2, H: len(m.items)}
-	panel.PaintPanel(buf, th, inner, panel.PanelTitle{
-		Text:  th.Glyphs.BorderHorizontal + " " + m.title + " ",
-		Style: "\x1b[0m\x1b[90m",
-		Fill:  th.Glyphs.BorderHorizontal,
-	}, nil, false, func(b *bytes.Buffer, r layout.Rect) {
+	panel.PaintPanel(buf, panel.Box{
+		Theme: th, Rect: inner,
+		Title: panel.PanelTitle{
+			Text:  th.Glyphs.BorderHorizontal + " " + m.title + " ",
+			Style: "\x1b[0m\x1b[90m",
+			Fill:  th.Glyphs.BorderHorizontal,
+		},
+	}, func(b *bytes.Buffer, r layout.Rect) {
 		for i, it := range m.items {
 			line := cells.Pad(" "+cells.Pad(it.label, 22)+" "+cells.Pad(it.key, 4), r.W)
 			colour := "\x1b[0m\x1b[90m"
@@ -44,25 +47,37 @@ func drawMenu(buf *bytes.Buffer, th theme.Theme, m *menu) {
 	buf.WriteString("\x1b[0m")
 }
 
+// barFrame is everything one status bar paints: the snapshot it draws, the
+// theme and glyph set it paints with, and the action box state and unread badge
+// that ride the row.
+type barFrame struct {
+	snap  *wire.Snapshot
+	th    theme.Theme
+	set   theme.GlyphSet
+	armed bool
+	info  string
+	badge barBadge
+}
+
 // drawBar paints the one-line status bar on the last row. It paints the
 // segment model span by span: reset, ground, foreground, weight, text. The
 // pinned block is anchored to the last column and the gutter fills the gap, so
 // the whole row is written and no cell of the previous frame shows through.
 // An optional unread badge rides the end of the pinned block. drawBar writes
 // at most snap.Cols cells and never touches another row.
-func drawBar(buf *bytes.Buffer, th theme.Theme, snap *wire.Snapshot, armed bool, info string, set theme.GlyphSet, badge ...barBadge) {
-	if snap == nil || snap.Rows < 1 || snap.Cols < 1 {
+func drawBar(buf *bytes.Buffer, f barFrame) {
+	if f.snap == nil || f.snap.Rows < 1 || f.snap.Cols < 1 {
 		return
 	}
-	segs := barSegments(th, snap, armed, info, set, badge...)
+	segs := barSegments(f.th, f.snap, f.armed, f.info, f.set, f.badge)
 	left, pinned := barSplitPinned(segs)
-	fmt.Fprintf(buf, "\x1b[%d;1H", snap.Rows)
+	fmt.Fprintf(buf, "\x1b[%d;1H", f.snap.Rows)
 	for _, s := range left {
 		segment.Write(buf, s)
 	}
-	if n := snap.Cols - segment.SegCells(segs); n > 0 {
+	if n := f.snap.Cols - segment.SegCells(segs); n > 0 {
 		// The bar's ground is the rail's: there is no second background.
-		buf.WriteString(groundSGR(th.Palette.RailBG))
+		buf.WriteString(groundSGR(f.th.Palette.RailBG))
 		buf.WriteString(strings.Repeat(" ", n))
 	}
 	for _, s := range pinned {

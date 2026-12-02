@@ -94,7 +94,7 @@ func TestRenamePromptLabelsTheKind(t *testing.T) {
 	snap := testutil.TestSnapshot(&layout.Node{Pane: "a"}, 60, 8, nil)
 
 	var wb bytes.Buffer
-	drawRename(&wb, theme.DefaultTheme(), snap, "w2", inputOf("two"), false, keymap.LoadDefault(), "window")
+	drawRename(&wb, theme.DefaultTheme(), renameModal{snap: snap, id: "w2", draft: inputOf("two"), km: keymap.LoadDefault()}, "window")
 	win := renamePromptVisible(wb.String())
 	if !strings.Contains(win, "rename window w2") {
 		t.Fatalf("window title = %q", win)
@@ -104,7 +104,7 @@ func TestRenamePromptLabelsTheKind(t *testing.T) {
 	}
 
 	var sb bytes.Buffer
-	drawRename(&sb, theme.DefaultTheme(), snap, "s1", inputOf("main"), false, keymap.LoadDefault(), "workspace")
+	drawRename(&sb, theme.DefaultTheme(), renameModal{snap: snap, id: "s1", draft: inputOf("main"), km: keymap.LoadDefault()}, "workspace")
 	ws := renamePromptVisible(sb.String())
 	if !strings.Contains(ws, "rename workspace s1") {
 		t.Fatalf("workspace title = %q", ws)
