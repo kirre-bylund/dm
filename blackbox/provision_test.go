@@ -1,6 +1,7 @@
 package blackbox
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -11,7 +12,7 @@ import (
 	"testing"
 )
 
-// provisionKeep is what a user's own file holds when it stands where a link
+// provisionKeep is what a user's own file holds when it stands where a copy
 // would go. Uninstall must leave these bytes untouched.
 const provisionKeep = "hand-written, not dm's\n"
 
@@ -84,29 +85,124 @@ func provisionLines(t *testing.T, out string, want ...string) {
 	}
 }
 
-func provisionAssertLink(t *testing.T, link, want string) {
+// provisionFailed asserts a verb refused: exit status 1, and the output holds
+// every line in want. A refusal names the harness and the target it stopped at,
+// so a machine with two harnesses reads which one is wrong.
+func provisionFailed(t *testing.T, out string, err error, want ...string) {
 	t.Helper()
-	fi, err := os.Lstat(link)
+	if err == nil {
+		t.Fatalf("command passed, want exit status 1:\n%s", out)
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("exit = %v, want exit status 1:\n%s", err, out)
+	}
+	for _, line := range want {
+		if !strings.Contains(out, line) {
+			t.Fatalf("output %q does not contain %q", out, line)
+		}
+	}
+}
+
+// provisionAssertCopy holds an installed target to the checkout it teaches:
+// the same bytes, and a copy rather than a link into the repo. The kit is what
+// the binary carries; TestKitMatchesSkills is what keeps it equal to the
+// checkout, so a copy that still matches the checkout is a current copy.
+func provisionAssertCopy(t *testing.T, dest, source string) {
+	t.Helper()
+	fi, err := os.Lstat(dest)
 	if err != nil {
-		t.Fatalf("link %s: %v", link, err)
+		t.Fatalf("copy %s: %v", dest, err)
 	}
-	if fi.Mode()&fs.ModeSymlink == 0 {
-		t.Fatalf("%s is %s, want a symlink", link, fi.Mode())
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		t.Fatalf("%s is a symlink, want a copy", dest)
 	}
-	got, err := os.Readlink(link)
+	sfi, err := os.Stat(source)
 	if err != nil {
-		t.Fatalf("readlink %s: %v", link, err)
+		t.Fatalf("source %s: %v", source, err)
 	}
-	if got != want {
-		t.Fatalf("link %s -> %s, want %s", link, got, want)
+	if sfi.IsDir() != fi.IsDir() {
+		t.Fatalf("%s is a directory: %v, want %v like %s", dest, fi.IsDir(), sfi.IsDir(), source)
 	}
-	if _, err := os.Stat(link); err != nil {
-		t.Fatalf("link %s does not resolve: %v", link, err)
+	if !sfi.IsDir() {
+		provisionAssertSameFile(t, dest, source)
+		return
+	}
+	err = filepath.WalkDir(source, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		provisionAssertSameFile(t, filepath.Join(dest, rel), path)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", source, err)
+	}
+}
+
+// provisionAssertSameFile holds one copied file to the bytes of its source and
+// requires the copy to be a regular file.
+func provisionAssertSameFile(t *testing.T, dest, source string) {
+	t.Helper()
+	fi, err := os.Lstat(dest)
+	if err != nil {
+		t.Fatalf("copy %s: %v", dest, err)
+	}
+	if !fi.Mode().IsRegular() {
+		t.Fatalf("%s is %s, want a regular file", dest, fi.Mode())
+	}
+	want, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatalf("read source %s: %v", source, err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatalf("read copy %s: %v", dest, err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("%s does not hold the bytes of %s: %d bytes, want %d", dest, source, len(got), len(want))
+	}
+}
+
+// provisionAssertKeptFile requires path to hold the operator's own bytes, as a
+// regular file. Install and uninstall must both leave it alone.
+func provisionAssertKeptFile(t *testing.T, path string) {
+	t.Helper()
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatalf("kept file %s: %v", path, err)
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+		t.Fatalf("%s is %s, want a regular file", path, fi.Mode())
+	}
+	kept, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read kept file %s: %v", path, err)
+	}
+	if string(kept) != provisionKeep {
+		t.Fatalf("kept file holds %q, want %q", kept, provisionKeep)
+	}
+}
+
+// provisionTakeCopy replaces a copy with the operator's own file: the state in
+// which a target is foreign. Install must refuse it and uninstall must keep it.
+func provisionTakeCopy(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("remove copy %s: %v", path, err)
+	}
+	if err := os.WriteFile(path, []byte(provisionKeep), 0o644); err != nil {
+		t.Fatalf("write user file %s: %v", path, err)
 	}
 }
 
 // TestProvision walks the verb through its whole life against a real binary:
-// install, install again, a user file standing where a link was, uninstall.
+// install, install again, check, an install short of a file, a user file
+// standing where a copy was, uninstall.
 func TestProvision(t *testing.T) {
 	h := newProvisionHarness(t)
 	agent := filepath.Join(h.home, ".pi", "agent")
@@ -114,96 +210,110 @@ func TestProvision(t *testing.T) {
 	watch := filepath.Join(agent, "extensions", "dungeon-watch.ts")
 	skill := filepath.Join(agent, "skills", "dm-fleet")
 	dungeon := filepath.Join(agent, "skills", "dungeon")
+	dungeonFile := filepath.Join(dungeon, "SKILL.md")
 	extSource := filepath.Join(h.root, "skills", "dm-agent", "dm-agent.ts")
 	watchSource := filepath.Join(h.root, "skills", "dungeon", "dungeon-watch.ts")
 	skillSource := filepath.Join(h.root, "skills", "dm-fleet")
 	dungeonSource := filepath.Join(h.root, "skills", "dungeon")
 
-	// Apply writes every link into the harness directories and names what it
-	// changed, one line per target.
+	// Apply copies every artefact into the harness. Each line names the
+	// harness, the action and the target, one line per target.
 	provisionLines(t, h.run("provision"),
-		"created\tdm-agent.ts\t"+ext,
-		"created\tdungeon-watch.ts\t"+watch,
-		"created\tdm-fleet\t"+skill,
-		"created\tdungeon\t"+dungeon,
+		"pi\tcreated\tdm-agent.ts\t"+ext,
+		"pi\tcreated\tdungeon-watch.ts\t"+watch,
+		"pi\tcreated\tdm-fleet\t"+skill,
+		"pi\tcreated\tdungeon\t"+dungeon,
 	)
-	provisionAssertLink(t, ext, extSource)
-	provisionAssertLink(t, watch, watchSource)
-	provisionAssertLink(t, skill, skillSource)
-	provisionAssertLink(t, dungeon, dungeonSource)
+	provisionAssertCopy(t, ext, extSource)
+	provisionAssertCopy(t, watch, watchSource)
+	provisionAssertCopy(t, skill, skillSource)
+	provisionAssertCopy(t, dungeon, dungeonSource)
 
-	// A second apply is idempotent: same links, and it reports no change.
+	// A second apply is idempotent: same copies, and it reports no change.
 	provisionLines(t, h.run("provision"),
-		"unchanged\tdm-agent.ts\t"+ext,
-		"unchanged\tdungeon-watch.ts\t"+watch,
-		"unchanged\tdm-fleet\t"+skill,
-		"unchanged\tdungeon\t"+dungeon,
+		"pi\tunchanged\tdm-agent.ts\t"+ext,
+		"pi\tunchanged\tdungeon-watch.ts\t"+watch,
+		"pi\tunchanged\tdm-fleet\t"+skill,
+		"pi\tunchanged\tdungeon\t"+dungeon,
 	)
-	provisionAssertLink(t, ext, extSource)
-	provisionAssertLink(t, watch, watchSource)
-	provisionAssertLink(t, skill, skillSource)
-	provisionAssertLink(t, dungeon, dungeonSource)
+	provisionAssertCopy(t, ext, extSource)
+	provisionAssertCopy(t, skill, skillSource)
 
-	// A clean tree passes check before the test breaks it.
+	// A clean harness passes check.
 	provisionLines(t, h.run("provision", "--check"),
-		"ok\tdm-agent.ts\t"+ext,
-		"ok\tdungeon-watch.ts\t"+watch,
-		"ok\tdm-fleet\t"+skill,
-		"ok\tdungeon\t"+dungeon,
+		"pi\tok\tdm-agent.ts\t"+ext,
+		"pi\tok\tdungeon-watch.ts\t"+watch,
+		"pi\tok\tdm-fleet\t"+skill,
+		"pi\tok\tdungeon\t"+dungeon,
 	)
 
-	// A regular file replaces one link. Check must report it foreign and exit
-	// non-zero, naming the target.
-	if err := os.Remove(ext); err != nil {
-		t.Fatalf("remove link: %v", err)
-	}
-	if err := os.WriteFile(ext, []byte(provisionKeep), 0o644); err != nil {
-		t.Fatalf("write regular file: %v", err)
+	// A copy that is short a file is stale, not foreign: the stamp records what
+	// dm wrote, so check tells a partial install from a hand edit. Apply then
+	// restores the missing file and reports the target replaced.
+	if err := os.Remove(dungeonFile); err != nil {
+		t.Fatalf("remove copied file: %v", err)
 	}
 	out, err := h.try("provision", "--check")
-	if err == nil {
-		t.Fatalf("check passed with a regular file at %s:\n%s", ext, out)
-	}
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("check exit = %v, want exit status 1:\n%s", err, out)
-	}
-	for _, want := range []string{
-		"foreign\tdm-agent.ts\t" + ext,
-		"ok\tdungeon-watch.ts\t" + watch,
-		"ok\tdm-fleet\t" + skill,
-		"ok\tdungeon\t" + dungeon,
-		"dm: provision: dm-agent.ts (foreign)",
-	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("check output %q does not contain %q", out, want)
-		}
-	}
-
-	// Uninstall removes the link it owns and leaves the regular file alone,
-	// bytes and all. The repo artefacts are untouched either way.
-	provisionLines(t, h.run("provision", "--uninstall"),
-		"kept\tdm-agent.ts\t"+ext,
-		"removed\tdungeon-watch.ts\t"+watch,
-		"removed\tdm-fleet\t"+skill,
-		"removed\tdungeon\t"+dungeon,
+	provisionFailed(t, out, err,
+		"pi\tok\tdm-agent.ts\t"+ext,
+		"pi\tok\tdungeon-watch.ts\t"+watch,
+		"pi\tok\tdm-fleet\t"+skill,
+		"pi\tstale\tdungeon\t"+dungeon,
+		"dm: provision: pi/dungeon (stale)",
 	)
-	if _, err := os.Lstat(skill); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("skill link after uninstall: %v, want it removed", err)
+	provisionLines(t, h.run("provision"),
+		"pi\tunchanged\tdm-agent.ts\t"+ext,
+		"pi\tunchanged\tdungeon-watch.ts\t"+watch,
+		"pi\tunchanged\tdm-fleet\t"+skill,
+		"pi\treplaced\tdungeon\t"+dungeon,
+	)
+	provisionAssertCopy(t, dungeonFile, filepath.Join(dungeonSource, "SKILL.md"))
+
+	// A user file replaces one copy. Check reports it foreign, names the
+	// harness with the target, and exits non-zero.
+	provisionTakeCopy(t, ext)
+	out, err = h.try("provision", "--check")
+	provisionFailed(t, out, err,
+		"pi\tforeign\tdm-agent.ts\t"+ext,
+		"pi\tok\tdungeon-watch.ts\t"+watch,
+		"pi\tok\tdm-fleet\t"+skill,
+		"pi\tok\tdungeon\t"+dungeon,
+		"dm: provision: pi/dm-agent.ts (foreign)",
+	)
+	// Apply refuses the whole plan rather than overwrite the user file, and
+	// writes nothing at all.
+	if err := os.Remove(watch); err != nil {
+		t.Fatalf("remove copy: %v", err)
 	}
-	fi, err := os.Lstat(ext)
-	if err != nil {
-		t.Fatalf("regular file after uninstall: %v", err)
+	out, err = h.try("provision")
+	provisionFailed(t, out, err, "dm: provision: target was not written by dm")
+	provisionAssertKeptFile(t, ext)
+	if _, err := os.Lstat(watch); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("copy %s after a refused apply: %v, want it left unwritten", watch, err)
 	}
-	if fi.Mode()&fs.ModeSymlink != 0 || !fi.Mode().IsRegular() {
-		t.Fatalf("%s is %s after uninstall, want a regular file", ext, fi.Mode())
+	// Put the user file and the removed copy back through a normal apply, so
+	// uninstall meets a whole install.
+	if err := os.Remove(ext); err != nil {
+		t.Fatalf("remove user file: %v", err)
 	}
-	kept, err := os.ReadFile(ext)
-	if err != nil {
-		t.Fatalf("read kept file: %v", err)
-	}
-	if string(kept) != provisionKeep {
-		t.Fatalf("kept file holds %q, want %q", kept, provisionKeep)
+	h.run("provision")
+	provisionAssertCopy(t, ext, extSource)
+	provisionAssertCopy(t, watch, watchSource)
+
+	// Uninstall takes away the copy dm wrote and leaves the user file alone,
+	// bytes and all. The repo artefacts are untouched either way.
+	provisionTakeCopy(t, ext)
+	provisionLines(t, h.run("provision", "--uninstall"),
+		"pi\tkept\tdm-agent.ts\t"+ext,
+		"pi\tremoved\tdungeon-watch.ts\t"+watch,
+		"pi\tremoved\tdm-fleet\t"+skill,
+		"pi\tremoved\tdungeon\t"+dungeon,
+	)
+	provisionAssertKeptFile(t, ext)
+	for _, gone := range []string{watch, skill, dungeon} {
+		if _, err := os.Lstat(gone); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s after uninstall: %v, want it removed", gone, err)
+		}
 	}
 	for _, src := range []string{extSource, watchSource, skillSource, dungeonSource} {
 		if _, err := os.Stat(src); err != nil {
