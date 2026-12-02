@@ -1,30 +1,167 @@
 package planview
 
 import (
+	"dm/internal/cells"
 	"dm/internal/plan"
+	"dm/internal/theme"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // The overlay is the per-unit detail pane: what the unit is, what it waits for,
 // and the files kept with it. The list can only show a row; a brief or a report
 // needs somewhere to be read.
+//
+// The pane paints theme styles into strings, the way the other renderers touch
+// the frame. Nothing here talks to a terminal.
 
 var (
-	// matchStyle is every other hit on screen: the reader must show why a line
-	// matched without hiding the current one.
-	matchStyle = lipgloss.NewStyle().Background(lipgloss.Color("220")).Foreground(lipgloss.Color("0"))
-	// currentMatchStyle is the hit n and N sit on, so a cycle lands somewhere
+	// ovBoldStyle is a name: the unit id, a reader's file, a section heading.
+	ovBoldStyle = theme.Style{Attrs: theme.AttrBold}
+	// ovDimStyle is the second voice: the lane, the counts, the hint, and the
+	// metadata beside a file.
+	ovDimStyle = theme.Style{Attrs: theme.AttrFaint}
+	// ovSectionStyle names a block without competing with the rows under it.
+	ovSectionStyle = theme.Style{Attrs: theme.AttrBold | theme.AttrFaint}
+	// ovSelectedStyle is the row the cursor is on: inverse, so it reads as one
+	// bar whatever its text.
+	ovSelectedStyle = theme.Style{Attrs: theme.AttrBold | theme.AttrReverse}
+
+	// ovMatchStyle is every other hit on screen: the reader must show why a line
+	// matched without hiding the current one. Yellow on black, from the theme's
+	// palette.
+	ovMatchStyle = theme.Style{Fg: ovBlack, Bg: ovColour(theme.PaletteRGB(220))}
+	// ovCurrentMatchStyle is the hit n and N sit on, so a cycle lands somewhere
 	// the eye can find.
-	currentMatchStyle = lipgloss.NewStyle().Background(lipgloss.Color("39")).Foreground(lipgloss.Color("0")).Bold(true)
+	ovCurrentMatchStyle = theme.Style{Fg: ovBlack, Bg: ovColour(theme.PaletteRGB(39)), Attrs: theme.AttrBold}
+
+	// ovBlack is the text colour on a match: the highlight is the ground, and
+	// black keeps the ratio on the light palette entries.
+	ovBlack = theme.RGBColor(0, 0, 0)
+
+	// ovStatusStyles is the unit's state in colour. The entries are the xterm
+	// palette numbers the old table named, so the pane reads the same on a 256
+	// colour terminal.
+	ovStatusStyles = map[string]theme.Style{
+		"blocked":  {Fg: ovColour(theme.PaletteRGB(203)), Attrs: theme.AttrBold},
+		"failed":   {Fg: ovColour(theme.PaletteRGB(214)), Attrs: theme.AttrBold},
+		"working":  {Fg: ovColour(theme.PaletteRGB(42)), Attrs: theme.AttrBold},
+		"ready":    {Fg: ovColour(theme.PaletteRGB(220))},
+		"waiting":  ovDimStyle,
+		"unproven": {Fg: ovColour(theme.PaletteRGB(213))},
+		"rejected": {Fg: ovColour(theme.PaletteRGB(203))},
+		"done":     {Fg: ovColour(theme.PaletteRGB(71))},
+		"canceled": ovDimStyle,
+	}
+
+	// ovGlyphs is the box the cards sit in. The theme's rounded border is the
+	// shape the cards had, so a border has a single source.
+	ovGlyphs = theme.DefaultTheme().Glyphs
 )
+
+// ovPaint writes text with one style. An empty style writes the text alone: a
+// pane of plain prose must not carry an escape per run, and a line that has
+// nothing to say keeps its cells.
+func ovPaint(st theme.Style, text string) string {
+	if text == "" {
+		return ""
+	}
+	if st == (theme.Style{}) {
+		return text
+	}
+	return st.SGR() + text + "\x1b[0m"
+}
+
+// ovColour is a theme colour as a style colour.
+func ovColour(c theme.RGB) theme.Color {
+	return theme.RGBColor(uint8(c.R), uint8(c.G), uint8(c.B))
+}
+
+// ovStatusOf is a unit's state in colour. A state the table does not name is
+// plain: the pane shows the word either way.
+func ovStatusOf(status string) theme.Style {
+	return ovStatusStyles[status]
+}
+
+// ovWrapLines wraps s to width and splits it into lines. An empty string is one
+// empty line, so a block with nothing to say still keeps its place.
+func ovWrapLines(s string, width int) []string {
+	return strings.Split(wrap(s, width), "\n")
+}
+
+// ovFrame draws the card's box: the theme's rounded border, one cell of padding
+// each side, and content exactly width cells wide. The rows the pane builds are
+// strings already, so the frame pads by visible cells, never by escapes.
+func ovFrame(width int, lines []string) []string {
+	bar := strings.Repeat(ovGlyphs.BorderHorizontal, width+2)
+	out := make([]string, 0, len(lines)+2)
+	out = append(out, ovGlyphs.BorderTopLeft+bar+ovGlyphs.BorderTopRight)
+	for _, line := range lines {
+		out = append(out, ovGlyphs.BorderVertical+" "+ovPad(line, width)+" "+ovGlyphs.BorderVertical)
+	}
+	return append(out, ovGlyphs.BorderBottomLeft+bar+ovGlyphs.BorderBottomRight)
+}
+
+// ovPad fills a painted line on the right to width visible cells. A line that
+// already fills the box is left alone: the frame clips none of it.
+func ovPad(line string, width int) string {
+	if n := width - ovCells(line); n > 0 {
+		return line + strings.Repeat(" ", n)
+	}
+	return line
+}
+
+// ovPlace centres a card in a width by height region and returns the lines as
+// one string, the blank rows included. The frame clamp trims whatever the
+// region cannot hold; a short card sits in the middle of what is left.
+func ovPlace(lines []string, width, height int) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	left := max(0, (width-ovCells(lines[0]))/2)
+	top := max(0, (height-len(lines))/2)
+	out := make([]string, 0, max(height, len(lines)))
+	pad := strings.Repeat(" ", left)
+	for i := 0; i < top; i++ {
+		out = append(out, "")
+	}
+	for _, line := range lines {
+		out = append(out, pad+line)
+	}
+	for len(out) < height {
+		out = append(out, "")
+	}
+	return strings.Join(out, "\n")
+}
+
+// ovCells is a painted line's visible width. The pane measures its own lines
+// to pad them, so it must count what the terminal shows, not the escapes.
+func ovCells(line string) int {
+	return cells.Cells(ovPlain(line))
+}
+
+// ovPlain is a painted line without its escapes. It walks the same sequences
+// escapeLen finds, so the reader's search and the frame's padding both read the
+// text and never a colour parameter.
+func ovPlain(line string) string {
+	if !strings.ContainsRune(line, 0x1b) {
+		return line
+	}
+	var b strings.Builder
+	for i := 0; i < len(line); {
+		if n := escapeLen(line[i:]); n > 0 {
+			i += n
+			continue
+		}
+		b.WriteByte(line[i])
+		i++
+	}
+	return b.String()
+}
 
 type artifact struct {
 	Path  string
@@ -85,14 +222,17 @@ func (m viewModel) artifacts(u plan.UnitRow) []artifact {
 func (m viewModel) detailOverlay() string {
 	u, ok := m.cardRow()
 	if !ok {
-		return dimStyle.Render("no units")
+		return ovPaint(ovDimStyle, "no units")
 	}
 	inner := max(20, min(m.width-6, 110))
-	var b strings.Builder
+	var lines []string
 
-	b.WriteString(titleStyle.Render(u.ID) + "  " + statusStyles[u.Status].Render(u.Status) +
-		dimStyle.Render(fmt.Sprintf("  %s %s", u.Role, u.Minion)) + "\n\n")
-	b.WriteString(wrap(u.Goal, inner) + "\n\n")
+	lines = append(lines,
+		ovPaint(ovBoldStyle, u.ID)+"  "+ovPaint(ovStatusOf(u.Status), u.Status)+
+			ovPaint(ovDimStyle, fmt.Sprintf("  %s %s", u.Role, u.Minion)),
+		"")
+	lines = append(lines, ovWrapLines(u.Goal, inner)...)
+	lines = append(lines, "")
 
 	deps := fmt.Sprintf("deps %d/%d", u.DepsDone, u.DepsTotal)
 	if len(u.WaitsOn) > 0 {
@@ -104,38 +244,45 @@ func (m viewModel) detailOverlay() string {
 			deps += " (" + u.Agent + ")"
 		}
 	}
-	b.WriteString(dimStyle.Render(plan.Truncate(deps, inner)) + "\n")
+	lines = append(lines, ovPaint(ovDimStyle, plan.Truncate(deps, inner)))
 	if u.Note != "" {
-		b.WriteString(wrap("note: "+u.Note, inner) + "\n")
+		lines = append(lines, ovWrapLines("note: "+u.Note, inner)...)
 	}
 
 	files := m.artifacts(u)
 	if u.Link != "" {
-		b.WriteString("\n" + sectionStyle.Render("LINK") + "\n" + plan.Truncate(u.Link, inner) + "\n")
+		lines = append(lines, "", ovPaint(ovSectionStyle, "LINK"), plan.Truncate(u.Link, inner))
 	}
-	b.WriteString("\n" + sectionStyle.Render(fmt.Sprintf("FILES %d", len(files))) + "\n")
+	lines = append(lines, "", ovPaint(ovSectionStyle, fmt.Sprintf("FILES %d", len(files))))
 	for i, a := range files {
 		mark := " "
 		if i == m.artIdx {
 			mark = "▸"
 		}
-		line := fmt.Sprintf("%s %s", mark, a.Label)
 		meta := a.Err
 		if meta == "" {
 			meta = fmt.Sprintf("%s  %s", humanSize(a.Size), plan.Age(a.Mod.UTC().Format(time.RFC3339)))
 		}
-		line += "  " + dimStyle.Render(meta)
-		if i == m.artIdx {
-			line = selectedStyle.Render(plan.Truncate(fmt.Sprintf("%s %s  %s", mark, a.Label, meta), inner))
+		label := fmt.Sprintf("%s %s", mark, a.Label)
+		line := label + "  " + meta
+		switch {
+		case i == m.artIdx:
+			// The cursor's row is one inverse bar: the metadata loses its own
+			// weight so the ground holds the whole line.
+			line = ovPaint(ovSelectedStyle, plan.Truncate(line, inner))
+		case ovCells(line) <= inner:
+			line = label + "  " + ovPaint(ovDimStyle, meta)
+		default:
+			line = plan.Truncate(line, inner)
 		}
-		b.WriteString(line + "\n")
+		lines = append(lines, line)
 	}
 	if len(files) == 0 {
-		b.WriteString(dimStyle.Render("none. attach one with: dm plan attach "+u.ID+" <path>") + "\n")
+		lines = append(lines, ovPaint(ovDimStyle, "none. attach one with: dm plan attach "+u.ID+" <path>"))
 	}
 
 	if us, ok := m.state.Units[u.ID]; ok && len(us.History) > 0 {
-		b.WriteString("\n" + sectionStyle.Render("HISTORY") + "\n")
+		lines = append(lines, "", ovPaint(ovSectionStyle, "HISTORY"))
 		start := max(0, len(us.History)-5)
 		for _, c := range us.History[start:] {
 			when := c.At
@@ -146,21 +293,19 @@ func (m viewModel) detailOverlay() string {
 			if c.Note != "" {
 				line += "  " + c.Note
 			}
-			b.WriteString(dimStyle.Render(wrap(line, inner)) + "\n")
+			for _, wrapped := range ovWrapLines(line, inner) {
+				lines = append(lines, ovPaint(ovDimStyle, wrapped))
+			}
 		}
 	}
 
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		Padding(0, 1).
-		Width(inner).
-		Render(b.String())
 	back := "d close"
 	if m.cardID != "" {
 		back = "esc back"
 	}
-	hint := dimStyle.Render("j/k file · enter read · " + back)
-	return lipgloss.Place(m.width, max(4, m.height-5), lipgloss.Center, lipgloss.Center, box) + "\n" + hint
+	box := ovFrame(inner, lines)
+	hint := ovPaint(ovDimStyle, "j/k file · enter read · "+back)
+	return ovPlace(box, m.width, max(4, m.height-5)) + "\n" + hint
 }
 
 // readerDisplay is what the reader draws: rendered markdown when the file was
@@ -193,22 +338,18 @@ func (m viewModel) readerView() string {
 	inner := max(20, m.width-6)
 	rows := max(3, m.height-8)
 	lines := m.readerDisplay()
-	body := ""
-	if len(lines) == 0 {
-		body = dimStyle.Render("empty file")
-	} else {
+	body := []string{ovPaint(ovDimStyle, "empty file")}
+	if len(lines) > 0 {
 		end := min(len(lines), m.readerTop+rows)
-		body = strings.Join(m.paintedLines(lines, end), "\n")
+		body = m.paintedLines(lines, end)
 	}
 	title := fmt.Sprintf("%s  %d lines", filepath.Base(m.reader), len(lines))
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		Padding(0, 1).
-		Width(inner).
-		Height(rows).
-		Render(titleStyle.Render(title) + "\n" + body)
-	return lipgloss.Place(m.width, max(4, m.height-5), lipgloss.Center, lipgloss.Center, box) + "\n" +
-		dimStyle.Render(m.readerHint())
+	box := append([]string{ovPaint(ovBoldStyle, title)}, body...)
+	for len(box) < rows {
+		box = append(box, "")
+	}
+	return ovPlace(ovFrame(inner, box), m.width, max(4, m.height-5)) + "\n" +
+		ovPaint(ovDimStyle, m.readerHint())
 }
 
 // readerHint is the reader footer. The search prompt takes it over while the
@@ -244,9 +385,9 @@ func (m viewModel) paintedLines(lines []string, end int) []string {
 		if !holdsLine(m.matches, line) {
 			continue
 		}
-		style := matchStyle
+		style := ovMatchStyle
 		if line == current {
-			style = currentMatchStyle
+			style = ovCurrentMatchStyle
 		}
 		out[i] = highlightANSI(out[i], m.query, style)
 	}
@@ -262,7 +403,7 @@ func holdsLine(matches []int, line int) bool {
 // highlightANSI paints every case-insensitive occurrence of query in style. It
 // matches the visible text only: an escape sequence is never a hit, so a query
 // such as "m" cannot land inside a colour code.
-func highlightANSI(line, query string, style lipgloss.Style) string {
+func highlightANSI(line, query string, style theme.Style) string {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return line
@@ -301,7 +442,7 @@ func highlightANSI(line, query string, style lipgloss.Style) string {
 			rawEnd = at[finish]
 		}
 		b.WriteString(line[prev:rawStart])
-		b.WriteString(style.Render(vis[start:finish]))
+		b.WriteString(ovPaint(style, vis[start:finish]))
 		prev = rawEnd
 		from = finish
 	}
@@ -313,8 +454,8 @@ func highlightANSI(line, query string, style lipgloss.Style) string {
 }
 
 // escapeLen is the byte length of the escape sequence line starts with, or 0
-// when it starts with none. Glamour emits SGR, and the reader must not read a
-// parameter as text.
+// when it starts with none. The markdown renderer emits SGR, and the reader
+// must not read a parameter as text.
 func escapeLen(line string) int {
 	if len(line) == 0 || line[0] != 0x1b {
 		return 0
@@ -354,7 +495,7 @@ func readerMatches(lines []string, query string) []int {
 	}
 	var out []int
 	for i, line := range lines {
-		if strings.Contains(strings.ToLower(ansi.Strip(line)), q) {
+		if strings.Contains(strings.ToLower(ovPlain(line)), q) {
 			out = append(out, i)
 		}
 	}
@@ -717,21 +858,22 @@ func (m *viewModel) openRoundCard() {
 func (m viewModel) loopOverlay() string {
 	l := m.selectedLoop()
 	if l == nil {
-		return dimStyle.Render("no loop")
+		return ovPaint(ovDimStyle, "no loop")
 	}
 	inner := max(20, min(m.width-6, 110))
-	var b strings.Builder
+	var lines []string
 
-	head := titleStyle.Render(l.ID) + "  " + statusStyles[l.State].Render(l.State) + dimStyle.Render("  loop")
-	b.WriteString(head + "\n\n")
-	b.WriteString("focus: " + wrap(collapseSpace(l.Focus), inner-7) + "\n")
-	b.WriteString(fmt.Sprintf("cap: %d · current round: %d of %d\n", l.Rounds, l.Round, l.Rounds))
-	b.WriteString("pass: " + wrap(collapseSpace(l.Pass), inner-6) + "\n")
+	lines = append(lines,
+		ovPaint(ovBoldStyle, l.ID)+"  "+ovPaint(ovStatusOf(l.State), l.State)+ovPaint(ovDimStyle, "  loop"),
+		"")
+	lines = append(lines, ovWrapLines("focus: "+collapseSpace(l.Focus), inner-7)...)
+	lines = append(lines, fmt.Sprintf("cap: %d · current round: %d of %d", l.Rounds, l.Round, l.Rounds))
+	lines = append(lines, ovWrapLines("pass: "+collapseSpace(l.Pass), inner-6)...)
 
 	rows := m.loopRounds(*l)
-	b.WriteString("\n" + sectionStyle.Render(fmt.Sprintf("ROUNDS %d", len(rows))) + "\n")
+	lines = append(lines, "", ovPaint(ovSectionStyle, fmt.Sprintf("ROUNDS %d", len(rows))))
 	if len(rows) == 0 {
-		b.WriteString(dimStyle.Render("no rounds yet. the loop expands when it is dispatched.") + "\n")
+		lines = append(lines, ovPaint(ovDimStyle, "no rounds yet. the loop expands when it is dispatched."))
 	}
 	for i, r := range rows {
 		mark := "  "
@@ -751,9 +893,9 @@ func (m viewModel) loopOverlay() string {
 		}
 		line := plan.Truncate(fmt.Sprintf("%s%s  review %-9s  fix %-9s", mark, plan.Pad(label, 7), review, fix), inner)
 		if i == m.roundIdx {
-			b.WriteString(selectedStyle.Render(line) + "\n")
+			lines = append(lines, ovPaint(ovSelectedStyle, line))
 		} else {
-			b.WriteString(line + "\n")
+			lines = append(lines, line)
 		}
 		// A failed verdict carries the reason in the unit's note. Name it under
 		// the round, so the operator sees what the reviewer actually saw.
@@ -765,19 +907,14 @@ func (m viewModel) loopOverlay() string {
 			note = r.Fix.Note
 		}
 		if note != "" {
-			for _, line := range strings.Split(wrap("note: "+collapseSpace(note), max(10, inner-4)), "\n") {
-				b.WriteString(dimStyle.Render("    "+line) + "\n")
+			for _, noteline := range ovWrapLines("note: "+collapseSpace(note), max(10, inner-4)) {
+				lines = append(lines, ovPaint(ovDimStyle, "    "+noteline))
 			}
 		}
 	}
 
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		Padding(0, 1).
-		Width(inner).
-		Render(b.String())
-	hint := dimStyle.Render("j/k round · enter card · space f lane · esc close")
-	return lipgloss.Place(m.width, max(4, m.height-5), lipgloss.Center, lipgloss.Center, box) + "\n" + hint
+	hint := ovPaint(ovDimStyle, "j/k round · enter card · space f lane · esc close")
+	return ovPlace(ovFrame(inner, lines), m.width, max(4, m.height-5)) + "\n" + hint
 }
 
 func humanSize(n int64) string {
