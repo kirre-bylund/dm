@@ -68,7 +68,8 @@ func (e listEdit) any() bool {
 
 func editCmd(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("edit", stderr)
-	planPath, _ := planFlags(fs)
+	planPath := planFlag(fs)
+	stateFlag(fs)
 	dryRun := fs.Bool("dry-run", false, "print the change and write nothing")
 
 	minion := fs.String("minion", "", "the minion that owns the unit")
@@ -283,18 +284,24 @@ func writeFileAtomic(path string, data []byte) error {
 		return err
 	}
 	tmp := f.Name()
-	defer os.Remove(tmp)
 	if _, err := f.Write(data); err != nil {
-		f.Close()
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Chmod(tmp, mode); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // editScalar sets or, with an empty value, deletes one scalar field.

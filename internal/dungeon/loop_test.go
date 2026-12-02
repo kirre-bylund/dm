@@ -176,9 +176,9 @@ func TestStopLoopAfterCancelsLaterRounds(t *testing.T) {
 	p := expanded(t)
 	st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	for _, u := range p.Units {
-		st.SetUnit(u.ID, "planned", "")
+		mustSetUnit(t, st, u.ID, "planned", "")
 	}
-	st.SetUnit("polish-review-1", "done", "verdict")
+	mustSetUnit(t, st, "polish-review-1", "done", "verdict")
 
 	plan.StopLoopAfter(p, st, "polish-review-1")
 
@@ -204,7 +204,7 @@ func TestStopLoopAfterIgnoresNonReviewUnits(t *testing.T) {
 	p := expanded(t)
 	st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	for _, u := range p.Units {
-		st.SetUnit(u.ID, "planned", "")
+		mustSetUnit(t, st, u.ID, "planned", "")
 	}
 	plan.StopLoopAfter(p, st, "polish-fix-1")
 	plan.StopLoopAfter(p, st, "A")
@@ -240,9 +240,9 @@ func TestReviewOutcomeDrivesTheLoop(t *testing.T) {
 			}
 			st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 			for _, u := range p.Units {
-				st.SetUnit(u.ID, "planned", "")
+				mustSetUnit(t, st, u.ID, "planned", "")
 			}
-			st.SetUnit("polish-review-1", "working", "")
+			mustSetUnit(t, st, "polish-review-1", "working", "")
 
 			o := dispatch.DispatchOpts{PlanPath: planPath, StatePath: filepath.Join(dir, "state.json")}
 			dispatch.Reconcile(t.Context(), fleet.New(), o, p, st, &dispatch.Digest{})
@@ -276,10 +276,10 @@ func TestProvisionalReadiness(t *testing.T) {
 	p := expanded(t)
 	st := &plan.State{Units: map[string]plan.UnitState{}, Minions: map[string]plan.MinionState{}}
 	for _, u := range p.Units {
-		st.SetUnit(u.ID, "planned", "")
+		mustSetUnit(t, st, u.ID, "planned", "")
 	}
-	st.SetUnit("polish-review-1", "failed", "review concluded FAIL")
-	st.SetUnit("polish-fix-1", "unproven", "provisional")
+	mustSetUnit(t, st, "polish-review-1", "failed", "review concluded FAIL")
+	mustSetUnit(t, st, "polish-fix-1", "unproven", "provisional")
 
 	ready := map[string]bool{}
 	for _, u := range dispatch.ReadyUnits("", p, st) {

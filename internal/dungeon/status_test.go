@@ -52,7 +52,7 @@ func TestSnapshotReadiness(t *testing.T) {
 		t.Fatalf("counts %v", s.Counts)
 	}
 
-	st.SetUnit("A", "done", "landed")
+	mustSetUnit(t, &st, "A", "done", "landed")
 	s = plan.BuildSnapshot(p, "plan.yaml", st, nil)
 	byID = map[string]plan.UnitRow{}
 	for _, u := range s.Units {
@@ -69,8 +69,8 @@ func TestSnapshotReadiness(t *testing.T) {
 func TestSnapshotSectionOrder(t *testing.T) {
 	p := decodeOK(t, statusPlan)
 	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
-	st.SetUnit("C", "blocked", "needs you")
-	st.SetUnit("A", "working", "")
+	mustSetUnit(t, &st, "C", "blocked", "needs you")
+	mustSetUnit(t, &st, "A", "working", "")
 
 	s := plan.BuildSnapshot(p, "plan.yaml", st, nil)
 	if s.Units[0].ID != "C" || s.Units[1].ID != "A" {
@@ -98,8 +98,8 @@ func TestSnapshotPanesComeFromDM(t *testing.T) {
 func TestRenderText(t *testing.T) {
 	p := decodeOK(t, statusPlan)
 	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
-	st.SetUnit("A", "working", "")
-	st.SetUnit("C", "blocked", "needs you")
+	mustSetUnit(t, &st, "A", "working", "")
+	mustSetUnit(t, &st, "C", "blocked", "needs you")
 
 	var buf bytes.Buffer
 	plan.RenderText(&buf, plan.BuildSnapshot(p, "plan.yaml", st, nil))
@@ -120,7 +120,7 @@ func TestStatusRowsCollapseWhitespace(t *testing.T) {
 		"    goal: |\n      first line\n      second line", 1)
 	p := decodeOK(t, src)
 	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
-	st.SetUnit("A", "working", "note one\nnote two")
+	mustSetUnit(t, &st, "A", "working", "note one\nnote two")
 
 	var buf bytes.Buffer
 	plan.RenderText(&buf, plan.BuildSnapshot(p, "plan.yaml", st, nil))
@@ -139,7 +139,7 @@ func TestStatusRowsCollapseWhitespace(t *testing.T) {
 func TestStatusShowsFailed(t *testing.T) {
 	p := decodeOK(t, statusPlan)
 	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
-	st.SetUnit("A", "failed", "review concluded FAIL")
+	mustSetUnit(t, &st, "A", "failed", "review concluded FAIL")
 
 	var buf bytes.Buffer
 	plan.RenderText(&buf, plan.BuildSnapshot(p, "plan.yaml", st, nil))
@@ -375,8 +375,8 @@ func TestLoopStateRecoveredRound(t *testing.T) {
 func TestRenderTextLoops(t *testing.T) {
 	p := expandPlanOK(t, loopStatusPlan)
 	st, _ := plan.LoadState(t.TempDir() + "/missing.json")
-	st.SetUnit("A", "done", "landed")
-	st.SetUnit("polish-review-1", "working", "")
+	mustSetUnit(t, &st, "A", "done", "landed")
+	mustSetUnit(t, &st, "polish-review-1", "working", "")
 
 	var buf bytes.Buffer
 	plan.RenderText(&buf, plan.BuildSnapshot(p, "plan.yaml", st, nil))

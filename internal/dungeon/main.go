@@ -309,15 +309,25 @@ func muxFlag(fs *flag.FlagSet) *string {
 }
 
 func planFlags(fs *flag.FlagSet) (*string, *string) {
-	plan := fs.String("plan", "", "path to the plan")
-	state := fs.String("state", "", "path to state.json (default: beside the plan)")
-	return plan, state
+	return planFlag(fs), stateFlag(fs)
+}
+
+// planFlag registers --plan. A command that resolves the plan and never reads
+// the state path calls it with stateFlag, so every plan command takes the same
+// flags.
+func planFlag(fs *flag.FlagSet) *string {
+	return fs.String("plan", "", "path to the plan")
+}
+
+func stateFlag(fs *flag.FlagSet) *string {
+	return fs.String("state", "", "path to state.json (default: beside the plan)")
 }
 
 func check(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("check", stderr)
 	asJSON := fs.Bool("json", false, "print findings as a JSON array")
-	planPath, _ := planFlags(fs)
+	planPath := planFlag(fs)
+	stateFlag(fs)
 	pos, err := parseMixed(fs, args)
 	if err != nil {
 		return 2
