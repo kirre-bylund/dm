@@ -12,7 +12,9 @@ import (
 func clearFlags(t *testing.T, args ...string) *cmdFlags {
 	t.Helper()
 	c := newFlags("msg")
-	c.parse(args)
+	if err := c.parse(args); err != nil {
+		t.Fatalf("parse(%v) = %v", args, err)
+	}
 	return c
 }
 

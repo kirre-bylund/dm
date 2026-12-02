@@ -241,7 +241,7 @@ func installRelease(ctx context.Context, client *http.Client, rel release.Releas
 	if err != nil {
 		return fmt.Errorf("upgrade: %w", err)
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	tarball := filepath.Join(dir, name)
 	if err := release.Download(ctx, client, asset, checksums, tarball); err != nil {
 		return fmt.Errorf("upgrade: %w", err)
@@ -252,7 +252,7 @@ func installRelease(ctx context.Context, client *http.Client, rel release.Releas
 	if err != nil {
 		return fmt.Errorf("upgrade: %s: %w", filepath.Dir(target), err)
 	}
-	defer os.RemoveAll(beside)
+	defer func() { _ = os.RemoveAll(beside) }()
 	fresh, err := release.Extract(tarball, beside)
 	if err != nil {
 		return fmt.Errorf("upgrade: %w", err)
@@ -294,7 +294,7 @@ func fetchChecksums(ctx context.Context, client *http.Client, rel release.Releas
 	if err != nil {
 		return nil, fmt.Errorf("upgrade: %s: %w", checksumAsset, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("upgrade: %s: %s", checksumAsset, resp.Status)
 	}

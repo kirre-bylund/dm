@@ -230,7 +230,9 @@ func TestSecretBarePrintsTheVerbs(t *testing.T) {
 func TestSecretHelpPrintsTheVerbs(t *testing.T) {
 	t.Parallel()
 	c := newFlagsAt(t.TempDir(), "secret")
-	c.parse(nil)
+	if err := c.parse(nil); err != nil {
+		t.Fatalf("parse = %v", err)
+	}
 	var b bytes.Buffer
 	c.fs.SetOutput(&b)
 	c.fs.Usage()

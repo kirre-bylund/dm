@@ -118,7 +118,11 @@ func TestResolveSessionChecksOnce(t *testing.T) {
 	t.Setenv("DM_STATE", t.TempDir())
 	t.Setenv("DM_SESSION", "doomed")
 	c := newFlags("msg")
-	stderr := captureStderr(t, func() { c.parse([]string{"list"}) })
+	var parseErr error
+	stderr := captureStderr(t, func() { parseErr = c.parse([]string{"list"}) })
+	if parseErr != nil {
+		t.Fatalf("parse = %v", parseErr)
+	}
 	if c.session != "main" {
 		t.Fatalf("session = %q, want main", c.session)
 	}
