@@ -260,6 +260,26 @@ func TestFleetModelCachesWorktrunkForAFewSeconds(t *testing.T) {
 	}
 }
 
+// A scan slower than the cache TTL must not be stale the moment it lands. The
+// entry is stamped when the scan ends, so the next tick still reads it.
+func TestFleetCacheStampsAfterTheScan(t *testing.T) {
+	base := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return base }
+	cache := &FleetCache{}
+	calls := 0
+	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		calls++
+		base = base.Add(10 * time.Second)
+		return []byte(`{"schema":2,"items":[{"worktree":{"path":"/repo/wt"}}]}`), nil
+	}
+	loadFleetWT(context.Background(), run, cache, clock, []string{"/repo"})
+	base = base.Add(2 * time.Second)
+	loadFleetWT(context.Background(), run, cache, clock, []string{"/repo"})
+	if calls != 1 {
+		t.Fatalf("wt called %d times, want 1: a scan that ends after the TTL is not stale on the next tick", calls)
+	}
+}
+
 func TestFleetModelKeepsGoodEncountersWhenOnePlanIsBroken(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)

@@ -217,7 +217,7 @@ func BuildFleetModel(ctx context.Context, opts FleetOptions) FleetModel {
 	}
 	sort.Strings(repoList)
 
-	facts, wtSource := loadFleetWT(ctx, run, opts.Cache, now(), repoList)
+	facts, wtSource := loadFleetWT(ctx, run, opts.Cache, now, repoList)
 	model.Sources.Worktrunk = wtSource
 	reviews := map[string]string{}
 	hunkSource := FleetSource{Err: "no encounter to join"}
@@ -344,22 +344,25 @@ type fleetWTItem struct {
 }
 
 // loadFleetWT asks worktrunk once per repo. The whole source is unavailable if
-// any repo failed: a partial answer must not look like a complete one.
-func loadFleetWT(ctx context.Context, run CommandRunner, cache *FleetCache, now time.Time, repos []string) (map[string]FleetWT, FleetSource) {
+// any repo failed: a partial answer must not look like a complete one. The
+// cache is stamped when a scan ends, so a scan slower than the TTL is not
+// stale the moment it lands.
+func loadFleetWT(ctx context.Context, run CommandRunner, cache *FleetCache, clock func() time.Time, repos []string) (map[string]FleetWT, FleetSource) {
 	if len(repos) == 0 {
 		return nil, FleetSource{Err: "no encounter repo to read"}
 	}
 	all := map[string]FleetWT{}
 	for _, repo := range repos {
-		entry, ok := cache.lookup(repo, now)
+		entry, ok := cache.lookup(repo, clock())
 		if !ok {
 			out, err := run(ctx, "wt", "-C", repo, "list", "--format=json", "--full")
+			at := clock()
 			if err != nil {
-				entry = fleetWTCacheEntry{At: now, Err: fmt.Sprintf("wt: %v", err)}
+				entry = fleetWTCacheEntry{At: at, Err: fmt.Sprintf("wt: %v", err)}
 			} else if facts, err := parseFleetWT(out); err != nil {
-				entry = fleetWTCacheEntry{At: now, Err: fmt.Sprintf("wt: %v", err)}
+				entry = fleetWTCacheEntry{At: at, Err: fmt.Sprintf("wt: %v", err)}
 			} else {
-				entry = fleetWTCacheEntry{At: now, Facts: facts, Available: true}
+				entry = fleetWTCacheEntry{At: at, Facts: facts, Available: true}
 			}
 			cache.store(repo, entry)
 		}
