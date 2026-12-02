@@ -128,10 +128,10 @@ install:
 	@ls -l $(BIN_DIR)/dm $(BIN_DIR)/dungeon
 
 # dist builds the whole matrix locally, so a lane and the operator can prove
-# what the workflow does without GitHub. A tarball holds dm at the archive root
-# and the dungeon symlink beside it, so an unpacked download is one file and one
-# name for it. checksums.txt is sha256sum format: "cd out && sha256sum -c
-# checksums.txt" proves the four.
+# what the workflow does without GitHub. A tarball holds one file, dm, at the
+# archive root, the shape release.Extract accepts. `make install` writes the
+# dungeon symlink beside the installed dm. checksums.txt is sha256sum format:
+# "cd out && sha256sum -c checksums.txt" proves the four.
 .PHONY: dist
 dist:
 	@set -e; \
@@ -143,13 +143,12 @@ dist:
 	if [ -z "$$ver" ]; then ver=dev; fi; \
 	echo "dist: version $$ver commit $(DIST_COMMIT)"; \
 	mkdir -p out; \
-	ln -sfn dm out/dungeon; \
 	for pair in $(DIST_PAIRS); do \
 		goos=$${pair%%/*}; goarch=$${pair##*/}; \
 		CGO_ENABLED=0 GOOS=$$goos GOARCH=$$goarch go build -trimpath \
 			-ldflags "-s -w -X dm/internal/version.Version=$$ver -X dm/internal/version.Commit=$(DIST_COMMIT)" \
 			-o out/dm . ; \
-		tar -czf out/dm_$${goos}_$${goarch}.tar.gz -C out dm dungeon; \
+		tar -czf out/dm_$${goos}_$${goarch}.tar.gz -C out dm; \
 		echo "dist: dm_$${goos}_$${goarch}.tar.gz"; \
 	done; \
 	rm -f out/dm out/dungeon; \

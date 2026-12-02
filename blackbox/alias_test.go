@@ -3,8 +3,8 @@ package blackbox
 // The alias: `dungeon` is a name for dm, not a second binary. main.go reads
 // argv[0] and sends the whole run through the plan group, so the old spelling
 // and the new one must print the same bytes and exit with the same code. These
-// tests own that claim: the install links the name and the tarball carries the
-// link, and neither is worth anything if the two spellings disagree.
+// tests own that claim: `make install` links the name beside the binary, and
+// neither is worth anything if the two spellings disagree.
 
 import (
 	"bytes"
