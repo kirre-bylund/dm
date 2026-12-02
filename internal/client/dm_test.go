@@ -87,7 +87,9 @@ func TestDrawSessionsWidth(t *testing.T) {
 	const cols, rows = 100, 30
 	sessions := []transport.SessionInfo{{Name: "alpha", Live: true}, {Name: "beta"}}
 	var buf bytes.Buffer
-	drawSessions(&buf, theme.DefaultTheme(), cols, rows, sessions, 1, "alpha", keymap.LoadDefault())
+	drawSessions(&buf, theme.DefaultTheme(), sessionsModal{
+		cols: cols, rows: rows, sessions: sessions, sel: 1, current: "alpha", km: keymap.LoadDefault(),
+	})
 	screen := panelFilled(t, cols, rows, buf.Bytes())
 
 	// The picker is 46 wide and centred: its top row, one row per session, a
@@ -856,7 +858,7 @@ func TestBarNeverWritesPastWidth(t *testing.T) {
 		}},
 	}
 	var b bytes.Buffer
-	drawBar(&b, theme.DefaultTheme(), snap, false, "", theme.GlyphNerd)
+	drawBar(&b, barFrame{snap: snap, th: theme.DefaultTheme(), set: theme.GlyphNerd})
 	vt := vt.NewTerm(20, 5)
 	vt.Write(b.Bytes())
 	vt.Flush()
@@ -1226,7 +1228,7 @@ func TestBarPinnedAnchored(t *testing.T) {
 		start := cols - cells.Cells(pinnedText)
 
 		var b bytes.Buffer
-		drawBar(&b, theme.DefaultTheme(), snap, true, info, theme.GlyphNerd)
+		drawBar(&b, barFrame{snap: snap, th: theme.DefaultTheme(), set: theme.GlyphNerd, armed: true, info: info})
 		term := vt.NewTerm(cols, snap.Rows)
 		term.Write(b.Bytes())
 		term.Flush()
@@ -1339,7 +1341,7 @@ func TestBarFocusChip(t *testing.T) {
 	}
 	// The painted bar carries the same glyph in that colour on the focus fill.
 	var b bytes.Buffer
-	drawBar(&b, theme.DefaultTheme(), snap, false, "", theme.GlyphNerd)
+	drawBar(&b, barFrame{snap: snap, th: theme.DefaultTheme(), set: theme.GlyphNerd})
 	out := b.String()
 	// One run writes one escape: the chip's colour, the focus fill and the
 	// glyph together.
@@ -2428,7 +2430,7 @@ func TestBarPadsToWidth(t *testing.T) {
 	term.Write(fmt.Appendf(nil, "\x1b[%d;1H%s", snap.Rows, strings.Repeat("X", snap.Cols)))
 	term.Flush()
 	var b bytes.Buffer
-	drawBar(&b, theme.DefaultTheme(), snap, false, "", theme.GlyphNerd)
+	drawBar(&b, barFrame{snap: snap, th: theme.DefaultTheme(), set: theme.GlyphNerd})
 	term.Write(b.Bytes())
 	term.Flush()
 	ground := vt.RGBColor(uint8(theme.DefaultTheme().Palette.RailBG.R), uint8(theme.DefaultTheme().Palette.RailBG.G), uint8(theme.DefaultTheme().Palette.RailBG.B))
@@ -2457,12 +2459,12 @@ func TestBarUnarmed(t *testing.T) {
 		t.Fatalf("unarmed spans carry PREFIX: %q", out)
 	}
 	var b bytes.Buffer
-	drawBar(&b, theme.DefaultTheme(), snap, false, "", theme.GlyphNerd)
+	drawBar(&b, barFrame{snap: snap, th: theme.DefaultTheme(), set: theme.GlyphNerd})
 	if strings.Contains(b.String(), "PREFIX") {
 		t.Fatalf("unarmed bar paints PREFIX: %q", b.String())
 	}
 	b.Reset()
-	drawBar(&b, theme.DefaultTheme(), snap, true, "", theme.GlyphNerd)
+	drawBar(&b, barFrame{snap: snap, th: theme.DefaultTheme(), set: theme.GlyphNerd, armed: true})
 	if !strings.Contains(b.String(), "PREFIX") {
 		t.Fatalf("armed bar has no PREFIX: %q", b.String())
 	}

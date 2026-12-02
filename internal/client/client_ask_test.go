@@ -391,7 +391,7 @@ func TestAskFloatHiddenIsOnTheStatusStrip(t *testing.T) {
 		badge := tui.barBadgeOf(th, set)
 		badge.ask = tui.barAskOf()
 		var b bytes.Buffer
-		drawBar(&b, th, &wire.Snapshot{Cols: 100, Rows: 24}, false, "", set, badge)
+		drawBar(&b, barFrame{snap: &wire.Snapshot{Cols: 100, Rows: 24}, th: th, set: set, badge: badge})
 		return b.String()
 	}
 	if got := strip(); strings.Contains(got, " ask ") {
@@ -410,7 +410,7 @@ func TestAskFloatHiddenIsOnTheStatusStrip(t *testing.T) {
 		badge := tui.barBadgeOf(th, set)
 		badge.ask = tui.barAskOf()
 		var b bytes.Buffer
-		drawBar(&b, th, &wire.Snapshot{Cols: 24, Rows: 24}, false, "", set, badge)
+		drawBar(&b, barFrame{snap: &wire.Snapshot{Cols: 24, Rows: 24}, th: th, set: set, badge: badge})
 		return b.String()
 	}()
 	if !strings.Contains(narrow, "ask w1p1") {

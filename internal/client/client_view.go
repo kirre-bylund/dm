@@ -9,9 +9,6 @@ import (
 	"strings"
 
 	"dm/internal/layout"
-	"dm/internal/panel"
-	"dm/internal/rail"
-	"dm/internal/switcher"
 	"dm/internal/vt"
 	"dm/internal/wire"
 )
@@ -56,53 +53,7 @@ func (t *tui) draw() {
 	// frame and written only when its bytes differ from the last frame's.
 	th := t.theme()
 	panes := onScreenPanes(win)
-	var box, grip, div, railBuf, tabBar, bar, toasts, pal, help, sess, menu, rename, prompt, lswBuf bytes.Buffer
-	for _, p := range panes {
-		boxRect := layout.BoxRect(p.Rect, t.pad())
-		panel.DrawPaneBoxOnGrid(&box, th, boxRect, p.ID == win.Focus, win.Cols, win.Rows)
-		panel.DrawPanePaddingOnGrid(&box, boxRect, p.Rect, win.Cols, win.Rows)
-	}
-	drawGrips(&grip, th, win)
-	// The rail grip paints the same heavy line as a split divider, over the
-	// strip its grab zone covers.
-	drawDivider(&div, th, t.padZone, t.padAxis)
-	rail.DrawRail(&railBuf, th, win, t.glyphSet(), rail.Paint{
-		Off: t.railOff, Hover: t.railHoverRow(), Drop: t.railDrop(),
-		Open: t.gitOpen(), OpenPane: t.gitOpenPane(),
-	})
-	DrawTabBar(&tabBar, th, win, tabWidthFor(t.km()))
-	badge := t.barBadgeOf(th, t.glyphSet())
-	badge.ask = t.barAskOf()
-	drawBar(&bar, th, win, t.armed, t.barInfo(), t.glyphSet(), badge)
-	drawToasts(&toasts, th, win, t.toasts)
-	if t.sw != nil {
-		t.swX, t.swY = switcher.DrawSwitcher(&pal, th, t.sw, win, t.previewTerms(), paintPaneFrom, t.glyphSet(), t.km())
-		t.askPreview()
-	}
-	if t.cp != nil {
-		t.cpX, t.cpY = drawCommandPalette(&pal, th, t.cp, win)
-	}
-	if t.armed {
-		drawHelp(&help, th, win.Cols, win.Rows, t.km().FloatShadow(), helpBoxHint(t.km()), t.km().HelpEntries(), t.km().HelpNotes())
-	}
-	if t.mode == "sessions" {
-		drawSessions(&sess, th, win.Cols, win.Rows, t.sessions, t.sel, t.session, t.km())
-	}
-	if t.mode == "menu" && t.menu != nil {
-		drawMenu(&menu, th, t.menu)
-	}
-	if t.mode == "layout" && t.lsw != nil {
-		// The palette re-reads the window's panes every frame, so a pane
-		// that exits while it is open updates the preview.
-		t.lsw.refresh(win)
-		drawLayoutSwitcher(&lswBuf, th, win, t.lsw, t.km())
-	}
-	if t.mode == "rename" {
-		drawRename(&rename, th, win, t.renameID, t.renameDraft, t.km().FloatShadow(), t.km(), t.renameKind)
-	}
-	if t.mode == "search" && t.search != nil {
-		drawSearchPrompt(&prompt, th, win, t.search.Search.Input)
-	}
+	f := t.renderFrame(win, th, panes)
 
 	// A picture that is not stable repaints whole and may clear: a size, a
 	// layout, a pane set, a scroll or a screen-owning mode changed.
@@ -112,212 +63,33 @@ func (t *tui) draw() {
 
 	// The divider paints over the borders and grips between two panes, so a
 	// divider that moves leaves cells the boxes must paint again.
-	padFreed := !full && !bytes.Equal(t.last.div.buf, div.Bytes())
+	padFreed := !full && !bytes.Equal(t.last.div.buf, f.div.Bytes())
 	var blank bytes.Buffer
 	if padFreed {
 		blankRect(&blank, t.last.divRect)
 	}
 	t.last.divRect = layout.Rect{}
-	if div.Len() > 0 {
+	if f.div.Len() > 0 {
 		t.last.divRect = t.padZone
 	}
 
-	var floatBufs []bytes.Buffer
-	shadow := t.km().FloatShadow()
-	floatPaints := make([]*paint, 0, len(t.floats))
-	for _, f := range t.floats {
-		if f.VT != nil {
-			f.Paint = floatVTPaint(f.VT, t.hoverFor(f.ID, f.Rect.W))
-		}
-		var fb bytes.Buffer
-		if shadow {
-			panel.PaintShadow(&fb, th, f.Rect, win.Cols, win.Rows)
-		}
-		f.Draw(&fb, th)
-		if t.git != nil && f.ID == gitFloatID {
-			// The panel's box pass owns the corner cell, so the grip is painted
-			// over it here, in the float's own bytes, so a moved grip repaints
-			// with the frame that moved it.
-			t.paintGitGrip(&fb, th, f.Rect)
-		}
-		floatBufs = append(floatBufs, fb)
-		floatPaints = append(floatPaints, t.last.floatPaint(f.ID))
-	}
-	// A float that left the stack drops its last bytes, so a float that comes
-	// back paints whole instead of matching a frame it never wrote. Prune
-	// against the live set every frame: a frame that closes one float and
-	// opens another keeps the count equal, and a gate on the count would let
-	// the closed float's entry survive forever.
-	live := make(map[string]bool, len(t.floats))
-	for _, f := range t.floats {
-		live[f.ID] = true
-	}
-	for id := range t.last.floats {
-		if !live[id] {
-			delete(t.last.floats, id)
-		}
-	}
-	dirty := map[int]bool{}
-	type band struct {
-		p       *paint
-		buf     *bytes.Buffer
-		overlay bool
-		force   bool
-		write   bool
-		// over holds the indices of the earlier bands this one paints over:
-		// when one of them rewrites, this band must re-ink the cells it took.
-		over []int
-	}
-	bands := []band{
-		{p: &t.last.box, buf: &box, force: padFreed},
-		{p: &t.last.grip, buf: &grip, force: padFreed, over: []int{0}},
-		{p: &t.last.rail, buf: &railBuf},
-		{p: &t.last.tabbar, buf: &tabBar},
-		{p: &t.last.div, buf: &div, over: []int{0, 1}},
-		{p: &t.last.bar, buf: &bar},
-		{p: &t.last.toasts, buf: &toasts, overlay: true},
-		{p: &t.last.pal, buf: &pal, overlay: true},
-		{p: &t.last.help, buf: &help, overlay: true},
-		{p: &t.last.sess, buf: &sess, overlay: true},
-		{p: &t.last.menu, buf: &menu, overlay: true},
-		{p: &t.last.prompt, buf: &prompt, overlay: true},
-		{p: &t.last.lsw, buf: &lswBuf, overlay: true},
-	}
-	for i := range t.floats {
-		bands = append(bands, band{p: floatPaints[i], buf: &floatBufs[i], overlay: true})
-	}
-	// The prompt paints after the floats, not before them: the ask float owns
-	// the desk while a question is open, and a prompt for a note or a typed
-	// answer sat under it, taking keys nobody could see.
-	bands = append(bands, band{p: &t.last.rename, buf: &rename, overlay: true})
-	// paintedRows[i] holds the rows band i laid down this frame, filled in
-	// paint order, so a later band can ask what the bands under it wrote.
-	paintedRows := make([][]int, len(bands))
-	// An overlay paints on top of everything, so the rows it leaves need the
-	// whole picture back: the panes under it and the bands around it. Without a
-	// clear the rows would keep the overlay's glyphs. overlayRows collects the
-	// rows every overlay took or left, so the bands under them re-ink through
-	// the rowsHit test below instead of a blanket repaint.
-	overlayRows := map[int]bool{}
-	for i := range bands {
-		b := &bands[i]
-		b.write = full || b.force || !bytes.Equal(b.p.buf, b.buf.Bytes())
-		if !b.write {
-			continue
-		}
-		old := b.p.rows
-		b.p.buf = append(b.p.buf[:0], b.buf.Bytes()...)
-		// Every band's rows matter, not only an overlay's: the rows it writes
-		// go under a standing overlay, and the rows an overlay takes and leaves
-		// belong to the panes again.
-		b.p.rows = bandRows(b.p.buf)
-		if !b.overlay {
-			continue
-		}
-		if !full {
-			for _, y := range old {
-				dirty[y] = true
-				overlayRows[y] = true
-			}
-			for _, y := range b.p.rows {
-				dirty[y] = true
-				overlayRows[y] = true
-			}
-		}
-	}
-
-	// Pane rows: fingerprint each content row and repaint only the rows that
-	// moved. The fingerprint covers the cells, the selection on them and the
-	// scrollback row they come from.
-	paints := t.panePaints(panes)
-	sigs := make(map[string][]uint64, len(paints))
-	for _, pp := range paints {
-		sigs[pp.id] = paneRowSigs(pp)
-	}
-	if !full {
-		for _, pp := range paints {
-			old := t.rowsig[pp.id]
-			for row, s := range sigs[pp.id] {
-				if row >= len(old) || old[row] != s {
-					dirty[pp.rect.Y+row] = true
-				}
-			}
-		}
-	}
-	t.rowsig = sigs
+	bands := t.frameBands(f, padFreed)
+	w := t.commitBands(bands, full)
 
 	var body bytes.Buffer
-	for y := 0; y < win.Rows; y++ {
-		if !full && !dirty[y] {
-			continue
-		}
-		for _, pp := range paints {
-			if y < pp.rect.Y || y >= pp.rect.Y+pp.rect.H {
-				continue
-			}
-			drawPaneRow(&body, pp.vt, pp.rect, y-pp.rect.Y, pp.row0, pp.sel, pp.hover, pp.mark, win.Cols)
-		}
-	}
+	paints := t.panePaints(panes)
+	t.markDirtyRows(paints, full, w.dirty)
+	inkPaneRows(&body, win, paints, full, w.dirty)
 	if padFreed {
 		body.Write(blank.Bytes())
 	}
-	// The rows already written this frame, by any layer. An overlay is painted
-	// last, so one that is older in the paint order goes back on top of every
-	// row that a pane row, a freed divider or a band wrote this frame.
-	written := map[int]bool{}
-	for y := range dirty {
-		written[y] = true
-	}
-	for _, y := range bandRows(blank.Bytes()) {
-		written[y] = true
-	}
-	for i := range bands {
-		b := &bands[i]
-		// An overlay goes back on top of every row another layer wrote this
-		// frame. A plain band comes back where an overlay took or left rows
-		// under it, or where a band it paints over rewrote: the pane rows and
-		// the freed divider re-ink their own cells, so a content change under
-		// a band needs no band rewrite.
-		if !b.write {
-			if b.overlay {
-				b.write = rowsHit(b.p.rows, written)
-			} else {
-				b.write = rowsHit(b.p.rows, overlayRows)
-			}
-			if !b.write {
-				for _, j := range b.over {
-					if rowsOverlap(b.p.rows, paintedRows[j]) {
-						b.write = true
-						break
-					}
-				}
-			}
-		}
-		if !b.write {
-			continue
-		}
-		body.Write(b.p.buf)
-		paintedRows[i] = b.p.rows
-		for _, y := range b.p.rows {
-			written[y] = true
-		}
-	}
+	inkBands(&body, bands, w, blank.Bytes())
 
 	cur := t.cursorBlock()
 	if body.Len() == 0 && !full && cur == t.last.cur {
 		return
 	}
-	var out bytes.Buffer
-	out.WriteString(frameOpen)
-	out.WriteString("\x1b[?7l")
-	if full {
-		out.WriteString("\x1b[0m\x1b[2J\x1b[H")
-	}
-	out.Write(body.Bytes())
-	out.WriteString(cur)
-	out.WriteString("\x1b[?7h")
-	out.WriteString(frameClose)
-	t.writeFrame(out.Bytes())
+	t.writeFrame(wrapFrame(body.Bytes(), []byte(cur), full))
 	t.last.cur = cur
 }
 

@@ -44,7 +44,7 @@ func TestBarElisionFollowsTheGlyphSet(t *testing.T) {
 	t.Run("ascii", func(t *testing.T) {
 		th := theme.DefaultTheme().For(theme.GlyphASCII)
 		var buf bytes.Buffer
-		drawBar(&buf, th, snap, false, "", theme.GlyphASCII)
+		drawBar(&buf, barFrame{snap: snap, th: th, set: theme.GlyphASCII})
 		out := buf.String()
 		for i := 0; i < len(out); i++ {
 			if out[i] > 0x7f {
@@ -63,7 +63,7 @@ func TestBarElisionFollowsTheGlyphSet(t *testing.T) {
 	t.Run("unicode", func(t *testing.T) {
 		th := theme.DefaultTheme().For(theme.GlyphUnicode)
 		var buf bytes.Buffer
-		drawBar(&buf, th, snap, false, "", theme.GlyphUnicode)
+		drawBar(&buf, barFrame{snap: snap, th: th, set: theme.GlyphUnicode})
 		label, ok := barSessionLabel(th, snap, theme.GlyphUnicode)
 		if !ok {
 			t.Fatal("bar has no session label")

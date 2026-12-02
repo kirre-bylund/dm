@@ -129,7 +129,7 @@ func TestPaneRowClipsLeftEdge(t *testing.T) {
 	term.Write([]byte("0123456789"))
 	term.Flush()
 	r := layout.Rect{X: -3, Y: 0, W: 10, H: 1}
-	drawPaneRow(&buf, term, r, 0, 0, nil, nil, nil, 6)
+	drawPaneRow(&buf, term, r, 0, paneBand{}, 6)
 	live := vt.NewTerm(6, 1)
 	live.Write(buf.Bytes())
 	live.Flush()
@@ -151,7 +151,7 @@ func TestPaneRowClipsRightEdge(t *testing.T) {
 	term.Write([]byte("0123456789"))
 	term.Flush()
 	r := layout.Rect{X: 0, Y: 0, W: 10, H: 1}
-	drawPaneRow(&buf, term, r, 0, 0, nil, nil, nil, 6)
+	drawPaneRow(&buf, term, r, 0, paneBand{}, 6)
 	live := vt.NewTerm(10, 1)
 	live.Write(buf.Bytes())
 	live.Flush()
@@ -175,7 +175,7 @@ func TestPaneRowOffScreenPaintsNothing(t *testing.T) {
 	term := vt.NewTerm(10, 1)
 	term.Write([]byte("0123456789"))
 	term.Flush()
-	drawPaneRow(&buf, term, layout.Rect{X: 6, Y: 0, W: 10, H: 1}, 0, 0, nil, nil, nil, 6)
+	drawPaneRow(&buf, term, layout.Rect{X: 6, Y: 0, W: 10, H: 1}, 0, paneBand{}, 6)
 	if buf.Len() != 0 {
 		t.Fatalf("a pane past the screen painted bytes: %q", buf.String())
 	}

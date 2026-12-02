@@ -259,18 +259,18 @@ func TestBarRowPaintsLikeTheDirectForm(t *testing.T) {
 	}
 
 	var direct bytes.Buffer
-	drawBar(&direct, th, snap, false, "", theme.GlyphNerd)
+	drawBar(&direct, barFrame{snap: snap, th: th, set: theme.GlyphNerd})
 	want := oldBarRow(th, snap, false, "", theme.GlyphNerd)
 	sameCells(t, want, direct.String(), snap.Cols, snap.Rows)
 
 	theme.ResetSGRCache()
 	var cold, warm bytes.Buffer
-	drawBar(&cold, th, snap, false, "", theme.GlyphNerd)
+	drawBar(&cold, barFrame{snap: snap, th: th, set: theme.GlyphNerd})
 	first := theme.SGRCache()
 	if first.Misses == 0 {
 		t.Fatal("first bar row missed the cache nothing")
 	}
-	drawBar(&warm, th, snap, false, "", theme.GlyphNerd)
+	drawBar(&warm, barFrame{snap: snap, th: th, set: theme.GlyphNerd})
 	second := theme.SGRCache()
 	if cold.String() != warm.String() {
 		t.Fatalf("identical bar rows differ:\n cold %q\n warm %q", cold.String(), warm.String())

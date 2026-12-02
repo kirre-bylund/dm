@@ -163,15 +163,64 @@ func paletteArrowDown(buf []byte) int {
 	return 0
 }
 
+// paletteEscapeKey consumes the escape sequence at the head of the buffer. It
+// reports false while a CSI sequence is still arriving, so the caller waits for
+// the rest of it.
+func (t *tui) paletteEscapeKey() bool {
+	n := escapeRun(t.inbuf)
+	if n == len(t.inbuf) && n > 1 && (t.inbuf[1] == '[' || t.inbuf[1] == 'O') {
+		// The head of a CSI sequence is still arriving. Wait for the rest; the
+		// expiry closes on a stall.
+		if !t.pending {
+			t.pending = true
+			t.escAt = time.Now()
+		}
+		return false
+	}
+	t.takePaletteBytes(n)
+	if n == 1 {
+		// A lone esc closes the help float when it is open and the palette
+		// otherwise. A longer sequence carries no key the palette knows, so it
+		// is swallowed whole.
+		if !t.closePaletteHelp() {
+			closeCommandPalette(t)
+		}
+		return true
+	}
+	t.dirty = true
+	return true
+}
+
+// paletteRuneKey consumes one multi-byte rune from the head of the buffer. It
+// reports false while the rune is still arriving, so the caller waits for the
+// rest of it.
+func (t *tui) paletteRuneKey() bool {
+	// A multi-byte rune is one key. The palette used to drop it byte by byte in
+	// silence, so the query could not hold the operator's language.
+	r, size, ok, wait := textRune(t.inbuf)
+	if wait {
+		// The rune is still arriving: the next read completes it.
+		if !t.pending {
+			t.pending = true
+			t.escAt = time.Now()
+		}
+		return false
+	}
+	t.takePaletteBytes(size)
+	t.closePaletteHelp()
+	if ok {
+		t.cp.pal.Search.Input.InsertRune(r)
+		t.dirty = true
+	}
+	return true
+}
+
 // commandPaletteKey consumes one key while the palette is open. The palette
 // owns every key: printable bytes feed the query, backspace edits, the
 // arrows and ctrl+p/n walk the selection, enter invokes, esc closes. It
 // returns false when it needs more bytes for an escape sequence.
 func (t *tui) commandPaletteKey() bool {
-	if t.cp == nil {
-		return true
-	}
-	if len(t.inbuf) == 0 {
+	if t.cp == nil || len(t.inbuf) == 0 {
 		return true
 	}
 	if n := paletteArrowUp(t.inbuf); n > 0 {
@@ -191,27 +240,7 @@ func (t *tui) commandPaletteKey() bool {
 	b := t.inbuf[0]
 	switch {
 	case b == 0x1b:
-		n := escapeRun(t.inbuf)
-		if n == len(t.inbuf) && n > 1 && (t.inbuf[1] == '[' || t.inbuf[1] == 'O') {
-			// The head of a CSI sequence is still arriving. Wait for the
-			// rest; the expiry closes on a stall.
-			if !t.pending {
-				t.pending = true
-				t.escAt = time.Now()
-			}
-			return false
-		}
-		t.takePaletteBytes(n)
-		if n == 1 {
-			// A lone esc closes the help float when it is open and the
-			// palette otherwise. A longer sequence carries no key the
-			// palette knows, so it is swallowed whole.
-			if !t.closePaletteHelp() {
-				closeCommandPalette(t)
-			}
-		} else {
-			t.dirty = true
-		}
+		return t.paletteEscapeKey()
 	case b == 0x7f || b == 0x08:
 		t.takePaletteBytes(1)
 		t.closePaletteHelp()
@@ -250,24 +279,7 @@ func (t *tui) commandPaletteKey() bool {
 		t.cp.pal.Search.Input.InsertRune(rune(b))
 		t.dirty = true
 	case b >= 0x80:
-		// A multi-byte rune is one key. The palette used to drop it byte by
-		// byte in silence, so the query could not hold the operator's
-		// language.
-		r, size, ok, wait := textRune(t.inbuf)
-		if wait {
-			// The rune is still arriving: the next read completes it.
-			if !t.pending {
-				t.pending = true
-				t.escAt = time.Now()
-			}
-			return false
-		}
-		t.takePaletteBytes(size)
-		t.closePaletteHelp()
-		if ok {
-			t.cp.pal.Search.Input.InsertRune(r)
-			t.dirty = true
-		}
+		return t.paletteRuneKey()
 	default:
 		// A control byte the palette does not name: the switcher drops it,
 		// and so does the palette.

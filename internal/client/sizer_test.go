@@ -81,7 +81,7 @@ func TestNonSizerPaintsABiggerRectWithoutChangingThePainter(t *testing.T) {
 	term.Flush()
 	r := layout.Rect{X: 0, Y: 0, W: 20, H: 5}
 	var buf bytes.Buffer
-	drawPaneFromMarkedClip(&buf, term, r, 0, r.W, 0, nil, nil, nil)
+	drawPaneFromMarkedClip(&buf, term, r, paneBand{}, 0, r.W)
 
 	screen := vt.NewTerm(r.W, r.H)
 	screen.Write(buf.Bytes())
