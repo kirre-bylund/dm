@@ -24,7 +24,7 @@ record in it, a window is a record in a workspace, and a window holds a split
 tree whose leaves are panes. A pane runs one program in a pseudo-terminal. A
 pseudo-terminal, or PTY, is the terminal device a program reads keys from and
 writes output to: the pane daemon holds the master end and the program holds the
-slave end (`internal/pane/pane.go#paneProc.startShell`). [Lifecycle and
+slave end (`internal/pane/run.go#paneProc.startShell`). [Lifecycle and
 state](02-lifecycle.md) defines the four nouns, and says what each teardown word
 destroys: `kill`, `reset`, `purge` and `reap`.
 
@@ -73,7 +73,7 @@ before any change that crosses a process.
 5. [The pane daemon](05-pane.md). The pane owns the PTY and the screen. The
    screen is the terminal emulator the pane builds from PTY bytes
    (`internal/vt/term.go#Term`). The scrollback buffer is the fixed-size byte
-   buffer that holds recent output (`internal/pane/pane.go#scrollRing`). Read it
+   buffer that holds recent output (`internal/pane/ring.go#scrollRing`). Read it
    to change what a pane keeps or shows.
 6. [The client](06-client.md). The largest package, and the one that turns
    frames into a screen and keys into requests. Read it to add a key action, an
