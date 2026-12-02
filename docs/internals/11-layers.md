@@ -11,7 +11,7 @@ The model is the layer data in `internal/arch/arch.go#Layers`. Top to bottom:
 that reads the model and the package graph, and no package imports it.
 
 A layer may import itself and the layers below it, never upward. The tree holds
-62 packages, 57 of them under `internal/`, and 194 import edges between them.
+62 packages, 57 of them under `internal/`, and 192 import edges between them.
 
 ```mermaid
 flowchart TD
@@ -63,8 +63,7 @@ session: it holds one terminal per pane and never sizes the session.
 serves the phone page. `internal/fleet` is the multiplexer client, `internal/dispatch`
 is the engine that drives lanes through the client and through `internal/plan`
 (the plan model, a domain package), and `internal/dungeon` is the plan tool's
-router. No package below entry imports a service, except the plan view: see
-below.
+router. No package below entry imports a service.
 
 A service may not import entry either. `main.go#main` and
 `cmd/esctest-harness/main.go#main` are `package main`, so the go tool refuses
