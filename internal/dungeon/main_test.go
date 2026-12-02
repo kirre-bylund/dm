@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"bytes"
+	"dm/internal/dispatch"
 	"dm/internal/fleet"
 	"dm/internal/plan"
 	"encoding/json"
@@ -50,6 +51,13 @@ worktree-path = "{{ repo_path }}/../{{ repo }}.worktrees/{{ branch | sanitize }}
 	os.Setenv("WORKTRUNK_CONFIG_PATH", cfg)
 	os.Setenv("DM_PANE", "w9:p9") // every dispatch has a parent pane
 	os.Unsetenv("DM_SESSION")     // never inherit the operator's dm session
+	// The suite runs in whatever pane started it, and a lane's pane carries the
+	// lane marker. A test in a lane is not the lane: clear it, so the nested
+	// guard does not refuse every plan command this package runs. A test that
+	// wants the marker sets it with t.Setenv.
+	for _, name := range dispatch.LaneVars {
+		os.Unsetenv(name)
+	}
 	// A CI runner has no user.name or user.email, and the land tests make
 	// commits through the engine rather than a helper that sets them.
 	os.Setenv("GIT_AUTHOR_NAME", "test")

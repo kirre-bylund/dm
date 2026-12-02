@@ -256,11 +256,21 @@ func (d Client) Read(ctx context.Context, id string) (string, error) {
 	return strings.Join(res.Lines, "\n"), nil
 }
 
+// Launch is one agent start: its name, its pane, the environment its shell
+// inherits and the pi argv it runs. The environment carries the lane marker, so
+// every shell the lane starts knows it is a lane.
+type Launch struct {
+	Name string
+	Pane string
+	Env  []string
+	Args []string
+}
+
 // StartAgent records the agent name in dm, then runs the command line in the
 // pane. It waits until the pane reports a status, which is the signal that the
 // program is up and the feature query was answered.
-func (d Client) StartAgent(ctx context.Context, name, pane string, args []string) error {
-	if err := d.call(ctx, wire.Msg{Action: "set-pane-name", Target: pane, Name: name}, nil); err != nil {
+func (d Client) StartAgent(ctx context.Context, l Launch) error {
+	if err := d.call(ctx, wire.Msg{Action: "set-pane-name", Target: l.Pane, Name: l.Name}, nil); err != nil {
 		return err
 	}
 	started := false
@@ -272,11 +282,10 @@ func (d Client) StartAgent(ctx context.Context, name, pane string, args []string
 		// later up sees a live minion that does not exist.
 		unset, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_ = d.call(unset, wire.Msg{Action: "set-pane-name", Target: pane, Name: ""}, nil)
+		_ = d.call(unset, wire.Msg{Action: "set-pane-name", Target: l.Pane, Name: ""}, nil)
 	}()
-	// args are pi flags; the binary is implied by the mux, like dm's pane.
-	line := "exec " + shellJoin(append([]string{"pi"}, args...))
-	if err := d.call(ctx, wire.Msg{Action: "write-to", Target: pane, Msg: line, Enter: true}, nil); err != nil {
+	line := launchLine(l.Env, l.Args)
+	if err := d.call(ctx, wire.Msg{Action: "write-to", Target: l.Pane, Msg: line, Enter: true}, nil); err != nil {
 		return err
 	}
 	// dm answers OSC 7501, so pi reports idle once it is ready. An unknown
@@ -286,14 +295,14 @@ func (d Client) StartAgent(ctx context.Context, name, pane string, args []string
 		var st struct {
 			State string `json:"state"`
 		}
-		if err := d.call(ctx, wire.Msg{Action: "status", Target: pane}, &st); err == nil {
+		if err := d.call(ctx, wire.Msg{Action: "status", Target: l.Pane}, &st); err == nil {
 			if st.State != "" && st.State != "unknown" {
 				started = true
 				return nil
 			}
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("dm: agent %s in pane %s did not report ready", name, pane)
+			return fmt.Errorf("dm: agent %s in pane %s did not report ready", l.Name, l.Pane)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
@@ -407,6 +416,19 @@ func (d Client) agentPane(ctx context.Context, name string) (string, error) {
 // arrives at the pane as written.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// launchLine is the shell line a pane runs: pi behind the lane environment.
+// env assignments precede the binary, so the program and every shell under it
+// inherit the lane marker.
+func launchLine(env, args []string) string {
+	// exec and env stay bare: the line begins with "exec ", which is how the
+	// pane tells a program start from a prompt.
+	line := "exec env"
+	for _, e := range env {
+		line += " " + shellQuote(e)
+	}
+	return line + " " + shellJoin(append([]string{"pi"}, args...))
 }
 
 // shellJoin quotes argv for a POSIX shell.

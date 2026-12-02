@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // up spawns the encounter's minions. It is idempotent: a minion whose agent is
@@ -203,7 +204,13 @@ func SpawnMinions(ctx context.Context, h fleet.Client, in SpawnInput) (SpawnResu
 		if err := os.MkdirAll(sessionDir, 0o755); err != nil {
 			return res, err
 		}
-		if err := h.StartAgent(ctx, name, pane, LaneArgs(m.Role, m.Tools, sessionDir)); err != nil {
+		launch := fleet.Launch{
+			Name: name,
+			Pane: pane,
+			Env:  LaneEnv(p, m),
+			Args: LaneArgs(m.Role, m.Tools, sessionDir),
+		}
+		if err := h.StartAgent(ctx, launch); err != nil {
 			res.Failed = append(res.Failed, m.ID)
 			fmt.Fprintf(in.Out, "%s: %v\n", m.ID, err)
 			continue
@@ -213,6 +220,127 @@ func SpawnMinions(ctx context.Context, h fleet.Client, in SpawnInput) (SpawnResu
 		res.Spawned = append(res.Spawned, m.ID)
 	}
 	return res, nil
+}
+
+// LaneVars are the variables a spawned lane carries in its pane environment.
+// Their presence is the proof that a command runs inside a lane, not in the
+// checkout that owns the plan.
+var LaneVars = []string{"DM_ENCOUNTER", "DM_MINION", "DM_UNIT"}
+
+// LaneEnv is what a lane's pane needs in its environment: which encounter,
+// which minion, and which unit the plan gave that minion. A minion that works
+// several units keeps the first: the marker is read for presence, and the
+// refusal names the lane, not the unit.
+func LaneEnv(p plan.Plan, m plan.Minion) []string {
+	unit := ""
+	for _, u := range p.Units {
+		if u.Minion == m.ID {
+			unit = u.ID
+			break
+		}
+	}
+	return []string{
+		"DM_ENCOUNTER=" + p.Encounter,
+		"DM_MINION=" + m.ID,
+		"DM_UNIT=" + unit,
+	}
+}
+
+// NestedLane reports why dir must not start a plan, or "" when it may. It has
+// two proofs: the environment a spawned pane carries, and a working directory
+// that is a lane worktree the main checkout's state records.
+func NestedLane(dir string) string {
+	return nestedLane(dir, os.Getenv)
+}
+
+// nestedLane takes the environment lookup, so the refusal is decided from
+// values a test can hand it instead of the process it runs in.
+func nestedLane(dir string, getenv func(string) string) string {
+	if reason := laneEnvReason(getenv); reason != "" {
+		return reason
+	}
+	return laneWorktreeReason(dir)
+}
+
+// laneEnvReason names the lane a pane environment belongs to. A pane that
+// carries only part of the marker still carries it: a half-written lane is a
+// lane.
+func laneEnvReason(getenv func(string) string) string {
+	var set []string
+	for _, name := range LaneVars {
+		if v := getenv(name); v != "" {
+			set = append(set, name+"="+v)
+		}
+	}
+	if len(set) == 0 {
+		return ""
+	}
+	return "this pane carries " + strings.Join(set, " ") + ", so it is a lane"
+}
+
+// laneWorktreeReason names the lane a working directory belongs to. Only the
+// worktree root counts: a subdirectory is a lane's own source tree, and a lane
+// that runs from one is caught by its environment. The branch names the lane,
+// and the main checkout's state proves it: a branch that merely looks like a
+// lane branch is somebody else's.
+func laneWorktreeReason(dir string) string {
+	top, err := plan.GitRun(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return ""
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return ""
+	}
+	if filepath.Clean(abs) != filepath.Clean(top) {
+		return ""
+	}
+	branch, err := plan.GitRun(dir, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return ""
+	}
+	encounter, minion, ok := strings.Cut(branch, "/")
+	if !ok || encounter == "" || minion == "" {
+		return ""
+	}
+	common, err := plan.GitRun(dir, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return ""
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dir, common)
+	}
+	main := filepath.Dir(filepath.Clean(common))
+	if filepath.Clean(main) == filepath.Clean(top) {
+		return "" // the main checkout is never a lane
+	}
+	state := recordedLane(main, branch)
+	if state == "" {
+		return ""
+	}
+	return "this working directory is lane " + encounter + "/" + minion + ", recorded in " + state
+}
+
+// recordedLane finds the state file under main that records branch as a lane,
+// or "". The plan path is only how the state beside it is found: the state is
+// the proof that the lane is this checkout's.
+func recordedLane(main, branch string) string {
+	plans := []string{filepath.Join(main, ".dungeon", "plan.yaml")}
+	if extra, err := filepath.Glob(filepath.Join(main, ".dungeon", "*", "plan.yaml")); err == nil {
+		plans = append(plans, extra...)
+	}
+	for _, planPath := range plans {
+		st, err := plan.LoadState(plan.StatePath(planPath))
+		if err != nil {
+			continue
+		}
+		for _, lane := range st.Minions {
+			if lane.Branch == branch {
+				return plan.StatePath(planPath)
+			}
+		}
+	}
+	return ""
 }
 
 // LaneArgs is the pi command line for a role: no skills, no MCP, a session

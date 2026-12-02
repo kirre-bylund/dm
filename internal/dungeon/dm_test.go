@@ -117,7 +117,12 @@ func TestDMPaneAndRead(t *testing.T) {
 func TestDMStartAgentRecordsNameThenRuns(t *testing.T) {
 	_, log := fixedDM(t)
 	d := fleet.New()
-	err := d.StartAgent(t.Context(), "w1", "p9abc", []string{"--no-mcp", "--session-dir", "/tmp/s"})
+	launch := fleet.Launch{
+		Name: "w1", Pane: "p9abc",
+		Env:  []string{"DM_ENCOUNTER=enc", "DM_MINION=w1", "DM_UNIT=u1"},
+		Args: []string{"--no-mcp", "--session-dir", "/tmp/s"},
+	}
+	err := d.StartAgent(t.Context(), launch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,8 +132,9 @@ func TestDMStartAgentRecordsNameThenRuns(t *testing.T) {
 	if nameAt < 0 || runAt < 0 || nameAt > runAt {
 		t.Fatalf("name must be recorded before the run: %s", line)
 	}
-	if !strings.Contains(line, `exec 'pi' '--no-mcp' '--session-dir' '/tmp/s'`) {
-		t.Fatalf("command not shell-joined: %s", line)
+	want := `exec env 'DM_ENCOUNTER=enc' 'DM_MINION=w1' 'DM_UNIT=u1' 'pi' '--no-mcp' '--session-dir' '/tmp/s'`
+	if !strings.Contains(line, want) {
+		t.Fatalf("the lane environment must precede pi: %s", line)
 	}
 }
 
@@ -141,7 +147,7 @@ func TestDMStartAgentWaitsForTheReadyStatus(t *testing.T) {
 		canned{res: map[string]any{"state": "unknown"}},
 		canned{res: map[string]any{"state": "idle"}},
 	)
-	if err := fleet.New().StartAgent(t.Context(), "w1", "p9abc", nil); err != nil {
+	if err := fleet.New().StartAgent(t.Context(), fleet.Launch{Name: "w1", Pane: "p9abc"}); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	statuses := 0

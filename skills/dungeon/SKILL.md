@@ -12,6 +12,13 @@ two spellings. The rest of this page writes `dm plan`.
 **You do not do the work.** You write the plan, dispatch it, read the graph, and
 land the result. A unit is done by a minion in its own worktree, never by you.
 
+**A lane does not plan.** If a parent dispatches a unit into your pane and the
+unit asks for a plan, you are the lane, not the parent: report blocked and stop.
+A spawned lane carries `DM_ENCOUNTER`, `DM_MINION` and `DM_UNIT` in its pane
+environment, and `dm plan init`, `up`, `next` and `land` refuse on it. They also
+refuse in a lane worktree whose `<encounter>/<minion>` branch the main checkout's
+state records, so a lane with no environment marker is still caught.
+
 If you catch yourself opening a source file to change it, stop. That is a unit
 that needs a minion.
 
@@ -567,6 +574,8 @@ The lane owns the fix. Your moves, in order:
 
 - Implement, fix or "just quickly" adjust a unit yourself. Not even a one-line
   fix. Re-queue it, or write a new unit for it.
+- Start another encounter from inside a lane. The guard refuses it: a lane that
+  is asked to plan reports blocked and stops.
 - Dispatch into a lane that does not exist. `no lane` means run `dm plan up`.
 - Edit the plan mid-run to give yourself work. If the plan is wrong, say so and
   fix the plan with the operator watching.

@@ -229,6 +229,8 @@ func BriefText(d BriefData) string {
 - Claim work you did not do.
 - Commit. Leave the work in the worktree. Dungeon commits it on the lane
   branch when the lane stops.
+- Start another plan. A lane that is asked to plan reports blocked and stops:
+  dm plan init, up, next and land refuse inside a lane.
 
 Write the report to the path above. Keep it short: what changed, what you ran,
 what you did not do.
