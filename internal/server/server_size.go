@@ -45,11 +45,10 @@ func (s *server) handleSize(cl *client, m wire.Msg) {
 	}
 	s.mu.Lock()
 	owner := s.sizer
-	cols, rows := m.Cols, m.Rows
 	if owner != nil {
 		// Name the size the client is using, not the request's: it is what
 		// the panes and the session hold right now.
-		cols, rows = s.cols, s.rows
+		cols, rows := s.cols, s.rows
 		if owner.cols > 0 && owner.rows > 0 {
 			cols, rows = owner.cols, owner.rows
 		}

@@ -41,7 +41,7 @@ func newSecretUpstream(t *testing.T) *secretUpstream {
 		u.paths = append(u.paths, r.URL.Path)
 		u.auths = append(u.auths, r.Header.Get("Authorization"))
 		u.mu.Unlock()
-		fmt.Fprint(w, "upstream-body")
+		_, _ = fmt.Fprint(w, "upstream-body")
 	}))
 	t.Cleanup(u.Close)
 	return u
@@ -409,10 +409,10 @@ func TestSecretUseLosesToConcurrentRevoke(t *testing.T) {
 		<-release
 		return "s3cret-race-value", nil
 	}
-	done := make(chan error, 1)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		s.handleReq(cl, wire.Msg{Action: "secret-use", Name: "gh"})
-		done <- nil
 	}()
 	<-entered
 	// The revoke completes while the fetch is parked, so the activation
@@ -975,10 +975,10 @@ func TestSecretUseRefusesAReRegisteredRecord(t *testing.T) {
 		<-release
 		return "s3cret-old-value", nil
 	}
-	done := make(chan error, 1)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		s.handleReq(cl, wire.Msg{Action: "secret-use", Name: "gh"})
-		done <- nil
 	}()
 	<-entered
 	// Revoke and re-register under the same name while the fetch holds the
@@ -1289,8 +1289,6 @@ func (f *fakePaneDaemon) serve(c net.Conn, idx int) {
 			_ = wire.WriteMsg(c, wire.Msg{Type: "resp", ID: m.ID, OK: true, Cwd: "/tmp"})
 			continue
 		}
-		f.mu.Lock()
-		f.mu.Unlock()
 		if m.Action == "set-secrets" {
 			var p struct {
 				Values []string `json:"values"`
@@ -1353,7 +1351,7 @@ func TestPaneSurvivesATornFrameAndIsReadopted(t *testing.T) {
 	sock := s.st.PaneSock(id)
 
 	// The fixture's screenPane socket is replaced by the fake daemon.
-	os.Remove(sock)
+	_ = os.Remove(sock)
 	f := startFakePaneDaemon(t, s.st, id)
 
 	c, err := net.Dial("unix", sock)
@@ -1386,8 +1384,6 @@ func TestPaneSurvivesATornFrameAndIsReadopted(t *testing.T) {
 			ids = append(ids, k)
 		}
 		s.mu.Unlock()
-		f.mu.Lock()
-		f.mu.Unlock()
 		t.Fatalf("the fake conn never received the set-secrets; panes=%v connCount=%d", ids, f.connCount())
 	}
 	if got := f.connValues(0); len(got) != 1 || got[0] != value {
@@ -1453,7 +1449,7 @@ func TestPaneSurvivesATornFrameAndIsReadopted(t *testing.T) {
 	}
 	_ = os.Remove(sock)
 	s.mu.Lock()
-	fresh.c.Close()
+	_ = fresh.c.Close()
 	s.mu.Unlock()
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -1524,7 +1520,7 @@ func TestWatcherWedgesAfterThreeFailedRedials(t *testing.T) {
 	s, cl, conn, _ := secretServer(t, "secrets", "", nil)
 	id := "w1p2"
 	sock := s.st.PaneSock(id)
-	os.Remove(sock)
+	_ = os.Remove(sock)
 	f := startFakePaneDaemon(t, s.st, id)
 	f.mu.Lock()
 	f.acceptClose = true
@@ -1597,7 +1593,7 @@ func TestWedgeRearmsOnASecretAction(t *testing.T) {
 	s, cl, conn, _ := secretServer(t, "secrets", value, nil)
 	id := "w1p2"
 	sock := s.st.PaneSock(id)
-	os.Remove(sock)
+	_ = os.Remove(sock)
 	f := startFakePaneDaemon(t, s.st, id)
 	f.mu.Lock()
 	f.acceptClose = true
@@ -1666,7 +1662,7 @@ func TestRedialCountsOnlyForTheOwner(t *testing.T) {
 	s, cl, conn, _ := secretServer(t, "secrets", "", nil)
 	id := "w1p2"
 	sock := s.st.PaneSock(id)
-	os.Remove(sock)
+	_ = os.Remove(sock)
 	f := startFakePaneDaemon(t, s.st, id)
 	f.mu.Lock()
 	f.acceptClose = true
@@ -1709,7 +1705,7 @@ func TestWatchPaneDedupesOnTheWatchingFlag(t *testing.T) {
 	s, cl, conn, _ := secretServer(t, "secrets", "", nil)
 	id := "w1p2"
 	sock := s.st.PaneSock(id)
-	os.Remove(sock)
+	_ = os.Remove(sock)
 	f := startFakePaneDaemon(t, s.st, id)
 	f.mu.Lock()
 	f.acceptClose = true
