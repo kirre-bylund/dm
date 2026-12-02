@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // The overlay is the per-unit detail pane: what the unit is, what it waits for,
@@ -94,16 +95,68 @@ func ovWrapLines(s string, width int) []string {
 }
 
 // ovFrame draws the card's box: the theme's rounded border, one cell of padding
-// each side, and content exactly width cells wide. The rows the pane builds are
-// strings already, so the frame pads by visible cells, never by escapes.
+// each side, and content exactly width-2 cells wide. width counts the padding
+// inside it, which is how the old style sized a card: the box is width+2 cells
+// wide and the text column is width-2, so a card keeps the columns it had.
+//
+// The frame wraps each line to the column too. The pane wraps its text to the
+// card's width, and the old style wrapped that result again to its text column;
+// a line two cells too wide therefore left its last word on the next row. That
+// is the card's reading geometry, quirk included, so it is written here rather
+// than at every call site. The rows the pane builds are strings already, so the
+// frame pads and wraps by visible cells, never by escapes.
 func ovFrame(width int, lines []string) []string {
-	bar := strings.Repeat(ovGlyphs.BorderHorizontal, width+2)
+	column := max(1, width-2)
+	bar := strings.Repeat(ovGlyphs.BorderHorizontal, width)
 	out := make([]string, 0, len(lines)+2)
 	out = append(out, ovGlyphs.BorderTopLeft+bar+ovGlyphs.BorderTopRight)
 	for _, line := range lines {
-		out = append(out, ovGlyphs.BorderVertical+" "+ovPad(line, width)+" "+ovGlyphs.BorderVertical)
+		for _, part := range ovWrapLine(line, column) {
+			out = append(out, ovGlyphs.BorderVertical+" "+ovPad(part, column)+" "+ovGlyphs.BorderVertical)
+		}
 	}
 	return append(out, ovGlyphs.BorderBottomLeft+bar+ovGlyphs.BorderBottomRight)
+}
+
+// ovWrapLine re-wraps one painted line to column visible cells, breaking at a
+// space and keeping every escape with the text it paints. A line that already
+// fits is returned as it is, and a line with no space to break at is clipped to
+// the column.
+func ovWrapLine(line string, column int) []string {
+	var out []string
+	for {
+		if ovCells(line) <= column {
+			return append(out, line)
+		}
+		at, ok := ovBreakAt(line, column)
+		if !ok {
+			return append(out, clipVisible(line, column))
+		}
+		out = append(out, line[:at])
+		line = strings.TrimLeft(line[at:], " ")
+	}
+}
+
+// ovBreakAt is the byte offset of the last space in line whose visible prefix
+// fits column, and false when there is no such space.
+func ovBreakAt(line string, column int) (int, bool) {
+	at, width := -1, 0
+	for i := 0; i < len(line); {
+		if n := escapeLen(line[i:]); n > 0 {
+			i += n
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(line[i:])
+		if r == ' ' && width <= column {
+			at = i
+		}
+		width += cells.Cells(string(r))
+		if width > column && at < 0 {
+			return -1, false
+		}
+		i += size
+	}
+	return at, at >= 0
 }
 
 // ovPad fills a painted line on the right to width visible cells. A line that
@@ -298,6 +351,10 @@ func (m viewModel) detailOverlay() string {
 			}
 		}
 	}
+
+	// The card closes on one empty row: the pane built its body as text ending
+	// in a newline, so the box has always held that last row.
+	lines = append(lines, "")
 
 	back := "d close"
 	if m.cardID != "" {

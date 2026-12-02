@@ -169,7 +169,8 @@ func names(keys []Key) string {
 
 // TestFrameBytes is the frame's contract: a known screen at a known size paints
 // known bytes, in one write. The second row is left empty and must be erased,
-// and the third row's gap before its first run is filled with plain spaces.
+// the third row's gap before its first run is filled with plain spaces, and both
+// painted rows are padded to the frame's last column so they end the row.
 func TestFrameBytes(t *testing.T) {
 	old := theme.CurrentDepth()
 	theme.SetDepth(theme.TrueColor)
@@ -182,10 +183,10 @@ func TestFrameBytes(t *testing.T) {
 	// segment.Write always writes the foreground and the ground, because black
 	// is a colour a theme may set: an uncoloured run paints as black on black.
 	const plain = "\x1b[0;38;2;0;0;0;48;2;0;0;0m"
-	want := "\x1b[1;1H" + plain + "hi" +
+	want := "\x1b[1;1H" + plain + "hi        " +
 		"\x1b[2;1H\x1b[2K" +
 		"\x1b[3;1H" + plain + "  " +
-		"\x1b[0;38;2;0;175;255;48;2;0;0;0mx" +
+		"\x1b[0;38;2;0;175;255;48;2;0;0;0mx       " +
 		"\x1b[0m"
 	if got := string(f.Bytes()); got != want {
 		t.Fatalf("frame bytes:\n got %q\nwant %q", got, want)
@@ -198,6 +199,39 @@ func TestFrameBytes(t *testing.T) {
 	if w.n != len(want) || w.writes != 1 {
 		t.Fatalf("Paint wrote %d bytes in %d writes, want %d in 1", w.n, w.writes, len(want))
 	}
+}
+
+// TestPaintPadsEveryRow: a painted row ends at the frame's last column. A row
+// that painted only its text would leave the tail of the row before it on a real
+// terminal, so a full repaint overwrites the whole row.
+func TestPaintPadsEveryRow(t *testing.T) {
+	f := NewScreen(10, 2)
+	f.Row(0, 0, []segment.Seg{{Text: "hi"}})
+	f.Row(0, 1, []segment.Seg{{Text: "a much longer row"}})
+
+	got := rowChunks(string(f.Bytes()))
+	if len(got) != 2 {
+		t.Fatalf("frame wrote %d rows, want 2", len(got))
+	}
+	for i, row := range got {
+		if n := displayWidth(stripStyles(row)); n != 10 {
+			t.Fatalf("row %d ends at %d cells, want 10: %q", i, n, stripStyles(row))
+		}
+	}
+	// The long row is clipped to the frame, then padded to it: the pad is not a
+	// hole the terminal can fill with what was there before.
+	if text := stripStyles(got[1]); text != "a much lon" {
+		t.Fatalf("clipped row = %q, want the first ten cells", text)
+	}
+}
+
+// rowChunks splits painted frame bytes into the rows they address.
+func rowChunks(frame string) []string {
+	parts := rowAddr.Split(frame, -1)
+	if len(parts) == 0 {
+		return nil
+	}
+	return parts[1:]
 }
 
 // TestFrameKeepsItsBounds: a renderer that is wrong about its geometry cannot

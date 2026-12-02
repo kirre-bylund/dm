@@ -1259,13 +1259,9 @@ func TestViewFrameIsTheRenderedRows(t *testing.T) {
 		t.Fatalf("frame does not address its first row: %q", got[:min(20, len(got))])
 	}
 
-	// Each row is addressed from the first column, in order, and the frame ends
-	// with one reset.
-	want := ""
-	for _, line := range frameLines(m) {
-		row := clipVisible(line, f.Cols)
-		want += stripStyles(row)
-	}
+	// Each row is addressed from the first column, in order, padded to the frame
+	// and ended by one reset: the frame is what --once prints, row for row.
+	want := strings.Join(strings.Split(m.View(), "\n"), "")
 	if !strings.HasSuffix(got, "\x1b[0m") {
 		t.Fatalf("frame does not end with a reset")
 	}
@@ -1283,6 +1279,24 @@ func TestViewFrameIsTheRenderedRows(t *testing.T) {
 	m.height = 19
 	if !strings.Contains(string(screen(m).Bytes()), "\x1b[19;1H") {
 		t.Fatal("the last row of the shorter frame is not addressed")
+	}
+}
+
+// A one-shot frame pads every row to the frame width, as it always has: a row
+// that stopped at its last glyph left the terminal to fill the rest of the row.
+func TestViewOncePadsRowsToTheFrameWidth(t *testing.T) {
+	p := writePlan(t, statusPlan)
+	m := newTestView(t, p, filepath.Join(t.TempDir(), "state.json"))
+	m.width, m.height = 60, 12
+
+	lines := strings.Split(m.View(), "\n")
+	if len(lines) > m.height {
+		t.Fatalf("%d lines for a %d row frame", len(lines), m.height)
+	}
+	for i, line := range lines {
+		if got := displayWidth(line); got != m.width {
+			t.Fatalf("line %d is %d cells wide, want %d: %q", i, got, m.width, line)
+		}
 	}
 }
 

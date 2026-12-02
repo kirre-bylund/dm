@@ -167,10 +167,16 @@ func stripStyles(s string) string {
 	return b.String()
 }
 
-// render is the frame as text: the composition, clamped to the model's geometry
-// and stripped of its styles. A caller with no terminal gets the frame the
-// terminal shows without the cells that paint it: the --once frame, a test, a
-// cast. The loop writes screen() instead, which keeps every span.
+// render is the frame as text: the composition, clamped to the model's geometry,
+// stripped of its styles and padded to the last column. A caller with no
+// terminal gets the frame the terminal shows without the cells that paint it:
+// the --once frame, a test, a cast. The loop writes screen() instead, which
+// keeps every span.
+//
+// The pad is not decoration. Every row of a full repaint is as wide as the frame,
+// so a row that got shorter cannot leave its old tail on screen, and the
+// one-shot frame keeps the trailing padding every row has had since the view was
+// first printed.
 func (m viewModel) render() string {
 	lines := frameLines(m)
 	if m.height > 0 && len(lines) > m.height {
@@ -180,7 +186,7 @@ func (m viewModel) render() string {
 		if m.width > 0 {
 			line = clipVisible(line, m.width)
 		}
-		lines[i] = stripStyles(line)
+		lines[i] = padVisible(stripStyles(line), m.width)
 	}
 	return strings.Join(lines, "\n")
 }

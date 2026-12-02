@@ -97,6 +97,11 @@ func (f *Screen) Row(x, y int, segs []segment.Seg) {
 // one, its runs painted, an erased row where nothing was written, and one reset
 // at the end. Each run is written by segment.Write, so the frame paints the
 // same escapes the client does.
+//
+// Every painted row is padded to the frame's last column. A full repaint must
+// overwrite the whole row: a row that painted only its shorter text would leave
+// the tail of the row before it on a real terminal. The pad takes the last run's
+// ground, because the cells after the text belong to the row.
 func (f *Screen) Bytes() []byte {
 	var buf bytes.Buffer
 	if f == nil {
@@ -110,6 +115,9 @@ func (f *Screen) Bytes() []byte {
 		}
 		for _, s := range f.rows[y].segs {
 			segment.Write(&buf, s)
+		}
+		if pad := f.Cols - f.rows[y].width; pad > 0 {
+			buf.WriteString(strings.Repeat(" ", pad))
 		}
 	}
 	buf.WriteString("\x1b[0m")

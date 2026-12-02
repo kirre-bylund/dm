@@ -5,14 +5,17 @@ package planview
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/creack/pty"
 )
@@ -257,4 +260,140 @@ func TestLoopKeepsItsGeometryOnAZeroSizeTerminal(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// frames splits a terminal stream into the frames the loop wrote: every frame
+// starts by addressing the first row.
+func frames(stream string) []string {
+	parts := strings.Split(stream, "\x1b[1;1H")
+	if len(parts) < 2 {
+		return nil
+	}
+	return parts[1:]
+}
+
+// waitFrames blocks until the stream holds n frames. A frame that paints
+// nothing would not appear, so this also proves each key painted.
+func (s *sink) waitFrames(t *testing.T, n int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(frames(s.String())) >= n {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("%d frames never reached the terminal (%d did):\n%q", n, len(frames(s.String())), s.String())
+}
+
+// rowAddr is a row address, the loop's cursor move to the first column.
+var rowAddr = regexp.MustCompile(`\x1b\[\d+;1H`)
+
+// frameRows splits one frame into its rows, in the order they were addressed.
+func frameRows(frame string) []string {
+	parts := rowAddr.Split(frame, -1)
+	if len(parts) == 0 {
+		return nil
+	}
+	return parts[1:]
+}
+
+// replay paints a stream into a screen the way a terminal would: a row address
+// moves the cursor, an erase clears the row's tail, text overwrites the cells it
+// covers, and a colour sequence changes nothing. It is the test's terminal: a
+// row the loop did not overwrite keeps its old cells.
+func replay(stream string, rows, cols int) []string {
+	grid := make([][]rune, rows)
+	for i := range grid {
+		grid[i] = []rune(strings.Repeat(" ", cols))
+	}
+	row, col := 0, 0
+	for i := 0; i < len(stream); {
+		if n := escapeLen(stream[i:]); n > 0 {
+			seq := stream[i : i+n]
+			i += n
+			switch {
+			case strings.HasPrefix(seq, "\x1b[") && strings.HasSuffix(seq, "H"):
+				fmt.Sscanf(seq, "\x1b[%d;", &row)
+				row--
+				col = 0
+			case seq == "\x1b[2K":
+				if row >= 0 && row < rows {
+					grid[row] = []rune(strings.Repeat(" ", cols))
+				}
+			}
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(stream[i:])
+		i += size
+		if r == '\n' || r == '\r' {
+			continue
+		}
+		if row >= 0 && row < rows && col >= 0 && col < cols {
+			grid[row][col] = r
+		}
+		col++
+	}
+	out := make([]string, rows)
+	for i := range grid {
+		out[i] = string(grid[i])
+	}
+	return out
+}
+
+// TestLoopCollapseAllLeavesNoGhosts: a frame that shrinks must overwrite every
+// row, or the units the frame no longer draws stay on the terminal. space c
+// collapses the tree from three rows to one.
+func TestLoopCollapseAllLeavesNoGhosts(t *testing.T) {
+	ptmx, tty := openPTY(t)
+	m := planFixture(t)
+	m.width, m.height = 80, 24
+	m = m.applyRefresh(loadSnapshot(m.planPath, m.statePath))
+
+	out := &sink{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() { done <- runLive(ctx, tty, out, io.Discard, time.Hour, &planLive{m: m}) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	// Frame 1: the whole tree, children and all.
+	out.waitFrames(t, 1)
+	first := frames(out.String())[0]
+	for _, want := range []string{"└─", "second", "third"} {
+		if !strings.Contains(stripStyles(first), want) {
+			t.Fatalf("the first frame is missing %q:\n%q", want, stripStyles(first))
+		}
+	}
+
+	// space c collapses the tree. Both keys arrive in one read, so the loop
+	// paints one frame for the pair, not one per key.
+	if _, err := ptmx.Write([]byte(" c")); err != nil {
+		t.Fatal(err)
+	}
+	out.waitFrames(t, 2)
+
+	// Every row of the frame painted after the shrink is exactly as wide as the
+	// terminal, so no row can keep a tail from the frame before it.
+	all := frames(out.String())
+	for _, row := range frameRows(all[len(all)-1]) {
+		if got := displayWidth(stripStyles(row)); got != 80 {
+			t.Fatalf("a row ends at %d cells, want 80: %q", got, stripStyles(row))
+		}
+	}
+
+	// Replayed the way a terminal would, the screen holds the collapsed tree and
+	// no trace of the units the earlier frames drew.
+	screen := replay(out.String(), 24, 80)
+	joined := strings.Join(screen, "\n")
+	for _, ghost := range []string{"└─", "second", "third"} {
+		if strings.Contains(joined, ghost) {
+			t.Fatalf("%q is still on screen after collapse all:\n%s", ghost, joined)
+		}
+	}
+	if !strings.Contains(joined, "first") {
+		t.Fatalf("the collapsed root row is gone too:\n%s", joined)
+	}
 }
