@@ -642,20 +642,6 @@ func selectID(t *testing.T, m *viewModel, id string) {
 	t.Fatalf("%q is not in the order %v", id, m.order)
 }
 
-func loopLine(t *testing.T, m viewModel, id string) string {
-	t.Helper()
-	lines, _ := m.treeLines(m.width)
-	lines = plainLines(lines)
-
-	for _, line := range lines {
-		if strings.Contains(line, id) {
-			return line
-		}
-	}
-	t.Fatalf("no line for %q in:\n%s", id, strings.Join(lines, "\n"))
-	return ""
-}
-
 func TestLoopSummaryRow(t *testing.T) {
 	m := loopViewWith(t,
 		map[string]string{"A": "done", "polish-review-1": "working"},

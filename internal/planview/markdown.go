@@ -305,7 +305,7 @@ func (r *mdRender) listItems(n *ast.List, level int) {
 func (r *mdRender) listItem(li *ast.ListItem, marker string, indent, level int) {
 	first := true
 	for c := li.FirstChild(); c != nil; c = c.NextSibling() {
-		switch c.(type) {
+		switch c := c.(type) {
 		case *ast.TextBlock, *ast.Paragraph:
 			atoms := r.inline(c, mdStyle{})
 			if first {
@@ -316,7 +316,7 @@ func (r *mdRender) listItem(li *ast.ListItem, marker string, indent, level int) 
 			}
 			r.write(atoms, indent+mdIndent)
 		case *ast.List:
-			r.listItems(c.(*ast.List), level+1)
+			r.listItems(c, level+1)
 		default:
 			r.blank()
 			r.block(c, level+1)

@@ -391,7 +391,7 @@ func TestFleetViewLeadsWithWorkingAndFoldsFailures(t *testing.T) {
 
 	out := m.View()
 	working, ready, failed := strings.Index(out, "WORKING"), strings.Index(out, "READY"), strings.Index(out, "FAILED")
-	if working < 0 || ready < 0 || failed < 0 || !(working < ready && ready < failed) {
+	if working < 0 || ready < 0 || failed < 0 || working >= ready || ready >= failed {
 		t.Fatalf("sections must read WORKING, READY, FAILED:\n%s", out)
 	}
 	if !strings.Contains(out, "FAILED 2") {

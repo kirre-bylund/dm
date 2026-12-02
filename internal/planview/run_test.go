@@ -242,8 +242,8 @@ func TestLoopKeepsItsGeometryOnAZeroSizeTerminal(t *testing.T) {
 	if err != nil {
 		t.Skipf("no pty: %v", err)
 	}
-	defer ptmx.Close()
-	defer tty.Close()
+	defer func() { _ = ptmx.Close() }()
+	defer func() { _ = tty.Close() }()
 	if err := pty.Setsize(ptmx, &pty.Winsize{Cols: 0, Rows: 0}); err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func replay(stream string, rows, cols int) []string {
 			i += n
 			switch {
 			case strings.HasPrefix(seq, "\x1b[") && strings.HasSuffix(seq, "H"):
-				fmt.Sscanf(seq, "\x1b[%d;", &row)
+				_, _ = fmt.Sscanf(seq, "\x1b[%d;", &row)
 				row--
 				col = 0
 			case seq == "\x1b[2K":
