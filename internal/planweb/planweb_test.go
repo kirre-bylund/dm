@@ -99,7 +99,12 @@ func (f fixture) server(t *testing.T) http.Handler {
 	t.Helper()
 	mux := http.NewServeMux()
 	Register(mux, Config{
-		Roots: func(context.Context) []string { return f.roots },
+		Session: func(context.Context) Session {
+			return Session{
+				Roots:  f.roots,
+				Agents: map[string]plan.Agent{"w1": {Name: "w1", Pane: "w4p2", Status: plan.AgentBlocked}},
+			}
+		},
 		PaneURL: func(pane string) string {
 			return "/?pane=" + pane
 		},
@@ -189,6 +194,7 @@ func TestUnitPageLeadsWithTheReport(t *testing.T) {
 		"<h2>What changed</h2>",
 		"<h2>The unit</h2>",
 		`href="/?pane=w4p2"`,
+		"(blocked)",
 		"go test ./a",
 		"landed as one commit",
 	} {
@@ -309,7 +315,7 @@ func TestNoRootsShowsNothing(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
 	Register(mux, Config{
-		Roots: func(context.Context) []string { return nil },
+		Session: func(context.Context) Session { return Session{} },
 		Run: func(context.Context, string, ...string) ([]byte, error) {
 			return nil, os.ErrNotExist
 		},

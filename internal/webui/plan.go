@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 
+	"dm/internal/plan"
 	"dm/internal/planweb"
 	"dm/internal/wire"
 )
@@ -18,40 +19,46 @@ import (
 // registerPlan mounts the plan routes beside the session page.
 func (h *Handler) registerPlan(mux *http.ServeMux) {
 	planweb.Register(mux, planweb.Config{
-		Roots:      h.planRoots,
+		Session:    h.planSession,
 		Run:        h.cfg.PlanRun,
 		PaneURL:    func(pane string) string { return "/?pane=" + url.QueryEscape(pane) },
 		SessionURL: "/",
 	})
 }
 
-// planRoots is every pane's working directory, deduped: the checkouts to read
-// .dungeon under. A read that fails is an empty list, never this daemon's own
-// directory, so a viewer that cannot see the session shows no plan rather than
-// an unrelated one.
-func (h *Handler) planRoots(ctx context.Context) []string {
+// planSession is what the viewer reads from the session: the checkouts the panes
+// work in, for the scan's roots, and the live agents, so a lane's page names the
+// status dm holds right now rather than the one the run wrote down.
+//
+// A read that fails is an empty session, never this daemon's own directory: a
+// viewer that cannot see the session shows no plan rather than an unrelated one.
+func (h *Handler) planSession(ctx context.Context) planweb.Session {
 	m, err := h.rpc(wire.Msg{Action: "list"})
 	if err != nil || !m.OK {
-		return []string{}
+		return planweb.Session{Roots: []string{}}
 	}
 	var res struct {
 		Snapshot wire.Snapshot `json:"snapshot"`
 	}
 	if err := json.Unmarshal(m.Res, &res); err != nil {
-		return []string{}
+		return planweb.Session{Roots: []string{}}
 	}
+	out := planweb.Session{Roots: []string{}, Agents: map[string]plan.Agent{}}
 	seen := map[string]bool{}
-	roots := []string{}
 	for _, p := range res.Snapshot.All {
 		dir := p.Cwd
 		if dir == "" {
 			dir = p.Root
 		}
-		if dir == "" || !filepath.IsAbs(dir) || seen[dir] {
-			continue
+		if dir != "" && filepath.IsAbs(dir) && !seen[dir] {
+			seen[dir] = true
+			out.Roots = append(out.Roots, dir)
 		}
-		seen[dir] = true
-		roots = append(roots, dir)
+		// An agent is named by the name its lane was given, which is how the
+		// plan finds it; a pane without one contributes no agent.
+		if p.Agent && p.Name != "" {
+			out.Agents[p.Name] = plan.Agent{Name: p.Name, Pane: p.ID, Status: plan.AgentState(p.Status)}
+		}
 	}
-	return roots
+	return out
 }

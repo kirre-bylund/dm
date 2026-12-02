@@ -178,7 +178,7 @@ func (s *server) encounterPage(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	_, snap, statePath, err := s.load(d.enc.Path)
+	_, snap, statePath, err := s.load(ctx, d.enc.Path)
 	if err != nil {
 		s.notFound(w, r)
 		return
@@ -220,7 +220,7 @@ func (s *server) unitPage(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	st, snap, statePath, err := s.load(d.enc.Path)
+	st, snap, statePath, err := s.load(ctx, d.enc.Path)
 	if err != nil {
 		s.notFound(w, r)
 		return
@@ -315,7 +315,7 @@ func (s *server) encounterJSON(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "planweb: no such encounter", http.StatusNotFound)
 		return
 	}
-	_, snap, _, err := s.load(d.enc.Path)
+	_, snap, _, err := s.load(r.Context(), d.enc.Path)
 	if err != nil {
 		http.Error(w, "planweb: "+err.Error(), http.StatusNotFound)
 		return

@@ -20,12 +20,21 @@ import (
 	"dm/internal/plan"
 )
 
+// Session is what the host knows about the running session: the checkouts its
+// panes work in, which is where the viewer reads .dungeon, and the agents that
+// are live right now, which a lane's page names instead of the status the run
+// wrote down the last time dm plan next ran.
+type Session struct {
+	Roots  []string
+	Agents map[string]plan.Agent
+}
+
 // Config is what the viewer needs from the page that mounts it.
 type Config struct {
-	// Roots names the checkouts to read .dungeon under, one per pane's working
-	// directory. Nil reads the nearest .dungeon of this process's working
-	// directory, which is what a listener started inside a repo wants.
-	Roots func(context.Context) []string
+	// Session reads the running session. Nil reads the nearest .dungeon of this
+	// process's working directory and knows no agent, which is what a listener
+	// started inside a repo on its own wants.
+	Session func(context.Context) Session
 	// PaneURL turns a lane's pane id into a link on the session page, or ""
 	// when there is no such page. The plan routes read the same either way.
 	PaneURL func(pane string) string
@@ -72,18 +81,33 @@ type server struct {
 	last    plan.FleetModel
 }
 
-// roots is the scan's roots. A configured source that answers nothing is an
-// empty list, never nil: nil would scan this process's working directory, which
-// is the one thing a session-scoped viewer must not fall back to.
+// session is the host's answer, read once per window. A host that answers an
+// empty scan target is an empty list, never nil: nil would scan this process's
+// working directory, which is the one thing a session-scoped viewer must not
+// fall back to.
+func (s *server) session(ctx context.Context) Session {
+	if s.cfg.Session == nil {
+		return Session{}
+	}
+	return s.cfg.Session(ctx)
+}
+
+// roots is the scan's roots. Nil means no host named any, so the scan reads this
+// process's working directory, which is the standalone case.
 func (s *server) roots(ctx context.Context) []string {
-	if s.cfg.Roots == nil {
+	if s.cfg.Session == nil {
 		return nil
 	}
-	roots := s.cfg.Roots(ctx)
+	roots := s.session(ctx).Roots
 	if roots == nil {
 		return []string{}
 	}
 	return roots
+}
+
+// agents is the live agent map, by agent name, for a snapshot built this instant.
+func (s *server) agents(ctx context.Context) map[string]plan.Agent {
+	return s.session(ctx).Agents
 }
 
 // model is the fleet as the pane and the page both read it. One scan answers
@@ -178,7 +202,7 @@ func (s *server) encounterByRoute(ctx context.Context, project, encounter string
 }
 
 // load reads the run beside a plan and the snapshot both pages draw.
-func (s *server) load(planPath string) (plan.State, plan.Snapshot, string, error) {
+func (s *server) load(ctx context.Context, planPath string) (plan.State, plan.Snapshot, string, error) {
 	statePath := plan.StatePath(planPath)
 	st, err := plan.LoadState(statePath)
 	if err != nil {
@@ -191,7 +215,7 @@ func (s *server) load(planPath string) (plan.State, plan.Snapshot, string, error
 	if len(findings) > 0 {
 		return st, plan.Snapshot{}, statePath, fmt.Errorf("%s", findings[0])
 	}
-	return st, plan.BuildSnapshot(p, planPath, st, nil), statePath, nil
+	return st, plan.BuildSnapshot(p, planPath, st, s.agents(ctx)), statePath, nil
 }
 
 // render writes one page, or only the part a poll swaps. Every plan route sends
