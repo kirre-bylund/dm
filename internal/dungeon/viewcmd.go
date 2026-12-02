@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"dm/internal/dispatch"
@@ -113,19 +114,32 @@ const fleetRootsTimeout = 5 * time.Second
 // no plans instead of falling back to the cwd's, which is the one thing --all
 // must not do. The notice is printed once per distinct failure, because a tick
 // repeats it and a line per tick would wreck the frame it is drawn under.
+//
+// The closure is called from a goroutine per refresh and the loop keeps no
+// pending guard, so a scan that outlives the interval overlaps the next one. The
+// last notice is the only state here, and the lock is what makes it one: a tick
+// that repeats a failure must not print it again, and two ticks must not race on
+// the memory that decides.
 func fleetRoots(ctx context.Context, backend string, errOut io.Writer) func() []string {
+	var mu sync.Mutex
 	var last string
 	return func() []string {
 		roots, err := readRoots(ctx, backend)
-		if err != nil {
-			if text := "dungeon: cannot read the session's repos: " + err.Error(); text != last {
-				last = text
-				fmt.Fprintln(errOut, text)
-			}
-			return []string{}
+		if err == nil {
+			mu.Lock()
+			last = ""
+			mu.Unlock()
+			return roots
 		}
-		last = ""
-		return roots
+		text := "dungeon: cannot read the session's repos: " + err.Error()
+		mu.Lock()
+		fresh := text != last
+		last = text
+		mu.Unlock()
+		if fresh {
+			fmt.Fprintln(errOut, text)
+		}
+		return []string{}
 	}
 }
 

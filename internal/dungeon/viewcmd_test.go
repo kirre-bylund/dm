@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"dm/internal/fleet"
@@ -231,5 +232,35 @@ func TestFleetRootsAnswersEmptyNotNilOnFailure(t *testing.T) {
 	}
 	if len(roots) != 0 {
 		t.Fatalf("roots %v, want none", roots)
+	}
+}
+
+// The live loop reads the roots from a goroutine per refresh and keeps no
+// pending guard, so a scan that outlives the interval overlaps the next one. The
+// closure dedupes its notice, and that memory must be guarded: eight overlapping
+// failing reads, under -race, is the shape the loop makes.
+func TestFleetRootsIsSafeToCallFromEveryRefreshTick(t *testing.T) {
+	newPeer(t, "").on("list", nil, "no session")
+	roots := fleetRoots(t.Context(), "", io.Discard)
+
+	const ticks = 8
+	answers := make([][]string, ticks)
+	var wg sync.WaitGroup
+	for i := range answers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			answers[i] = roots()
+		}(i)
+	}
+	wg.Wait()
+
+	for i, got := range answers {
+		if got == nil {
+			t.Fatalf("tick %d answered nil, want an empty slice", i)
+		}
+		if len(got) != 0 {
+			t.Fatalf("tick %d answered %v, want no roots", i, got)
+		}
 	}
 }
