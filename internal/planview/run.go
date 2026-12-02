@@ -103,6 +103,12 @@ type FleetOptionsVM struct {
 	AsJSON   bool
 	Width    int
 	Height   int
+	// Roots is every repo the aggregate spans, read once per refresh so a repo
+	// that starts a plan after the view opens appears without a restart. Nil is
+	// the model's default: the working directory's nearest .dungeon.
+	Roots func() []string
+	// RunningOnly drops every encounter with no unit in play.
+	RunningOnly bool
 	// Session is the fleet and the focus, handed in by the router.
 	Session Session
 	Out     io.Writer
@@ -111,7 +117,12 @@ type FleetOptionsVM struct {
 
 // RunFleet draws every encounter in one pane.
 func RunFleet(ctx context.Context, o FleetOptionsVM) int {
-	m := newFleetViewModel(o.Interval, o.Backend)
+	m := newFleetViewModel(fleetViewSpec{
+		Interval: o.Interval,
+		Backend:  o.Backend,
+		Roots:    o.Roots,
+		Running:  o.RunningOnly,
+	})
 	m.session = o.Session
 	m.width, m.height = o.Width, o.Height
 	if !o.Once && !o.AsJSON && IsTerminal(o.Out) {
@@ -121,7 +132,11 @@ func RunFleet(ctx context.Context, o FleetOptionsVM) int {
 		// take the synchronous path below.
 		return runLive(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &fleetLive{m: m})
 	}
-	model := plan.BuildFleetModel(ctx, plan.FleetOptions{Cache: m.cache})
+	model := plan.BuildFleetModel(ctx, plan.FleetOptions{
+		Roots:       callRoots(m.roots),
+		RunningOnly: m.running,
+		Cache:       m.cache,
+	})
 	if o.AsJSON {
 		enc := json.NewEncoder(o.Out)
 		enc.SetIndent("", "  ")

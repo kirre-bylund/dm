@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -59,7 +60,7 @@ func fleetViewFixture(t *testing.T) (plan.FleetModel, fleetViewModel, plan.Fleet
 			Hunk:      plan.FleetSource{Available: true},
 		},
 	}
-	m := newFleetViewModel(time.Second, "")
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second})
 	m.width, m.height = 140, 40
 	m.model = model
 	m.rebuildOrder(fleetRowKey(model.Rows[0]))
@@ -173,7 +174,7 @@ func TestFleetViewNamesTheSourceThatFailed(t *testing.T) {
 			Hunk:      plan.FleetSource{Available: true},
 		},
 	}
-	m := newFleetViewModel(time.Second, "")
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second})
 	m.width, m.height = 140, 40
 	m.model, m.modelAt = model, now.Add(-3*time.Minute)
 	out := m.View()
@@ -222,7 +223,7 @@ func TestFleetViewNamesAMissingStateFile(t *testing.T) {
 		Rows:       []plan.FleetRow{{Encounter: "alpha", ID: "A", Status: "planned"}},
 		Sources:    plan.FleetSources{Worktrunk: plan.FleetSource{Available: true}, Hunk: plan.FleetSource{Available: true}},
 	}
-	m := newFleetViewModel(time.Second, "")
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second})
 	m.width, m.height = 120, 30
 	m.model = model
 	out := m.View()
@@ -344,7 +345,7 @@ func TestFleetViewNamesABrokenPlanUnderBlocked(t *testing.T) {
 		}},
 		Rows: []plan.FleetRow{},
 	}
-	m := newFleetViewModel(time.Second, "")
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second})
 	m.width, m.height = 120, 24
 	m.model = model
 	m.rebuildOrder("")
@@ -378,7 +379,7 @@ func TestFleetViewLeadsWithWorkingAndFoldsFailures(t *testing.T) {
 		},
 		Sources: plan.FleetSources{Worktrunk: plan.FleetSource{Available: true}, Hunk: plan.FleetSource{Available: true}},
 	}
-	m := newFleetViewModel(time.Second, "")
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second})
 	m.width, m.height = 140, 40
 	m.model = model
 	m.rebuildOrder(fleetFirstKey(model, m.expanded))
@@ -440,7 +441,7 @@ func TestFleetSectionLeadsWithTheUnitThatMovedLast(t *testing.T) {
 		},
 		Sources: plan.FleetSources{Worktrunk: plan.FleetSource{Available: true}, Hunk: plan.FleetSource{Available: true}},
 	}
-	m := newFleetViewModel(time.Second, "")
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second})
 	m.width, m.height = 140, 40
 	m.model = model
 	out := m.View()
@@ -526,7 +527,7 @@ func fleetPlanColourFixture(t *testing.T) fleetViewModel {
 		},
 		Sources: plan.FleetSources{Worktrunk: plan.FleetSource{Available: true}, Hunk: plan.FleetSource{Available: true}},
 	}
-	m := newFleetViewModel(time.Second, "no-such-mux")
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second, Backend: "no-such-mux"})
 	m.width, m.height = 100, 36
 	m.model = model
 	// The cursor lands on the unit the fleet was on, so A stays unselected in
@@ -665,7 +666,7 @@ units:
 		return nil, fmt.Errorf("no %s here", name)
 	}
 
-	m := newFleetViewModel(time.Second, "")
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second})
 	m.run = run
 	out := &sink{}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -700,5 +701,196 @@ units:
 	}
 	if !strings.Contains(second, "model") {
 		t.Fatalf("the second frame does not carry the scanned fleet:\n%s", second)
+	}
+}
+
+// fleetWriteEncounter puts one readable plan under root/.dungeon/<name>. It
+// names no repo, so it also covers a plan whose repo the aggregate cannot know.
+func fleetWriteEncounter(t *testing.T, root, name string) string {
+	t.Helper()
+	dir := filepath.Join(root, ".dungeon", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := fmt.Sprintf("encounter: %s\nminions:\n  - {id: w1, role: worker, worktree: wt1}\nunits:\n  - {id: A, minion: w1, paths: [a/**], goal: do it}\n", name)
+	path := filepath.Join(dir, "plan.yaml")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A model that spans two repos paints the repo column between the status and the
+// unit, and the header names the repo count. The label is the plan's project
+// when it set one, else the repo directory's name.
+func TestFleetViewPaintsTheRepoColumnAcrossRepos(t *testing.T) {
+	now := time.Now()
+	model := plan.FleetModel{
+		Encounters: []plan.FleetEncounter{
+			{Name: "alpha", Path: "/repos/dm/.dungeon/alpha/plan.yaml", Repo: "/repos/dm", LastTouch: now},
+			{Name: "beta", Path: "/repos/web/.dungeon/beta/plan.yaml", Repo: "/repos/web", Project: "web-ui", LastTouch: now},
+		},
+		Rows: []plan.FleetRow{
+			{Encounter: "alpha", Repo: "/repos/dm", ID: "A", Minion: "w1", Role: "worker", Status: "working", Pane: "%1", LastTouch: now},
+			{Encounter: "beta", Repo: "/repos/web", ID: "B", Minion: "w2", Role: "worker", Status: "working", Pane: "%2", LastTouch: now},
+		},
+		Summary: plan.FleetSummary{Plans: 2, Repos: 2, Units: 2, Working: 2},
+		Sources: plan.FleetSources{
+			Worktrunk: plan.FleetSource{Available: true},
+			Hunk:      plan.FleetSource{Available: true},
+		},
+	}
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second})
+	m.width, m.height = 120, 30
+	m.model = model
+	m.rebuildOrder(fleetRowKey(model.Rows[0]))
+
+	out := stripStyles(m.View())
+	if !strings.Contains(out, "2 encounters · 2 units · 2 repos") {
+		t.Fatalf("the header must name the repo count:\n%s", out)
+	}
+	// The columns after the status are repo, then the unit.
+	cols := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) > 2 && f[0] == "working" {
+			cols[f[2]] = f[1]
+		}
+	}
+	if cols["A"] != "dm" || cols["B"] != "web-ui" {
+		t.Fatalf("repo column %v, want A dm and B web-ui:\n%s", cols, out)
+	}
+}
+
+// fleetOneRepoFrame is the frame fleetViewFixture draws at 100x20 on main at
+// f043a47, before the repo column existed. The single-repo frame must stay the
+// one it was, so this golden is the guard.
+const fleetOneRepoFrame = `dungeon fleet                                                                 2 encounters · 5 units
+  1 working  1 blocked  1 ready  2 settled
+sources  not read yet
+state  no state.json for alpha, beta: those units read as planned
+────────────────────────────────────────────────────────────────────────────────────────────────────
+WORKING 1
+working  B      w2 worker    %2    fleet/w2  -       3h ago  status working
+
+BLOCKED 1
+blocked  A      w1 worker    %1    fleet/w1  +7/-3   3h ago  report 2h ago
+
+READY 1
+planned  C      r1 reviewer  ?     fleet/r1  -       3h ago  status planned
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+PREVIEW lane %1
+preview line one
+preview line two
+────────────────────────────────────────────────────────────────────────────────────────────────────
+j/k move · enter plan · d detail · space actions · q quit`
+
+// fleetTrimRight drops the padding each row carries to the frame edge, so a
+// golden compares the frame's text without carrying a column of spaces.
+func fleetTrimRight(frame string) string {
+	lines := strings.Split(frame, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// A single repo paints no column and no repo count: the frame is the one main at
+// f043a47 drew, byte for byte, and naming the one repo on the model does not
+// change it. The count is what opens the column, not the field being set.
+func TestFleetOneRepoFrameIsUnchanged(t *testing.T) {
+	model, m, _ := fleetViewFixture(t)
+	m.width, m.height = 100, 20
+
+	got := stripStyles(m.View())
+	for i, line := range strings.Split(got, "\n") {
+		if n := displayWidth(line); n != 100 {
+			t.Fatalf("row %d ends at %d cells, want 100: %q", i, n, line)
+		}
+	}
+	if want := fleetTrimRight(fleetOneRepoFrame); fleetTrimRight(got) != want {
+		t.Fatalf("the one-repo frame changed:\ngot:\n%s\nwant:\n%s", fleetTrimRight(got), want)
+	}
+	if strings.Contains(got, " repos") {
+		t.Fatalf("a single repo must not name a repo count:\n%s", got)
+	}
+
+	for i := range model.Encounters {
+		model.Encounters[i].Repo = "/repos/dm"
+	}
+	for i := range model.Rows {
+		model.Rows[i].Repo = "/repos/dm"
+	}
+	model.Summary = plan.FleetSummary{Plans: 2, Repos: 1, Units: 5}
+	m.model = model
+	if again := stripStyles(m.View()); fleetTrimRight(again) != fleetTrimRight(fleetOneRepoFrame) {
+		t.Fatalf("one named repo must draw the same frame:\n%s", again)
+	}
+}
+
+// A nil roots function is the model's default, the cwd's nearest .dungeon. A
+// roots function is read once per refresh, so a repo that starts a plan while
+// the view is open appears without a restart, and it replaces the cwd.
+func TestFleetViewReadsTheCwdWithNoRoots(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	fleetWriteEncounter(t, cwd, "alpha")
+	other := t.TempDir()
+	fleetWriteEncounter(t, other, "beta")
+
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second})
+	m.width, m.height = 120, 30
+	m.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		return nil, exec.ErrNotFound
+	}
+	m = fleetRun(t, m, []fleetCmd{m.refresh()})
+	if len(m.model.Encounters) != 1 || m.model.Encounters[0].Name != "alpha" {
+		t.Fatalf("a nil roots function must read the cwd: %+v", m.model.Encounters)
+	}
+	if !strings.Contains(stripStyles(m.View()), "alpha") {
+		t.Fatalf("the cwd's plan must reach the frame:\n%s", stripStyles(m.View()))
+	}
+
+	calls := 0
+	m.roots = func() []string { calls++; return []string{other} }
+	m = fleetRun(t, m, []fleetCmd{m.refresh()})
+	m = fleetRun(t, m, []fleetCmd{m.refresh()})
+	if calls != 2 {
+		t.Fatalf("the roots function ran %d times, want once per refresh", calls)
+	}
+	if len(m.model.Encounters) != 1 || m.model.Encounters[0].Name != "beta" {
+		t.Fatalf("the roots function must replace the cwd: %+v", m.model.Encounters)
+	}
+}
+
+// The view hands its filter to the model on every scan: a plan with no unit in
+// play is dropped when the view runs in running-only mode.
+func TestFleetViewPassesTheRunningFilterToTheModel(t *testing.T) {
+	root := t.TempDir()
+	fleetWriteEncounter(t, root, "alpha")
+	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		return nil, exec.ErrNotFound
+	}
+
+	running := newFleetViewModel(fleetViewSpec{
+		Interval: time.Second,
+		Roots:    func() []string { return []string{root} },
+		Running:  true,
+	})
+	running.run = run
+	running = fleetRun(t, running, []fleetCmd{running.refresh()})
+	if len(running.model.Encounters) != 0 {
+		t.Fatalf("a plan with no state reads as planned, so the filter drops it: %+v", running.model.Encounters)
+	}
+
+	all := newFleetViewModel(fleetViewSpec{
+		Interval: time.Second,
+		Roots:    func() []string { return []string{root} },
+	})
+	all.run = run
+	all = fleetRun(t, all, []fleetCmd{all.refresh()})
+	if len(all.model.Encounters) != 1 {
+		t.Fatalf("without the filter the plan loads: %+v", all.model.Encounters)
 	}
 }

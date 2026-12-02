@@ -18,14 +18,31 @@ import (
 type FleetModel struct {
 	Encounters []FleetEncounter `json:"encounters"`
 	Rows       []FleetRow       `json:"rows"`
+	Summary    FleetSummary     `json:"summary"`
 	Sources    FleetSources     `json:"sources"`
 }
 
-// FleetEncounter is one encounter the fleet looked at. Err carries a plan or
+// FleetSummary is what the kept encounters hold once the filter has run. It is
+// counted from the rows, so a figure here and the list below cannot disagree.
+type FleetSummary struct {
+	Plans   int `json:"plans"`
+	Repos   int `json:"repos"`
+	Units   int `json:"units"`
+	Working int `json:"working"`
+	Blocked int `json:"blocked"`
+	Ready   int `json:"ready"`
+	Failed  int `json:"failed"`
+	Settled int `json:"settled"`
+}
+
+// FleetEncounter is one encounter the fleet looked at. Repo and Project are the
+// loaded plan's fields, never a guess from the path. Err carries a plan or
 // state that could not be read, so the view can name it instead of dropping it.
 type FleetEncounter struct {
 	Name      string    `json:"name"`
 	Path      string    `json:"path"`
+	Repo      string    `json:"repo,omitempty"`
+	Project   string    `json:"project,omitempty"`
 	LastTouch time.Time `json:"last_touch"`
 	Err       string    `json:"err,omitempty"`
 }
@@ -36,6 +53,7 @@ type FleetEncounter struct {
 // itself last moved, which orders two units inside one plan.
 type FleetRow struct {
 	Encounter  string       `json:"encounter"`
+	Repo       string       `json:"repo,omitempty"`
 	ID         string       `json:"id"`
 	Minion     string       `json:"minion"`
 	Role       string       `json:"role"`
@@ -96,10 +114,17 @@ type FleetSource struct {
 // fake runner, so a missing tool is an unavailable source, never a failure.
 type CommandRunner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
+// FleetOptions is what a caller can change about a scan. Roots nil reads the
+// nearest .dungeon from the working directory, as it always has. Roots non-nil
+// reads <root>/.dungeon for each root, and an empty slice reads nothing: a
+// caller whose roots read failed shows no plans rather than the cwd's.
+// RunningOnly drops every encounter with no unit in play.
 type FleetOptions struct {
-	Run   CommandRunner
-	Cache *FleetCache
-	Now   func() time.Time
+	Roots       []string
+	RunningOnly bool
+	Run         CommandRunner
+	Cache       *FleetCache
+	Now         func() time.Time
 }
 
 // The worktrunk call is the expensive one. A few seconds keeps a refresh tick
@@ -145,9 +170,11 @@ func (c *FleetCache) store(repo string, entry fleetWTCacheEntry) {
 	c.wt[repo] = entry
 }
 
-// BuildFleetModel reads every encounter discoverPlans finds and returns one
+// BuildFleetModel reads every encounter the options name and returns one
 // snapshot. An unreadable encounter is named in Encounters and contributes no
-// rows; the rest still load.
+// rows; the rest still load. A lane worktree carries the tracked plan.yaml, so
+// the same encounter is discovered under the main checkout and under every
+// lane: the plan's repo and the encounter name make it one.
 func BuildFleetModel(ctx context.Context, opts FleetOptions) FleetModel {
 	now := opts.Now
 	if now == nil {
@@ -162,54 +189,84 @@ func BuildFleetModel(ctx context.Context, opts FleetOptions) FleetModel {
 		Encounters: []FleetEncounter{},
 		Rows:       []FleetRow{},
 	}
-	type loaded struct {
-		name  string
-		path  string
-		plan  Plan
-		state State
-		touch time.Time
-	}
-	var encounters []loaded
-	repos := map[string]bool{}
+	var candidates []fleetCandidate
+	seen := map[string]int{}
 
-	for _, e := range DiscoverPlans() {
-		row := FleetEncounter{
+	for _, e := range fleetDiscover(opts.Roots) {
+		c := fleetCandidate{row: FleetEncounter{
 			Name:      e.Name,
 			Path:      e.Path,
 			LastTouch: lastTouched(e.Path),
+		}}
+		switch {
+		case e.Err != nil:
+			c.row.Err = e.Err.Error()
+		default:
+			plan, findings, err := LoadPlan(e.Path)
+			switch {
+			case err != nil:
+				c.row.Err = err.Error()
+			case len(findings) > 0:
+				c.row.Err = findings[0].String()
+			default:
+				statePath := StatePath(e.Path)
+				state, err := LoadState(statePath)
+				if err != nil {
+					c.row.Err = err.Error()
+					break
+				}
+				c.row.Repo, c.row.Project = plan.Repo, plan.Project
+				name := plan.Encounter
+				if name == "" {
+					name = e.Name
+				}
+				_, statErr := os.Stat(statePath)
+				c.load = &fleetLoad{name: name, plan: plan, state: state, hasState: statErr == nil}
+			}
 		}
-		if e.Err != nil {
-			row.Err = e.Err.Error()
-			model.Encounters = append(model.Encounters, row)
+		if c.load == nil {
+			candidates = append(candidates, c)
 			continue
 		}
-		plan, findings, err := LoadPlan(e.Path)
-		if err != nil {
-			row.Err = err.Error()
-			model.Encounters = append(model.Encounters, row)
+		key := fleetDedupeKey(c.load.plan.Repo, c.load.name, c.row.Path)
+		if i, ok := seen[key]; ok {
+			if c.outranks(candidates[i]) {
+				candidates[i] = c
+			}
 			continue
 		}
-		if len(findings) > 0 {
-			row.Err = findings[0].String()
-			model.Encounters = append(model.Encounters, row)
+		seen[key] = len(candidates)
+		candidates = append(candidates, c)
+	}
+
+	// Newest touch first, so the picker opens on the encounter last worked,
+	// whichever root it came from.
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if !candidates[i].row.LastTouch.Equal(candidates[j].row.LastTouch) {
+			return candidates[i].row.LastTouch.After(candidates[j].row.LastTouch)
+		}
+		return candidates[i].row.Path < candidates[j].row.Path
+	})
+
+	repos := map[string]bool{}
+	var encounters []fleetCandidate
+	for _, c := range candidates {
+		if c.load != nil && opts.RunningOnly && !fleetInPlay(c.load.plan, c.load.state) {
 			continue
 		}
-		state, err := LoadState(StatePath(e.Path))
-		if err != nil {
-			row.Err = err.Error()
-			model.Encounters = append(model.Encounters, row)
+		model.Encounters = append(model.Encounters, c.row)
+		if c.load == nil {
 			continue
 		}
-		model.Encounters = append(model.Encounters, row)
-		name := plan.Encounter
-		if name == "" {
-			name = e.Name
-		}
-		encounters = append(encounters, loaded{name: name, path: e.Path, plan: plan, state: state, touch: row.LastTouch})
-		if plan.Repo != "" {
-			repos[plan.Repo] = true
+		encounters = append(encounters, c)
+		if c.load.plan.Repo != "" {
+			repos[c.load.plan.Repo] = true
 		}
 	}
+	// A plan is an encounter whose plan and state loaded. A broken one is named
+	// above the list, not counted as a plan.
+	model.Summary.Plans = len(encounters)
+	model.Summary.Repos = len(repos)
 
 	repoList := make([]string, 0, len(repos))
 	for repo := range repos {
@@ -228,24 +285,25 @@ func BuildFleetModel(ctx context.Context, opts FleetOptions) FleetModel {
 
 	for _, enc := range encounters {
 		roleOf := map[string]string{}
-		for _, m := range enc.plan.Minions {
+		for _, m := range enc.load.plan.Minions {
 			roleOf[m.ID] = m.Role
 		}
-		for _, u := range enc.plan.Units {
-			ms := enc.state.Minions[u.Minion]
+		for _, u := range enc.load.plan.Units {
+			ms := enc.load.state.Minions[u.Minion]
 			row := FleetRow{
-				Encounter: enc.name,
+				Encounter: enc.load.name,
+				Repo:      enc.load.plan.Repo,
 				ID:        u.ID,
 				Minion:    u.Minion,
 				Role:      roleOf[u.Minion],
-				Status:    enc.state.UnitStatus(u.ID),
+				Status:    enc.load.state.UnitStatus(u.ID),
 				Pane:      ms.Pane,
 				Worktree:  ms.Worktree,
 				Branch:    ms.Branch,
 				Ahead:     ms.Ahead,
 				Dirty:     ms.Dirty,
 				Accept:    u.Accept,
-				LastTouch: enc.touch,
+				LastTouch: enc.row.LastTouch,
 			}
 			if row.Worktree != "" {
 				if fact, ok := facts[fleetPath(row.Worktree)]; ok {
@@ -255,16 +313,111 @@ func BuildFleetModel(ctx context.Context, opts FleetOptions) FleetModel {
 					row.Review = &FleetReview{Session: session}
 				}
 			}
-			report := filepath.Join(filepath.Dir(enc.path), "reports", u.ID+".md")
+			report := filepath.Join(filepath.Dir(enc.row.Path), "reports", u.ID+".md")
 			if info, err := os.Stat(report); err == nil {
 				at := info.ModTime()
 				row.LastReport = &at
 			}
-			row.UnitTouch = fleetUnitTouch(enc.state, u.ID, row.LastReport)
+			row.UnitTouch = fleetUnitTouch(enc.load.state, u.ID, row.LastReport)
 			model.Rows = append(model.Rows, row)
+			model.Summary.count(row.Status)
 		}
 	}
 	return model
+}
+
+// fleetCandidate is one discovered encounter. load is nil when the plan or its
+// state could not be read, and row then carries the error instead.
+type fleetCandidate struct {
+	row  FleetEncounter
+	load *fleetLoad
+}
+
+type fleetLoad struct {
+	name     string
+	plan     Plan
+	state    State
+	hasState bool
+}
+
+// outranks reports whether a is the copy of an encounter to keep when two roots
+// hold the same one. A lane worktree carries the tracked plan.yaml and no state
+// file, so the checkout that has a state is the one with the run, however fresh
+// the lane's checkout is. Between two that both have one, the fresher touch
+// wins, and the path breaks a tie so the answer does not depend on root order.
+func (a fleetCandidate) outranks(b fleetCandidate) bool {
+	if a.load.hasState != b.load.hasState {
+		return a.load.hasState
+	}
+	if !a.row.LastTouch.Equal(b.row.LastTouch) {
+		return a.row.LastTouch.After(b.row.LastTouch)
+	}
+	return a.row.Path < b.row.Path
+}
+
+// fleetDiscover is every encounter the options name: the cwd's nearest .dungeon
+// when Roots is nil, and each root's otherwise. An empty Roots reads nothing,
+// which is what a caller wants when its roots read failed.
+func fleetDiscover(roots []string) []Encounter {
+	if roots == nil {
+		return DiscoverPlans()
+	}
+	var out []Encounter
+	for _, root := range roots {
+		out = append(out, discoverPlansFrom(filepath.Join(root, ".dungeon"))...)
+	}
+	return out
+}
+
+// fleetDedupeKey is what makes two discoveries one encounter: the plan's repo
+// field plus the encounter name. A plan that names no repo falls back to its own
+// path, so two repo-less plans never fold into one.
+func fleetDedupeKey(repo, name, path string) string {
+	if repo == "" {
+		return "\x00" + path
+	}
+	return repo + "\x00" + name
+}
+
+// fleetLiveStatuses keep an encounter in play: a lane running, a unit blocked,
+// or work ready or failed for the operator to judge. Everything else is
+// history.
+var fleetLiveStatuses = map[string]bool{
+	"working": true,
+	"blocked": true,
+	"ready":   true,
+	"failed":  true,
+}
+
+// fleetInPlay reports whether any unit of the plan is still in play. A plan with
+// no state file reads every unit as planned, so it is not in play.
+func fleetInPlay(p Plan, st State) bool {
+	for _, u := range p.Units {
+		if fleetLiveStatuses[st.UnitStatus(u.ID)] {
+			return true
+		}
+	}
+	return false
+}
+
+// count folds one row into the summary the way the view paints it. Working,
+// blocked and failed are named, done and canceled are settled, and every other
+// status, planned, waiting, unproven or rejected, is the ready band. Every row
+// lands in exactly one band, so the bands sum to Units.
+func (s *FleetSummary) count(status string) {
+	s.Units++
+	switch status {
+	case "working":
+		s.Working++
+	case "blocked":
+		s.Blocked++
+	case "failed":
+		s.Failed++
+	case "done", "canceled":
+		s.Settled++
+	default:
+		s.Ready++
+	}
 }
 
 // fleetUnitTouch is when this unit itself last moved: the timestamp its state

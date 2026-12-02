@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -113,6 +114,37 @@ func (d Client) Agents(ctx context.Context) (map[string]plan.Agent, error) {
 		agents[p.Name] = plan.Agent{Name: p.Name, Pane: p.ID, Status: ParseState(p.Status)}
 	}
 	return agents, nil
+}
+
+// Roots is every repository the session's panes work in: one entry per root, in
+// path order. It reads the whole session, not only the panes that carry an agent
+// name, because the parent pane is the one in the main checkout.
+//
+// A root is the repository's toplevel for the pane's working directory, so a
+// pane in a lane worktree reports that worktree. The model folds the encounters
+// behind them: a lane worktree carries the tracked plan and is not a second plan.
+//
+// The read is the snapshot's, not list-panes': the pane list carries no root, and
+// the snapshot is the answer the rail reads the same fact from. An empty session
+// answers an empty, non-nil list, which a caller reads as no plans.
+func (d Client) Roots(ctx context.Context) ([]string, error) {
+	var payload struct {
+		Snapshot wire.Snapshot `json:"snapshot"`
+	}
+	if err := d.call(ctx, wire.Msg{Action: "list"}, &payload); err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	roots := make([]string, 0, len(payload.Snapshot.All))
+	for _, p := range payload.Snapshot.All {
+		if p.Root == "" || seen[p.Root] {
+			continue
+		}
+		seen[p.Root] = true
+		roots = append(roots, p.Root)
+	}
+	sort.Strings(roots)
+	return roots, nil
 }
 
 // ParseState maps dm's OSC 7501 states onto the boundary. error and the

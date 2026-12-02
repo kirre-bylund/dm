@@ -193,12 +193,16 @@ func usage(w io.Writer) {
       Piped output and --once print one frame instead. With more than one
       encounter under .dungeon and no --plan, view opens a picker.
 
-  dm plan fleet  [--once] [--json] [--interval 2s]
+  dm plan fleet  [--once] [--json] [--interval 2s] [--all]
       Every encounter in one pane, with the selected lane's live output. Work
       in progress leads, then BLOCKED, READY, and the folded FAILED and
       SETTLED runs. Inside a section the unit that moved last leads. j/k move,
       enter detail, space actions, q quits, esc backs out. Piped output and
       --once print one frame instead.
+      --all gathers every plan in the session, across repos. It reads the
+      repository of every pane, folds a lane worktree into the plan it copies,
+      and hides a plan with no unit working, blocked, ready or failed. A read
+      that fails shows no plans, never the cwd's.
 
   dm plan rail
       rail is retired; dm owns the agent rail.

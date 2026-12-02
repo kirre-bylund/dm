@@ -124,6 +124,12 @@ type fleetViewModel struct {
 	session  Session
 	cache    *plan.FleetCache
 	run      plan.CommandRunner
+	// roots is every repo the aggregate spans, called once per refresh so a repo
+	// that starts a plan after the view opens appears without a restart. Nil
+	// reads the working directory's nearest .dungeon.
+	roots func() []string
+	// running drops every encounter with no unit in play.
+	running bool
 
 	model  plan.FleetModel
 	err    error
@@ -160,15 +166,37 @@ type fleetViewModel struct {
 	height int
 }
 
-func newFleetViewModel(interval time.Duration, backend string) fleetViewModel {
+// fleetViewSpec is how the fleet view is opened: its tick, its backend, and the
+// roots and filter the aggregate reads. A nil Roots is the model's default.
+type fleetViewSpec struct {
+	Interval time.Duration
+	Backend  string
+	Roots    func() []string
+	Running  bool
+}
+
+func newFleetViewModel(spec fleetViewSpec) fleetViewModel {
 	return fleetViewModel{
-		interval: interval,
-		backend:  backend,
+		interval: spec.Interval,
+		backend:  spec.Backend,
+		roots:    spec.Roots,
+		running:  spec.Running,
 		cache:    &plan.FleetCache{},
 		expanded: map[string]bool{},
 		width:    120,
 		height:   30,
 	}
+}
+
+// callRoots calls a roots function, nil-safe: a nil one is the model's own
+// default, the working directory's nearest .dungeon. A roots read that fails is
+// the caller's to answer with an empty, non-nil slice, which the model reads as
+// no plans.
+func callRoots(roots func() []string) []string {
+	if roots == nil {
+		return nil
+	}
+	return roots()
 }
 
 // refresh builds the snapshot read. The loop runs it off the key path and hands
@@ -177,10 +205,18 @@ func (m fleetViewModel) refresh() fleetCmd {
 	backend, keep := m.backend, m.selectedKey()
 	expanded := m.expanded
 	cache, run := m.cache, m.run
+	roots, running := m.roots, m.running
 	return fleetCmd{read: func() fleetEvent {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		model := plan.BuildFleetModel(ctx, plan.FleetOptions{Run: run, Cache: cache})
+		// The roots are read per scan, not at open: a repo that starts a plan
+		// while the view is up appears on the next tick.
+		model := plan.BuildFleetModel(ctx, plan.FleetOptions{
+			Roots:       callRoots(roots),
+			RunningOnly: running,
+			Run:         run,
+			Cache:       cache,
+		})
 		at := time.Now()
 		if keep == "" {
 			keep = fleetFirstKey(model, expanded)
@@ -998,6 +1034,15 @@ func fleetItemChanged(it fleetItem) string {
 	return fleetChanged(it.row)
 }
 
+// A folded summary and a broken plan are one encounter each, so neither draws
+// the repo of a unit it does not have.
+func fleetItemRepo(model plan.FleetModel, it fleetItem) string {
+	if it.summary || it.broken {
+		return ""
+	}
+	return fleetRepoLabel(model, it.row)
+}
+
 // fleetAheadDirty is written once, at spawn, and never refreshed. A row with no
 // worktree recorded neither, so it knows neither.
 func fleetAheadDirty(row plan.FleetRow) string {
@@ -1308,8 +1353,64 @@ func fleetMaxCells(rows [][]segment.Seg) int {
 
 // --- the table --------------------------------------------------------------
 
+// fleetRepoOf labels one repo: the plan's project when it set one, else the
+// repo directory's name. A plan that names no repo has no label.
+func fleetRepoOf(project, repo string) string {
+	if project != "" {
+		return project
+	}
+	if repo == "" {
+		return ""
+	}
+	return filepath.Base(repo)
+}
+
+// fleetRepoLabel labels the repo one row belongs to. The project lives on the
+// encounter, so the row's own repo picks the encounter: two roots can hold an
+// encounter of the same name in different repos. A row whose encounter is not in
+// the model falls back to its repo alone.
+func fleetRepoLabel(model plan.FleetModel, row plan.FleetRow) string {
+	for _, enc := range model.Encounters {
+		if enc.Name == row.Encounter && enc.Repo == row.Repo {
+			return fleetRepoOf(enc.Project, enc.Repo)
+		}
+	}
+	return fleetRepoOf("", row.Repo)
+}
+
+// fleetRepoLabels is every repo the model spans. It is derived from the
+// encounters, so the header count and the column agree, and a broken encounter,
+// which names no repo, adds nothing.
+func fleetRepoLabels(model plan.FleetModel) map[string]bool {
+	labels := map[string]bool{}
+	for _, enc := range model.Encounters {
+		if label := fleetRepoOf(enc.Project, enc.Repo); label != "" {
+			labels[label] = true
+		}
+	}
+	return labels
+}
+
+// multiRepo reports whether the model spans more than one repo. Only then does
+// the frame paint the repo column and the repo count: a single repo, which is
+// every fleet before --all, draws the frame it always did.
+func (m fleetViewModel) multiRepo() bool {
+	return len(fleetRepoLabels(m.model)) > 1
+}
+
+// fleetCountsLine is the header's right side: how much the view holds, and the
+// repo count once the aggregate spans more than one.
+func fleetCountsLine(model plan.FleetModel) string {
+	line := fmt.Sprintf("%d encounters · %d units", len(model.Encounters), len(model.Rows))
+	if n := len(fleetRepoLabels(model)); n > 1 {
+		line += fmt.Sprintf(" · %d repos", n)
+	}
+	return line
+}
+
 type fleetMetrics struct {
 	status  int
+	repo    int
 	id      int
 	lane    int
 	pane    int
@@ -1323,8 +1424,15 @@ type fleetMetrics struct {
 // floor that keeps a column from vanishing when no row fills it.
 func (m fleetViewModel) metrics(items []fleetItem) fleetMetrics {
 	mt := fleetMetrics{status: 6, id: 4, lane: 4, pane: 4, branch: 4, changed: 6, age: 4}
+	multi := m.multiRepo()
+	if multi {
+		mt.repo = 4
+	}
 	for _, it := range items {
 		mt.status = max(mt.status, cells.Cells(it.status))
+		if multi {
+			mt.repo = max(mt.repo, cells.Cells(fleetItemRepo(m.model, it)))
+		}
 		mt.id = max(mt.id, cells.Cells(it.label))
 		mt.lane = max(mt.lane, cells.Cells(fleetItemLane(it)))
 		mt.pane = max(mt.pane, cells.Cells(fleetItemPane(it)))
@@ -1332,6 +1440,7 @@ func (m fleetViewModel) metrics(items []fleetItem) fleetMetrics {
 		mt.changed = max(mt.changed, cells.Cells(fleetItemChanged(it)))
 		mt.age = max(mt.age, cells.Cells(fleetAge(it.lastTouch)))
 	}
+	mt.repo = min(mt.repo, 16)
 	mt.id = min(mt.id, 28)
 	mt.lane = min(mt.lane, 20)
 	mt.pane = min(mt.pane, 8)
@@ -1346,6 +1455,7 @@ func (m fleetViewModel) metrics(items []fleetItem) fleetMetrics {
 // where the old frame clamp cut it, without one.
 func (m fleetViewModel) rowLine(it fleetItem, mt fleetMetrics, width int, selected bool) []segment.Seg {
 	status := cells.Pad(cells.Elide(it.status, mt.status), mt.status)
+	repo := cells.Pad(cells.Elide(fleetItemRepo(m.model, it), mt.repo), mt.repo)
 	id := cells.Pad(cells.Elide(it.label, mt.id), mt.id)
 	lane := cells.Pad(cells.Elide(fleetItemLane(it), mt.lane), mt.lane)
 	pane := cells.Pad(cells.Elide(fleetItemPane(it), mt.pane), mt.pane)
@@ -1353,7 +1463,14 @@ func (m fleetViewModel) rowLine(it fleetItem, mt fleetMetrics, width int, select
 	changed := cells.Pad(cells.Elide(fleetItemChanged(it), mt.changed), mt.changed)
 	when := cells.Pad(cells.Elide(fleetAge(it.lastTouch), mt.age), mt.age)
 	did := fleetItemDid(it)
-	plain := strings.Join([]string{status, id, lane, pane, branch, changed, when, did}, "  ")
+	cellsIn := []string{status}
+	// The repo column sits where an encounter column would, ahead of the unit:
+	// the encounter is already the section's own grouping.
+	if mt.repo > 0 {
+		cellsIn = append(cellsIn, repo)
+	}
+	cellsIn = append(cellsIn, id, lane, pane, branch, changed, when, did)
+	plain := strings.Join(cellsIn, "  ")
 	plain = cells.Elide(plain, max(1, width))
 	if selected {
 		// The cursor covers the whole row, so the ground reaches the frame edge.
@@ -1363,11 +1480,14 @@ func (m fleetViewModel) rowLine(it fleetItem, mt fleetMetrics, width int, select
 	if it.broken {
 		state = "blocked"
 	}
-	runs := []segment.Seg{
-		fleetStatus(state, status), fleetPlain("  "),
-		fleetBold(id), fleetPlain("  "),
-		fleetDim(lane + "  " + pane + "  " + branch + "  " + changed + "  " + when + "  " + did),
+	runs := []segment.Seg{fleetStatus(state, status), fleetPlain("  ")}
+	if mt.repo > 0 {
+		runs = append(runs, fleetDim(repo), fleetPlain("  "))
 	}
+	runs = append(runs,
+		fleetBold(id), fleetPlain("  "),
+		fleetDim(lane+"  "+pane+"  "+branch+"  "+changed+"  "+when+"  "+did),
+	)
 	return segment.ClipSegs(runs, max(1, width))
 }
 
@@ -1603,7 +1723,7 @@ func (m fleetViewModel) planPane(height int) []fleetRow {
 
 func (m fleetViewModel) header() [][]segment.Seg {
 	counts := fleetSectionCounts(m.items())
-	right := fleetDim(fmt.Sprintf("%d encounters · %d units", len(m.model.Encounters), len(m.model.Rows)))
+	right := fleetDim(fleetCountsLine(m.model))
 	var chips []segment.Seg
 	for i, sec := range fleetSectionDefs {
 		if n := counts[i]; n > 0 {

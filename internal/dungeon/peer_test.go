@@ -6,11 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
+	"dm/internal/fleet"
 	"dm/internal/paths"
 	"dm/internal/wire"
 )
@@ -479,4 +481,28 @@ func cwdMissing(cwd string) string {
 		return "missing cwd: " + cwd
 	}
 	return ""
+}
+
+// Roots reads the whole session, not only the named panes: two panes in one
+// checkout and a third in another are two repos, in path order, and a pane
+// outside git contributes nothing.
+func TestRootsDedupesAndSortsTheSessionsRepos(t *testing.T) {
+	p := newPeer(t, "")
+	p.on("list", map[string]any{"snapshot": map[string]any{
+		"all": []map[string]any{
+			{"id": "p1", "root": "/work/beta"},
+			{"id": "p2", "root": "/work/alpha"},
+			{"id": "p3", "root": "/work/beta"},
+			{"id": "p4"},
+		},
+	}}, "")
+
+	roots, err := fleet.New().Roots(t.Context())
+	if err != nil {
+		t.Fatalf("roots: %v", err)
+	}
+	want := []string{"/work/alpha", "/work/beta"}
+	if !slices.Equal(roots, want) {
+		t.Fatalf("roots %v, want %v", roots, want)
+	}
 }

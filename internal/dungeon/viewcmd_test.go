@@ -6,9 +6,12 @@ package dungeon
 
 import (
 	"dm/internal/dispatch"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"dm/internal/fleet"
@@ -124,5 +127,140 @@ func TestFleetViewWithoutEncountersOrBackend(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "no encounters under .dungeon") {
 		t.Fatalf("fleet --once should render a clear empty line, got:\n%s", stdout)
+	}
+}
+
+// fleetRepo writes one encounter under root/.dungeon/<name>, with a working unit
+// so a running-only aggregate keeps it. The plan names root as its repo, so the
+// row carries a repo label a test can look for.
+func fleetRepo(t *testing.T, root, name, unit string) string {
+	t.Helper()
+	dir := filepath.Join(root, ".dungeon", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := fmt.Sprintf("encounter: %s\nrepo: %s\nminions:\n  - {id: w1, role: worker, worktree: wt1}\nunits:\n  - {id: %s, minion: w1, paths: [a/**], goal: do it}\n", name, root, unit)
+	if err := os.WriteFile(filepath.Join(dir, "plan.yaml"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := plan.State{
+		Encounter: name,
+		Units:     map[string]plan.UnitState{unit: {Status: "working", At: "2026-01-01T10:00:00Z"}},
+		Minions:   map[string]plan.MinionState{"w1": {Status: "spawned", At: "2026-01-01T10:00:00Z"}},
+	}
+	if err := plan.SaveState(filepath.Join(dir, "state.json"), st); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// fleetNoTools hides wt and hunk, so the frame is the model's own facts and the
+// test never waits on a program this suite does not own.
+func fleetNoTools(t *testing.T) {
+	t.Helper()
+	t.Setenv("PATH", t.TempDir())
+}
+
+// --all reads the session's repos, not the cwd: two checkouts in the session
+// are two encounters with two repo labels, and the plan in the working directory
+// stays out of the frame.
+func TestFleetAllReadsTheSessionsRepos(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	fleetRepo(t, cwd, "cwd-plan", "cwd-unit")
+	alpha := filepath.Join(t.TempDir(), "repo-alpha")
+	beta := filepath.Join(t.TempDir(), "repo-beta")
+	fleetRepo(t, alpha, "alpha-plan", "alpha-unit")
+	fleetRepo(t, beta, "beta-plan", "beta-unit")
+	fleetNoTools(t)
+
+	p := newPeer(t, "")
+	p.on("list", map[string]any{"snapshot": map[string]any{
+		"all": []map[string]any{
+			{"id": "p1", "root": alpha},
+			{"id": "p2", "root": beta},
+			{"id": "p3", "root": alpha},
+		},
+	}}, "")
+
+	code, stdout, stderr := runCLI("fleet", "--all", "--once", "--width", "140", "--height", "40")
+	if code != 0 {
+		t.Fatalf("fleet --all exit %d, stderr %q", code, stderr)
+	}
+	for _, want := range []string{"alpha-unit", "beta-unit", "repo-alpha", "repo-beta", "2 repos"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("missing %q in:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "cwd-unit") {
+		t.Fatalf("--all must not fall back to the cwd's plan:\n%s", stdout)
+	}
+}
+
+// A roots read that fails shows no plans, not the cwd's, and says why once.
+func TestFleetAllRootsFailureShowsNoPlans(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	fleetRepo(t, cwd, "cwd-plan", "cwd-unit")
+	fleetNoTools(t)
+
+	p := newPeer(t, "")
+	p.on("list", nil, "no session")
+
+	code, stdout, stderr := runCLI("fleet", "--all", "--once", "--width", "120", "--height", "30")
+	if code != 0 {
+		t.Fatalf("fleet --all exit %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stdout, "no encounters under .dungeon") {
+		t.Fatalf("a failed roots read must show no plans:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "cwd-unit") {
+		t.Fatalf("a failed roots read must not fall back to the cwd:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "cannot read the session's repos") {
+		t.Fatalf("stderr %q must name the failure", stderr)
+	}
+}
+
+// A failed roots read answers an empty slice, not nil: nil is the model's
+// default, which reads the cwd, and that is the fallback --all must not make.
+func TestFleetRootsAnswersEmptyNotNilOnFailure(t *testing.T) {
+	newPeer(t, "").on("list", nil, "no session")
+	roots := fleetRoots(t.Context(), "", io.Discard)()
+	if roots == nil {
+		t.Fatal("a failed roots read must be an empty slice, not nil")
+	}
+	if len(roots) != 0 {
+		t.Fatalf("roots %v, want none", roots)
+	}
+}
+
+// The live loop reads the roots from a goroutine per refresh and keeps no
+// pending guard, so a scan that outlives the interval overlaps the next one. The
+// closure dedupes its notice, and that memory must be guarded: eight overlapping
+// failing reads, under -race, is the shape the loop makes.
+func TestFleetRootsIsSafeToCallFromEveryRefreshTick(t *testing.T) {
+	newPeer(t, "").on("list", nil, "no session")
+	roots := fleetRoots(t.Context(), "", io.Discard)
+
+	const ticks = 8
+	answers := make([][]string, ticks)
+	var wg sync.WaitGroup
+	for i := range answers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			answers[i] = roots()
+		}(i)
+	}
+	wg.Wait()
+
+	for i, got := range answers {
+		if got == nil {
+			t.Fatalf("tick %d answered nil, want an empty slice", i)
+		}
+		if len(got) != 0 {
+			t.Fatalf("tick %d answered %v, want no roots", i, got)
+		}
 	}
 }

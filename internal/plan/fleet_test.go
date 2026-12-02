@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -453,5 +455,253 @@ func TestFleetModelReadsTheExpandedLoopUnits(t *testing.T) {
 	}
 	if !live {
 		t.Fatal("a loop with unjudged rounds is live, not settled")
+	}
+}
+
+// fleetSpec is one encounter a test writes. statuses names the units and the
+// status each holds. With state false only the plan is written, which is how a
+// lane worktree's tracked copy looks: the plan is there and the run is not.
+type fleetSpec struct {
+	root      string
+	dir       string
+	encounter string
+	repo      string
+	statuses  map[string]string
+	state     bool
+}
+
+func fleetWrite(t *testing.T, spec fleetSpec) string {
+	t.Helper()
+	enc := filepath.Join(spec.root, ".dungeon", spec.dir)
+	if err := os.MkdirAll(enc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(spec.statuses))
+	for id := range spec.statuses {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var plan strings.Builder
+	fmt.Fprintf(&plan, "encounter: %s\nrepo: %s\nbase: main\nminions:\n  - {id: w1, role: worker, worktree: w1}\nunits:\n", spec.encounter, spec.repo)
+	for _, id := range ids {
+		fmt.Fprintf(&plan, "  - {id: %s, minion: w1, paths: [fleet.go], goal: Do %s.}\n", id, id)
+	}
+	if err := os.WriteFile(filepath.Join(enc, "plan.yaml"), []byte(plan.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !spec.state {
+		return enc
+	}
+	state := State{
+		Encounter: spec.encounter,
+		Units:     map[string]UnitState{},
+		Minions: map[string]MinionState{
+			"w1": {Status: "spawned", At: "2026-01-01T10:00:00Z"},
+		},
+	}
+	for id, status := range spec.statuses {
+		state.Units[id] = UnitState{Status: status, At: "2026-01-01T10:00:00Z"}
+	}
+	if err := SaveState(filepath.Join(enc, "state.json"), state); err != nil {
+		t.Fatal(err)
+	}
+	return enc
+}
+
+func fleetNoSources(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return nil, exec.ErrNotFound
+}
+
+// A lane worktree carries the tracked plan.yaml, so one encounter is discovered
+// under the main checkout and under every lane. It must appear once, and the
+// copy that carries the state is the one to keep.
+func TestFleetModelDedupesAPlanUnderItsLaneWorktree(t *testing.T) {
+	base := t.TempDir()
+	mainRepo := filepath.Join(base, "alpha")
+	otherRepo := filepath.Join(base, "beta")
+	lane := WorktreePath(mainRepo, "alpha", "w1")
+
+	mainEnc := fleetWrite(t, fleetSpec{
+		root: mainRepo, dir: "alpha", encounter: "alpha", repo: "/repo/alpha",
+		statuses: map[string]string{"model": "working"}, state: true,
+	})
+	fleetWrite(t, fleetSpec{
+		root: otherRepo, dir: "beta", encounter: "beta", repo: "/repo/beta",
+		statuses: map[string]string{"docs": "working"}, state: true,
+	})
+	laneEnc := fleetWrite(t, fleetSpec{
+		root: lane, dir: "alpha", encounter: "alpha", repo: "/repo/alpha",
+		statuses: map[string]string{"model": "working"},
+	})
+
+	// The lane checkout is the fresher copy. Keeping it would lose the run, so
+	// the copy with a state file has to win over the newer touch.
+	newer := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(laneEnc, "plan.yaml"), newer, newer); err != nil {
+		t.Fatal(err)
+	}
+
+	model := BuildFleetModel(context.Background(), FleetOptions{
+		Roots: []string{mainRepo, otherRepo, lane},
+		Run:   fleetNoSources,
+	})
+
+	if len(model.Encounters) != 2 {
+		t.Fatalf("got %d encounters, want the two plans and not the lane's copy: %+v", len(model.Encounters), model.Encounters)
+	}
+	got := map[string]FleetEncounter{}
+	for _, enc := range model.Encounters {
+		if enc.Err != "" {
+			t.Fatalf("encounter %q failed to load: %s", enc.Name, enc.Err)
+		}
+		got[enc.Name] = enc
+	}
+	if _, ok := got["alpha"]; !ok {
+		t.Fatalf("alpha is missing: %+v", model.Encounters)
+	}
+	if _, ok := got["beta"]; !ok {
+		t.Fatalf("beta is missing: %+v", model.Encounters)
+	}
+	if got["alpha"].Path != filepath.Join(mainEnc, "plan.yaml") {
+		t.Fatalf("alpha was kept from %q, want the checkout with the state: %q", got["alpha"].Path, mainEnc)
+	}
+	if got["alpha"].Repo != "/repo/alpha" || got["beta"].Repo != "/repo/beta" {
+		t.Fatalf("an encounter takes its repo from the plan: %+v", model.Encounters)
+	}
+	if len(model.Rows) != 2 {
+		t.Fatalf("got %d rows, want one per unit of the two kept plans: %+v", len(model.Rows), model.Rows)
+	}
+	for _, row := range model.Rows {
+		if row.ID == "model" && row.Status != "working" {
+			t.Fatalf("the kept copy must be the one with the state, status %q", row.Status)
+		}
+		if row.Repo != "/repo/"+row.Encounter {
+			t.Fatalf("row %q repo %q", row.ID, row.Repo)
+		}
+	}
+	if model.Summary.Repos != 2 || model.Summary.Plans != 2 {
+		t.Fatalf("summary: %+v", model.Summary)
+	}
+}
+
+// RunningOnly keeps an encounter with a unit in play and drops the ones with
+// nothing left: a fully settled plan, and a plan with no state file at all,
+// which reads every unit as planned.
+func TestFleetModelRunningOnlyDropsSettledPlans(t *testing.T) {
+	root := t.TempDir()
+	fleetWrite(t, fleetSpec{
+		root: root, dir: "settled", encounter: "settled", repo: "/repo/one",
+		statuses: map[string]string{"a": "done", "b": "canceled"}, state: true,
+	})
+	fleetWrite(t, fleetSpec{
+		root: root, dir: "nostate", encounter: "nostate", repo: "/repo/one",
+		statuses: map[string]string{"c": "working"},
+	})
+	fleetWrite(t, fleetSpec{
+		root: root, dir: "live", encounter: "live", repo: "/repo/two",
+		statuses: map[string]string{"d": "working", "e": "done"}, state: true,
+	})
+
+	running := BuildFleetModel(context.Background(), FleetOptions{
+		Roots:       []string{root},
+		RunningOnly: true,
+		Run:         fleetNoSources,
+	})
+	if len(running.Encounters) != 1 || running.Encounters[0].Name != "live" {
+		t.Fatalf("running only: %+v", running.Encounters)
+	}
+	if len(running.Rows) != 2 {
+		t.Fatalf("the live plan keeps both its rows: %+v", running.Rows)
+	}
+	if running.Summary.Plans != 1 || running.Summary.Repos != 1 || running.Summary.Units != 2 {
+		t.Fatalf("summary after the filter: %+v", running.Summary)
+	}
+
+	all := BuildFleetModel(context.Background(), FleetOptions{
+		Roots: []string{root},
+		Run:   fleetNoSources,
+	})
+	if len(all.Encounters) != 3 {
+		t.Fatalf("without the filter every plan loads: %+v", all.Encounters)
+	}
+	if all.Summary.Units != 5 {
+		t.Fatalf("summary without the filter: %+v", all.Summary)
+	}
+}
+
+// Roots nil is the cwd's nearest .dungeon, as it always was. An empty, non-nil
+// Roots is no plans at all: a caller whose roots read failed shows nothing
+// rather than the cwd's plan.
+func TestFleetModelRootsNilReadsTheCwdAndEmptyReadsNothing(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	fleetWrite(t, fleetSpec{
+		root: root, dir: "alpha", encounter: "alpha", repo: "/repo/alpha",
+		statuses: map[string]string{"model": "working"}, state: true,
+	})
+
+	cwd := BuildFleetModel(context.Background(), FleetOptions{Run: fleetNoSources})
+	if len(cwd.Encounters) != 1 || cwd.Encounters[0].Name != "alpha" {
+		t.Fatalf("roots nil must discover the cwd: %+v", cwd.Encounters)
+	}
+	if len(cwd.Rows) != 1 {
+		t.Fatalf("rows from the cwd: %+v", cwd.Rows)
+	}
+
+	called := false
+	runner := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		called = true
+		return nil, exec.ErrNotFound
+	}
+	none := BuildFleetModel(context.Background(), FleetOptions{Roots: []string{}, Run: runner})
+	if len(none.Encounters) != 0 || len(none.Rows) != 0 {
+		t.Fatalf("an empty roots list is no plans, not the cwd's: %+v", none)
+	}
+	if none.Summary != (FleetSummary{}) {
+		t.Fatalf("an empty fleet has an empty summary: %+v", none.Summary)
+	}
+	if called {
+		t.Fatal("no root must not reach a source")
+	}
+}
+
+// The summary is counted from the rows that survived the filter, so the header
+// and the list cannot disagree.
+func TestFleetModelSummaryCountsTheRows(t *testing.T) {
+	root := t.TempDir()
+	fleetWrite(t, fleetSpec{
+		root: root, dir: "one", encounter: "one", repo: "/repo/one",
+		statuses: map[string]string{"a": "working", "b": "blocked", "c": "done"}, state: true,
+	})
+	fleetWrite(t, fleetSpec{
+		root: root, dir: "two", encounter: "two", repo: "/repo/two",
+		statuses: map[string]string{"d": "failed", "e": "planned", "f": "canceled", "g": "rejected"}, state: true,
+	})
+
+	model := BuildFleetModel(context.Background(), FleetOptions{
+		Roots: []string{root},
+		Run:   fleetNoSources,
+	})
+
+	want := FleetSummary{Plans: 2, Repos: 2, Units: 7, Working: 1, Blocked: 1, Ready: 2, Failed: 1, Settled: 2}
+	if model.Summary != want {
+		t.Fatalf("summary %+v, want %+v", model.Summary, want)
+	}
+	if model.Summary.Units != len(model.Rows) {
+		t.Fatalf("summary units %d, rows %d", model.Summary.Units, len(model.Rows))
+	}
+
+	// Fold the rows the way the view paints them and compare.
+	var bands FleetSummary
+	for _, row := range model.Rows {
+		bands.count(row.Status)
+	}
+	if bands.Units != model.Summary.Units || bands.Working != model.Summary.Working ||
+		bands.Blocked != model.Summary.Blocked || bands.Ready != model.Summary.Ready ||
+		bands.Failed != model.Summary.Failed || bands.Settled != model.Summary.Settled {
+		t.Fatalf("summary %+v does not match its rows %+v", model.Summary, bands)
+	}
+	if model.Summary.Plans != len(model.Encounters) {
+		t.Fatalf("summary plans %d, encounters %d", model.Summary.Plans, len(model.Encounters))
 	}
 }

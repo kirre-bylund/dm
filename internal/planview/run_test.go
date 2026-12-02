@@ -204,7 +204,7 @@ func TestLiveCommands(t *testing.T) {
 		t.Fatalf("the plan's tick asked for %+v, want one read", cmds)
 	}
 
-	f := &fleetLive{m: newFleetViewModel(time.Second, "")}
+	f := &fleetLive{m: newFleetViewModel(fleetViewSpec{Interval: time.Second})}
 	cmds = f.key(Key{Name: "ctrl+c"})
 	if len(cmds) != 1 || !cmds[0].quit {
 		t.Fatalf("the fleet's ctrl+c asked for %+v, want one quit", cmds)

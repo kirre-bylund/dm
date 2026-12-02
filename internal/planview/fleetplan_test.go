@@ -108,7 +108,7 @@ func fleetSplitFixture(t *testing.T) fleetViewModel {
 		},
 		Sources: plan.FleetSources{Worktrunk: plan.FleetSource{Available: true}, Hunk: plan.FleetSource{Available: true}},
 	}
-	m := newFleetViewModel(time.Second, "no-such-mux")
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second, Backend: "no-such-mux"})
 	m.width, m.height = 120, 40
 	m.model = model
 	m.rebuildOrder(fleetRowKey(model.Rows[1])) // B
@@ -160,7 +160,7 @@ func TestFleetEnterOpensThePlanUnderTheFleet(t *testing.T) {
 // rather than refuse to open.
 func TestFleetEnterOpensAPlanWithoutState(t *testing.T) {
 	planPath := writePlan(t, statusPlan)
-	m := newFleetViewModel(time.Second, "no-such-mux")
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second, Backend: "no-such-mux"})
 	m.width, m.height = 120, 40
 	m.model = plan.FleetModel{
 		Encounters: []plan.FleetEncounter{{Name: "st", Path: planPath, LastTouch: time.Now()}},
@@ -222,7 +222,7 @@ func TestFleetSplitTabAndEsc(t *testing.T) {
 // An unreadable plan has no unit to draw, so enter says why instead of opening
 // an empty frame.
 func TestFleetEnterOnAnUnreadablePlanSaysWhy(t *testing.T) {
-	m := newFleetViewModel(time.Second, "")
+	m := newFleetViewModel(fleetViewSpec{Interval: time.Second})
 	m.width, m.height = 120, 30
 	m.model = plan.FleetModel{Encounters: []plan.FleetEncounter{{
 		Name:      "broken",
