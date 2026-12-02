@@ -182,16 +182,27 @@ var cmdFlagsMethods = map[string]bool{"boxCursor": true, "extraArg": true}
 // notFlags are the cmdFlags fields no flag sets.
 var notFlags = map[string]bool{"fs": true, "args": true, "root": true, "usage": true}
 
-// TestEveryVerbReadsOnlyDeclaredFlags walks Run's switch and every function
-// its cases reach that reads the cmdFlags, and proves each field read is a
-// flag the verb's table row declares. A read the table does not declare is a
-// bug: the verb would eat a flag its help never shows.
+// TestEveryVerbReadsOnlyDeclaredFlags walks Run's switch, follows each case to
+// its handler, and proves every cmdFlags field read under it is a flag the
+// verb's table row declares. A read the table does not declare is a bug: the
+// verb would eat a flag its help never shows.
 func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 	t.Parallel()
 	fset := gotoken.NewFileSet()
-	f, err := parser.ParseFile(fset, "cli.go", nil, 0)
-	if err != nil {
-		t.Fatalf("parse cli.go: %v", err)
+	// The files the front door lives in: Run, its verb handlers and the
+	// grouped dispatchers. A verb body that calls into another file's runner
+	// is not followed, so that file's flags stay out of this walk.
+	files := map[string]*ast.File{}
+	for _, name := range []string{
+		"cli.go", "cli_verbs.go", "cli_verbs_io.go",
+		"cli_secret.go", "cli_box.go", "cli_ask.go", "cli_form.go",
+		"cli_reset.go", "cli_list.go", "cli_wait.go",
+	} {
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		files[name] = f
 	}
 	// The functions that read the cmdFlags: a *cmdFlags receiver or param.
 	readers := map[string]*ast.FuncDecl{}
@@ -199,31 +210,34 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 		star, ok := ty.(*ast.StarExpr)
 		return ok && fmtIdent(star.X, "cmdFlags")
 	}
-	for _, decl := range f.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok {
-			continue
-		}
-		if fn.Recv != nil && len(fn.Recv.List) > 0 && takesFlags(fn.Recv.List[0].Type) {
-			readers[fn.Name.Name] = fn
-			continue
-		}
-		for _, p := range fn.Type.Params.List {
-			if takesFlags(p.Type) {
+	var run *ast.FuncDecl
+	handlers := map[string]*ast.FuncDecl{}
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			if fn.Name.Name == "Run" {
+				run = fn
+			}
+			if strings.HasPrefix(fn.Name.Name, "run") {
+				handlers[fn.Name.Name] = fn
+			}
+			if fn.Recv != nil && len(fn.Recv.List) > 0 && takesFlags(fn.Recv.List[0].Type) {
 				readers[fn.Name.Name] = fn
-				break
+				continue
+			}
+			for _, p := range fn.Type.Params.List {
+				if takesFlags(p.Type) {
+					readers[fn.Name.Name] = fn
+					break
+				}
 			}
 		}
 	}
-	// Run builds its cmdFlags inside the cases, so it is a reader by name.
-	var run *ast.FuncDecl
-	for _, decl := range f.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "Run" {
-			run = fn
-		}
-	}
 	if run == nil {
-		t.Fatal("Run not found in cli.go")
+		t.Fatal("Run not found in the cli package")
 	}
 
 	// walk collects the flags one node's field reads set, following calls to
@@ -268,7 +282,7 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 		})
 	}
 
-	// verbOf maps a Run case label to the table row that parses it. The bare
+	// verbOf maps a table label to the table row that parses it. The bare
 	// fallback parses as attach.
 	verbOf := func(label string) string {
 		if label == "" {
@@ -349,83 +363,128 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 		return checked
 	}
 
-	skip := map[string]bool{"man": true, "llms": true, "html": true, "layout": true}
-	found := 0
+	// routes reads Run's switch: each verb case maps to the handler it calls,
+	// and the default clause is the bare-word attach fallback. Run delegates
+	// to the handler, so the handler is where the flags are read now.
+	routes := map[string]string{}
+	var bare *ast.FuncDecl
 	for _, stmt := range run.Body.List {
 		sw, ok := stmt.(*ast.SwitchStmt)
 		if !ok {
-			continue // the early return for a bare dm
+			continue
 		}
 		for _, stmt := range sw.Body.List {
 			cc, ok := stmt.(*ast.CaseClause)
 			if !ok {
 				continue
 			}
-			labels := []string{""}
-			if cc.List != nil {
-				labels = nil
-				for _, e := range cc.List {
-					bl, ok := e.(*ast.BasicLit)
-					if !ok || bl.Kind != gotoken.STRING {
-						continue
-					}
-					labels = append(labels, strings.Trim(bl.Value, `"`))
+			name := ""
+			for _, s := range cc.Body {
+				ret, ok := s.(*ast.ReturnStmt)
+				if !ok || len(ret.Results) != 1 {
+					continue
 				}
+				call, ok := ret.Results[0].(*ast.CallExpr)
+				if !ok {
+					continue
+				}
+				id, ok := call.Fun.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				name = id.Name
 			}
-			reads := map[string]bool{}
-			walk(cc, reads, map[string]bool{"Run": true})
-			for _, label := range labels {
-				verb := verbOf(label)
-				if skip[verb] {
-					continue // man, llms and html keep their own flag set
-				}
-				if verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" || verb == "form" || verb == "plan" {
-					// The grouped case dispatches on args[0], so each
-					// subverb is checked against its own row, and the case
-					// body itself against the union. The plan case hands
-					// argv to internal/dungeon, which parses the flags, so
-					// its body reads no cmdFlags field at all.
-					reads := map[string]bool{}
-					walk(cc, reads, map[string]bool{"Run": true, "runBox": true, "runSecret": true, "runPlugin": true, "runAsk": true, "runForm": true})
-					for name := range reads {
-						if !declaredOf(verb)[name] {
-							t.Errorf("dm %s reads %q, which no %s row declares", verb, name, verb)
-						}
-					}
-					switch verb {
-					case "msg":
-						found += dispatch(readers["runBox"], "msg ")
-					case "secret":
-						found += dispatch(readers["runSecret"], "secret ")
-					case "ask":
-						found += dispatch(readers["runAsk"], "ask ")
-					case "form":
-						found += dispatch(readers["runForm"], "form ")
-					case "plan":
-						// internal/dungeon routes the verbs, so cli.go has
-						// no switch here to check against the rows.
-						found++
-					default:
-						found += dispatch(readers["runPlugin"], "plugin ")
-					}
+			if name == "" {
+				t.Errorf("Run case %v calls no handler", cc.List)
+				continue
+			}
+			if cc.List == nil {
+				bare = handlers[name]
+				continue
+			}
+			for _, e := range cc.List {
+				bl, ok := e.(*ast.BasicLit)
+				if !ok || bl.Kind != gotoken.STRING {
 					continue
 				}
-				declared := declaredOf(verb)
-				if len(declared) == 0 {
-					t.Errorf("Run case %q maps to no table row", label)
-					continue
-				}
-				found++
-				for name := range reads {
-					if !declared[name] {
-						t.Errorf("dm %s reads %q, which its table row does not declare", verb, name)
-					}
-				}
+				routes[strings.Trim(bl.Value, `"`)] = name
 			}
 		}
 	}
+	if len(routes) == 0 {
+		t.Fatal("Run's switch has no cases")
+	}
+
+	skip := map[string]bool{"man": true, "llms": true, "html": true, "layout": true}
+	found := 0
+	for label, handler := range routes {
+		verb := verbOf(label)
+		if skip[verb] {
+			continue // man, llms and html keep their own flag set
+		}
+		fn, ok := handlers[handler]
+		if !ok {
+			t.Errorf("verb %q routes to %s, which is not a run function", label, handler)
+			continue
+		}
+		if verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" || verb == "form" || verb == "plan" {
+			// The grouped verb dispatches on args[0], so each subverb is
+			// checked against its own row, and the handler itself against the
+			// union. The plan handler hands argv to internal/dungeon, which
+			// parses the flags, so its body reads no cmdFlags field at all.
+			reads := map[string]bool{}
+			walk(fn.Body, reads, map[string]bool{handler: true, "runBox": true, "runSecret": true, "runPlugin": true, "runAsk": true, "runForm": true})
+			for name := range reads {
+				if !declaredOf(verb)[name] {
+					t.Errorf("dm %s reads %q, which no %s row declares", verb, name, verb)
+				}
+			}
+			switch verb {
+			case "msg":
+				found += dispatch(readers["runBox"], "msg ")
+			case "secret":
+				found += dispatch(readers["runSecret"], "secret ")
+			case "ask":
+				found += dispatch(readers["runAsk"], "ask ")
+			case "form":
+				found += dispatch(readers["runForm"], "form ")
+			case "plan":
+				// internal/dungeon routes the verbs, so the cli carries
+				// no switch here to check against the rows.
+				found++
+			default:
+				found += dispatch(readers["runPlugin"], "plugin ")
+			}
+			continue
+		}
+		declared := declaredOf(verb)
+		if len(declared) == 0 {
+			t.Errorf("verb %q maps to no table row", label)
+			continue
+		}
+		found++
+		reads := map[string]bool{}
+		walk(fn.Body, reads, map[string]bool{handler: true})
+		for name := range reads {
+			if !declared[name] {
+				t.Errorf("dm %s reads %q, which its table row does not declare", verb, name)
+			}
+		}
+	}
+	if bare == nil {
+		t.Fatal("Run has no default clause for the bare-word attach fallback")
+	}
+	// The bare fallback parses as attach.
+	found++
+	reads := map[string]bool{}
+	walk(bare.Body, reads, map[string]bool{bare.Name.Name: true})
+	for name := range reads {
+		if !declaredOf("attach")[name] {
+			t.Errorf("the bare fallback reads %q, which an attach row does not declare", name)
+		}
+	}
 	if found == 0 {
-		t.Fatal("no cases walked")
+		t.Fatal("no verbs walked")
 	}
 }
 
