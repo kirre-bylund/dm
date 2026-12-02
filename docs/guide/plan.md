@@ -68,7 +68,8 @@ depends on it starts.
 | watch all | `dm plan fleet` | every encounter in one pane, with the selected lane's live output |
 | land | `dm plan land` | it merges the done units, then re-runs every accept on the result |
 | stop | `dm plan down` | it closes the workspace and keeps the run |
-| read | `dm plan export` | one HTML page of the plan, the run and the files it left |
+| read live | `dm web` | the fleet, one encounter and one unit as pages, refreshed |
+| read after | `dm plan export` | one HTML page of the plan, the run and the files it left |
 
 Run `dm plan next` until it says nothing to do. It is safe to run again.
 
@@ -104,6 +105,30 @@ report is the record. The entry is only a wake-up.
 unit on the report and on that command. A done entry in the log is not a
 verdict.
 
+## Reading the plan in a browser
+
+`dm web` serves the plan beside the session page, under the same token. The
+addresses are one per level of the record:
+
+| route | what it answers |
+| --- | --- |
+| `/plan/` | the fleet: one row per unit, band by band |
+| `/plan/<project>/<encounter>/` | one encounter: its units by status, one line each |
+| `/plan/<project>/<encounter>/<unit>/` | one unit: report, brief, history, files |
+
+`<project>` is the plan's `project`, else the checkout's folder name. The fleet
+and the encounter pages poll, so a status moves as `dm plan next` writes it. A
+unit page is a record: it loads once and holds still, so a reader can select
+the text.
+
+A unit page links its lane's pane, so a page and the transcript behind it are
+one tap apart. That link is why the viewer lives on the session page: it has
+nothing to link to on its own.
+
+The fleet scans the checkouts the session's panes work in, which is the rule
+`dm plan fleet --all` uses. One scan answers every reader for two seconds, so
+four open tabs cost one worktrunk call.
+
 ## The record
 
 An encounter leaves a directory: the plan, the state, one brief and one report
@@ -112,7 +137,8 @@ per unit, and whatever `dm plan attach` kept beside a unit.
 `dm plan export` turns that directory into one HTML page. The page carries the
 units in status order, the history of each, and the briefs and reports as prose.
 It asks for nothing: no stylesheet, no font, no script, so it opens from a
-folder, from a laptop offline, and after the checkout is gone.
+folder, from a laptop offline, and after the checkout is gone. Send it to
+somebody who was not there; the live pages are for you.
 
 ```sh
 dm plan export                 # .dungeon/export.html, beside the state

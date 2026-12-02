@@ -6,6 +6,14 @@ import (
 	"time"
 )
 
+// plural picks the word that agrees with n, so a fleet of one reads as one.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
 // at is a history timestamp as a reader reads it. An unreadable stamp is
 // printed as it came, because a page is a record and not a validator.
 func at(stamp string) string {
@@ -22,6 +30,7 @@ func at(stamp string) string {
 var tmpl = template.Must(template.New("plan").Funcs(template.FuncMap{
 	"join": strings.Join,
 	"at":   at,
+	"pl":   plural,
 }).Parse(planTemplates))
 
 const planTemplates = `{{define "head"}}<!doctype html>
@@ -123,7 +132,7 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 <div id="live">
 <header>
 <h1>plan</h1>
-<p class="meta">{{.Model.Summary.Plans}} plans &middot; {{.Model.Summary.Repos}} repos &middot; {{.Model.Summary.Units}} units &middot; {{.Model.Summary.Working}} working &middot; {{.Model.Summary.Blocked}} blocked &middot; {{.Model.Summary.Ready}} ready &middot; {{.Model.Summary.Settled}} settled</p>
+<p class="meta">{{.Model.Summary.Plans}} {{pl .Model.Summary.Plans "plan" "plans"}} &middot; {{.Model.Summary.Repos}} {{pl .Model.Summary.Repos "repo" "repos"}} &middot; {{.Model.Summary.Units}} {{pl .Model.Summary.Units "unit" "units"}} &middot; {{.Model.Summary.Working}} working &middot; {{.Model.Summary.Blocked}} blocked &middot; {{.Model.Summary.Ready}} ready &middot; {{.Model.Summary.Settled}} settled</p>
 </header>
 <main>
 {{- range .Bands}}
