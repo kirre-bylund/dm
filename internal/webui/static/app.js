@@ -162,7 +162,7 @@ async function pollMarks() {
   try {
     const res = await fetchAPI("/api/fleet");
     if (res.ok) paintWaiting(await res.json());
-  } catch (e) {
+  } catch {
     // A mark is a courtesy. It never paints a banner, so a session that went
     // away while the phone slept still recovers on the next attach.
   }
@@ -1051,7 +1051,7 @@ const COLLAPSE_KEY = "dm.paneCollapsed";
 function storedCollapsed() {
   try {
     return localStorage.getItem(COLLAPSE_KEY) === "1";
-  } catch (e) {
+  } catch {
     return false;
   }
 }
@@ -1066,7 +1066,7 @@ function setCollapsed(on) {
   btn.title = on ? "show the command bar" : "hide the command bar";
   try {
     localStorage.setItem(COLLAPSE_KEY, on ? "1" : "0");
-  } catch (e) {
+  } catch {
     // A refused write costs the memory, not the fold.
   }
 }
@@ -1124,7 +1124,7 @@ function paintNotify() {
 function storedNotify() {
   try {
     return localStorage.getItem(NOTIFY_KEY) === "on";
-  } catch (e) {
+  } catch {
     return false;
   }
 }
@@ -1133,7 +1133,7 @@ function storedNotify() {
 function setStoredNotify(on) {
   try {
     localStorage.setItem(NOTIFY_KEY, on ? "on" : "off");
-  } catch (e) {
+  } catch {
     // A refused write costs the memory, not the subscription.
   }
 }
@@ -1144,7 +1144,7 @@ async function swRegistration() {
   try {
     return (await navigator.serviceWorker.getRegistration("/sw.js")) ||
       (await navigator.serviceWorker.getRegistration()) || null;
-  } catch (e) {
+  } catch {
     return null;
   }
 }
@@ -1171,7 +1171,7 @@ async function loadNotify() {
   try {
     const reg = await swRegistration();
     sub = reg ? await reg.pushManager.getSubscription() : null;
-  } catch (e) {
+  } catch {
     // A browser that refuses to answer leaves nothing to hand dm.
     sub = null;
   }
@@ -1218,7 +1218,7 @@ async function dropSubscription(sub) {
   try {
     await sub.unsubscribe();
     return true;
-  } catch (e) {
+  } catch {
     return false;
   }
 }
@@ -1237,7 +1237,7 @@ async function postSubscription(sub) {
         auth: b64url(sub.getKey("auth")),
       }),
     });
-  } catch (e) {
+  } catch {
     return null;
   }
 }
@@ -1313,7 +1313,7 @@ async function unsubscribePush() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ endpoint: endpoint }),
       });
-    } catch (e) {
+    } catch {
       // The device is off; dm prunes the dead row on a 410.
     }
   }
@@ -1531,7 +1531,7 @@ async function refusalText(res) {
   try {
     const j = JSON.parse(body);
     if (j && j.error) return j.error;
-  } catch (e) {
+  } catch {
     // Not JSON: the body is the message.
   }
   return body || "the session answered " + res.status;
@@ -1817,7 +1817,7 @@ async function loadOlder() {
   let res;
   try {
     res = await fetchAPI("/api/history?pane=" + encodeURIComponent(at.id) + "&n=" + n);
-  } catch (e) {
+  } catch {
     at.histBusy = false;
     return;
   }
@@ -1829,7 +1829,7 @@ async function loadOlder() {
   let d;
   try {
     d = await res.json();
-  } catch (e) {
+  } catch {
     at.histBusy = false;
     return;
   }
@@ -2030,7 +2030,7 @@ function openTextStream(at) {
     let frame;
     try {
       frame = JSON.parse(ev.data);
-    } catch (e) {
+    } catch {
       return;
     }
     // A stream can carry another pane's records: an older session arms every
@@ -2059,7 +2059,7 @@ function openTextStream(at) {
     if (at.recSource !== es) return;
     try {
       at.streamWhy = JSON.parse(ev.data).reason || "";
-    } catch (e) {
+    } catch {
       at.streamWhy = "";
     }
   });
@@ -2172,12 +2172,23 @@ function turnBlock(t, i, total, at) {
 function prose(cls, html, text) {
   const box = el("div", cls + " md");
   if (html) {
-    box.innerHTML = html;
+    box.append(...markupNodes(html));
     wrapTables(box);
   } else {
     box.textContent = text || "";
   }
   return box;
+}
+
+// markupNodes turns the daemon's rendered HTML into nodes this page may append.
+// DOMParser builds an inert document, so nothing in it runs while it parses,
+// and the page adopts the finished nodes instead of handing markup to a live
+// element. The daemon renders with goldmark's unsafe option off, which drops
+// raw HTML, so a script is not in the string to begin with: this keeps the
+// adoption path free of an assignment sink the reader could be talked into.
+function markupNodes(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  return [...doc.body.childNodes];
 }
 
 // wrapTables puts a wide table in its own scroll box, so a table that does not
@@ -3276,7 +3287,7 @@ function route() {
   // A link from before the tabs still names a pane alone, so it opens that pane
   // on the panes tab.
   const parts = location.hash.slice(1).split("&");
-  if (/^pane=/.test(parts[0])) parts.unshift("panes");
+  if (parts[0].startsWith("pane=")) parts.unshift("panes");
   setTab(parts[0]);
   const m = /^pane=(.+)$/.exec(parts[1] || "");
   const id = m ? decodeURIComponent(m[1]) : "";

@@ -24,7 +24,7 @@ self.addEventListener("push", (event) => {
   let msg = {};
   try {
     msg = event.data ? event.data.json() : {};
-  } catch (e) {
+  } catch {
     // A payload that is not JSON is not a notification: show the quiet title
     // rather than throw inside the push handler.
     msg = {};

@@ -148,7 +148,9 @@ func (c *cmdFlags) parse(args []string) error {
 		}
 	}
 	for _, f := range clidoc.VerbFlags(verb) {
-		c.register(f.Name, f.Desc)
+		if err := c.register(f.Name, f.Desc); err != nil {
+			return err
+		}
 	}
 	// The verbs that start or attach a session also take -L and --force, which
 	// their clidoc rows do not declare: the layout path registers both here,
@@ -257,8 +259,8 @@ func envSessionLive(root, name string) bool {
 // end of argv, and it names that one: parse refuses it before the reordered
 // argv reaches Parse, where left in it would eat the first positional. A
 // trailing token split took as the previous flag's value is a value, never
-// a dangling flag. reorder and positionals both read split, so the two
-// cannot disagree on what a flag consumed.
+// a dangling flag. reorder and parse both read split, so the two cannot
+// disagree on what a flag consumed.
 func split(args []string) (flags, pos []string, dangling string) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -285,17 +287,11 @@ func reorder(args []string) []string {
 	return append(flags, pos...)
 }
 
-// positionals returns the positionals of argv in the order it was typed,
-// skipping the flags and the values the withValue flags take.
-func positionals(args []string) []string {
-	_, pos, _ := split(args)
-	return pos
-}
-
 // register adds one table flag to the set, bound to the field the verb's Run
 // path reads. The defaults are the ones the shared set carried, so parsing
-// semantics do not move.
-func (c *cmdFlags) register(name, desc string) {
+// semantics do not move. A table row with no binding is a mistake in the
+// table, and register reports it rather than panicking mid-parse.
+func (c *cmdFlags) register(name, desc string) error {
 	switch name {
 	case "s":
 		c.fs.StringVar(&c.session, "s", c.session, desc)
@@ -384,8 +380,9 @@ func (c *cmdFlags) register(name, desc string) {
 	case "uninstall":
 		c.fs.BoolVar(&c.uninstall, "uninstall", false, desc)
 	default:
-		panic("cli: no field binding for flag " + name)
+		return fmt.Errorf("cli: no field binding for flag %s", name)
 	}
+	return nil
 }
 
 // repeatValue is a repeatable flag value: --env KEY=VALUE or --argv WORD.

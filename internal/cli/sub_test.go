@@ -92,7 +92,9 @@ func TestBoxSubVerbRefusesABadFilter(t *testing.T) {
 		return wire.Msg{OK: false, Error: "bad filter"}, true
 	})
 	flags := newFlags("msg")
-	flags.parse([]string{"sub", "--key", "lane/a", "--state", "done", "--after", "4"})
+	if err := flags.parse([]string{"sub", "--key", "lane/a", "--state", "done", "--after", "4"}); err != nil {
+		t.Fatalf("parse = %v", err)
+	}
 	if err := boxSubVerb(flags); err == nil || err.Error() != "bad filter" {
 		t.Fatalf("boxSubVerb on a refusal = %v, want the refusal", err)
 	}

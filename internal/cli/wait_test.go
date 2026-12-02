@@ -55,9 +55,12 @@ type waitRun struct {
 // newWaitRun parses argv under the given state root and pairs the flags with
 // buffers, so a parallel test captures output without touching the process
 // streams.
-func newWaitRun(root string, argv ...string) waitRun {
+func newWaitRun(t *testing.T, root string, argv ...string) waitRun {
+	t.Helper()
 	c := newFlagsAt(root, "wait")
-	c.parse(argv)
+	if err := c.parse(argv); err != nil {
+		t.Fatalf("parse %v = %v", argv, err)
+	}
 	return waitRun{c: c, out: &bytes.Buffer{}, errOut: &bytes.Buffer{}}
 }
 
@@ -125,7 +128,7 @@ func TestWaitDialsThePaneSocket(t *testing.T) {
 	startFakePane(t, root, "other", "w1p1", waitPlayer(waitStream{
 		final: wire.Msg{OK: true, Exit: exitOf(0), WaitReason: "mark"},
 	}))
-	w := newWaitRun(root, "w1p1", "-s", "other")
+	w := newWaitRun(t, root, "w1p1", "-s", "other")
 	_, err := w.run()
 	if err != nil {
 		t.Fatalf("dm wait: %v", err)
@@ -148,7 +151,7 @@ func TestWaitStreamsAndNamesTheExit(t *testing.T) {
 		bytes: [][]byte{[]byte("buil"), []byte("ding\n")},
 		final: wire.Msg{OK: true, Exit: exitOf(3), WaitReason: "mark"},
 	}))
-	w := newWaitRun(root, "w1p1")
+	w := newWaitRun(t, root, "w1p1")
 	code, err := w.run()
 	if err != nil {
 		t.Fatalf("dm wait: %v", err)
@@ -186,7 +189,7 @@ func TestWaitPrintsTheTailBeforeTheBytes(t *testing.T) {
 		}
 		return wire.Msg{}, false
 	})
-	w := newWaitRun(root, "w1p1")
+	w := newWaitRun(t, root, "w1p1")
 	code, err := w.run()
 	if err != nil {
 		t.Fatalf("dm wait: %v", err)
@@ -233,7 +236,7 @@ func TestWaitDiscardsPreTailBytes(t *testing.T) {
 		}
 		return wire.Msg{}, false
 	})
-	w := newWaitRun(root, "w1p1")
+	w := newWaitRun(t, root, "w1p1")
 	code, err := w.run()
 	if err != nil {
 		t.Fatalf("dm wait: %v", err)
@@ -257,7 +260,7 @@ func TestWaitRefusesAMalformedTail(t *testing.T) {
 		_ = wire.WriteMsg(c, tail)
 		return wire.Msg{}, false
 	})
-	w := newWaitRun(root, "w1p1")
+	w := newWaitRun(t, root, "w1p1")
 	if _, err := w.run(); err == nil || !strings.Contains(err.Error(), "tail reply out of range") {
 		t.Fatalf("malformed tail = %v, want a range error", err)
 	}
@@ -280,7 +283,7 @@ func TestWaitSurvivesALongStream(t *testing.T) {
 		return player(c, req)
 	}
 	startFakePane(t, root, "main", "w1p1", streaming)
-	w := newWaitRun(root, "w1p1", "--timeout", "200ms")
+	w := newWaitRun(t, root, "w1p1", "--timeout", "200ms")
 	code, err := w.run()
 	if err != nil {
 		t.Fatalf("dm wait: %v", err)
@@ -296,7 +299,7 @@ func TestWaitTimesOutOnSilence(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	startFakePane(t, root, "main", "w1p1", waitPlayer(waitStream{holding: 250 * time.Millisecond}))
-	w := newWaitRun(root, "w1p1", "--timeout", "30ms")
+	w := newWaitRun(t, root, "w1p1", "--timeout", "30ms")
 	code, err := w.run()
 	if err != nil {
 		t.Fatalf("dm wait: %v", err)
@@ -328,7 +331,7 @@ func TestWaitUnknownExitIsZero(t *testing.T) {
 			startFakePane(t, root, "main", "w1p1", waitPlayer(waitStream{
 				final: wire.Msg{OK: true, WaitReason: tc.reason},
 			}))
-			w := newWaitRun(root, "w1p1")
+			w := newWaitRun(t, root, "w1p1")
 			code, err := w.run()
 			if err != nil {
 				t.Fatalf("dm wait: %v", err)
@@ -351,7 +354,7 @@ func TestWaitDeadPaneIsNonzero(t *testing.T) {
 	startFakePane(t, root, "main", "w1p1", waitPlayer(waitStream{
 		final: wire.Msg{OK: true, WaitReason: "dead"},
 	}))
-	w := newWaitRun(root, "w1p1")
+	w := newWaitRun(t, root, "w1p1")
 	code, err := w.run()
 	if err != nil {
 		t.Fatalf("dm wait: %v", err)
@@ -374,7 +377,7 @@ func TestWaitJsonKeepsStdoutToTheAnswer(t *testing.T) {
 		bytes: [][]byte{[]byte("building\n")},
 		final: wire.Msg{OK: true, Exit: exitOf(0), WaitReason: "mark"},
 	}))
-	w := newWaitRun(root, "w1p1", "--json")
+	w := newWaitRun(t, root, "w1p1", "--json")
 	code, err := w.run()
 	if err != nil {
 		t.Fatalf("dm wait --json: %v", err)
@@ -398,7 +401,7 @@ func TestWaitJsonPrintsTheAnswer(t *testing.T) {
 	startFakePane(t, root, "main", "w1p1", waitPlayer(waitStream{
 		final: wire.Msg{OK: true, Exit: exitOf(3), WaitReason: "children"},
 	}))
-	w := newWaitRun(root, "w1p1", "--json")
+	w := newWaitRun(t, root, "w1p1", "--json")
 	code, err := w.run()
 	if err != nil {
 		t.Fatalf("dm wait --json: %v", err)
@@ -464,7 +467,7 @@ func TestWaitRefusesASecondWait(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	startFakePane(t, root, "main", "w1p1", refuseHandler("a wait is already running"))
-	w := newWaitRun(root, "w1p1")
+	w := newWaitRun(t, root, "w1p1")
 	if _, err := w.run(); err == nil || err.Error() != "a wait is already running" {
 		t.Fatalf("dm wait refused = %v, want the pane's refusal", err)
 	}
@@ -473,7 +476,7 @@ func TestWaitRefusesASecondWait(t *testing.T) {
 // TestWaitWithoutASocket proves a missing pane socket refuses cleanly.
 func TestWaitWithoutASocket(t *testing.T) {
 	t.Parallel()
-	w := newWaitRun(t.TempDir(), "nosuch")
+	w := newWaitRun(t, t.TempDir(), "nosuch")
 	_, err := w.run()
 	if err == nil {
 		t.Fatal("dm wait without a pane socket was accepted")

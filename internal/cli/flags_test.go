@@ -73,7 +73,7 @@ func TestSessionDefaultsToThePaneEnv(t *testing.T) {
 	if got := newFlags("wait").session; got != "waiter" {
 		t.Fatalf("session with DM_SESSION set = %q, want waiter", got)
 	}
-	os.Unsetenv("DM_SESSION")
+	t.Setenv("DM_SESSION", "")
 	if got := newFlags("wait").session; got != "main" {
 		t.Fatalf("session without DM_SESSION = %q, want main", got)
 	}
@@ -83,7 +83,9 @@ func TestSessionDefaultsToThePaneEnv(t *testing.T) {
 func TestSessionFlagBeatsThePaneEnv(t *testing.T) {
 	t.Setenv("DM_SESSION", "waiter")
 	c := newFlags("wait")
-	c.parse([]string{"-s", "other"})
+	if err := c.parse([]string{"-s", "other"}); err != nil {
+		t.Fatalf("parse = %v", err)
+	}
 	if got := c.session; got != "other" {
 		t.Fatalf("session with -s other = %q, want other", got)
 	}
@@ -94,12 +96,16 @@ func TestSessionFlagBeatsThePaneEnv(t *testing.T) {
 func TestBoxCursor(t *testing.T) {
 	t.Parallel()
 	c := newFlags("msg")
-	c.parse([]string{"wait", "--after", "7"})
+	if err := c.parse([]string{"wait", "--after", "7"}); err != nil {
+		t.Fatalf("parse = %v", err)
+	}
 	if got := c.boxCursor(); got == nil || *got != 7 {
 		t.Fatalf("boxCursor = %v, want 7", got)
 	}
 	c = newFlags("msg")
-	c.parse([]string{"wait"})
+	if err := c.parse([]string{"wait"}); err != nil {
+		t.Fatalf("parse = %v", err)
+	}
 	if got := c.boxCursor(); got != nil {
 		t.Fatalf("boxCursor = %v, want nil", got)
 	}
@@ -238,17 +244,23 @@ func TestCursorValueRefusesBelowAbsent(t *testing.T) {
 func TestNumericFlagsKeepTheirKinds(t *testing.T) {
 	t.Parallel()
 	c := newFlagsAt(t.TempDir(), "read")
-	c.parse([]string{"p", "--lines", "3", "--scrollback", "2"})
+	if err := c.parse([]string{"p", "--lines", "3", "--scrollback", "2"}); err != nil {
+		t.Fatalf("parse = %v", err)
+	}
 	if c.lines != 3 || c.scrollback != 2 {
 		t.Fatalf("read parsed lines %d scrollback %d, want 3 and 2", c.lines, c.scrollback)
 	}
 	c = newFlagsAt(t.TempDir(), "msg")
-	c.parse([]string{"list", "--after", "4", "--limit", "2"})
+	if err := c.parse([]string{"list", "--after", "4", "--limit", "2"}); err != nil {
+		t.Fatalf("parse = %v", err)
+	}
 	if c.after != 4 || c.limit != 2 {
 		t.Fatalf("msg list parsed after %d limit %d, want 4 and 2", c.after, c.limit)
 	}
 	c = newFlagsAt(t.TempDir(), "msg")
-	c.parse([]string{"show", "--seq", "5"})
+	if err := c.parse([]string{"show", "--seq", "5"}); err != nil {
+		t.Fatalf("parse = %v", err)
+	}
 	if c.seq != 5 {
 		t.Fatalf("msg show parsed seq %d, want 5", c.seq)
 	}

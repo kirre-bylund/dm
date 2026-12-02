@@ -43,7 +43,9 @@ func parseVerb(t *testing.T, verb string) *cmdFlags {
 		args = append(args, sub)
 	}
 	c := newFlagsAt(t.TempDir(), name)
-	c.parse(args)
+	if err := c.parse(args); err != nil {
+		t.Fatalf("parse %s = %v", verb, err)
+	}
 	return c
 }
 
@@ -103,6 +105,16 @@ func TestVerbParsesExactlyItsTableFlags(t *testing.T) {
 				break // one foreign flag absent is the proof
 			}
 		})
+	}
+}
+
+// TestRegisterRefusesABindinglessRow proves a table row register has no field
+// binding for comes back as an error, not a panic mid-parse.
+func TestRegisterRefusesABindinglessRow(t *testing.T) {
+	t.Parallel()
+	c := newFlagsAt(t.TempDir(), "read")
+	if err := c.register("nosuchflag", ""); err == nil {
+		t.Fatal("register on a bindingless row = nil, want an error")
 	}
 }
 
@@ -503,7 +515,9 @@ func TestBareFlagUsageCarriesTheGroupedSurface(t *testing.T) {
 	t.Parallel()
 	c := newFlagsAt(t.TempDir(), "attach")
 	c.usage = clidoc.UsageText
-	c.parse(nil)
+	if err := c.parse(nil); err != nil {
+		t.Fatalf("parse = %v", err)
+	}
 	text := usageOf(t, c)
 	for _, want := range []string{"Sessions", "Panes", "Windows and workspaces", "Observe", "Message box", "Docs"} {
 		if !strings.Contains(text, want) {
