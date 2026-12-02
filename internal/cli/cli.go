@@ -2895,9 +2895,15 @@ func sessionSummary(s transport.SessionInfo) []string {
 	return []string{s.Name, state, strconv.Itoa(panes), strconv.Itoa(windows), strconv.Itoa(workspaces), project, cwd}
 }
 
-// printTable prints a header and rows with two spaces between columns. The
-// last column is not padded, so no row carries trailing spaces.
+// printTable prints a header and rows to stdout. It is writeTable, which the
+// verbs that report to a buffer also use.
 func printTable(header []string, rows [][]string) {
+	writeTable(os.Stdout, header, rows)
+}
+
+// writeTable prints a header and rows with two spaces between columns. The
+// last column is not padded, so no row carries trailing spaces.
+func writeTable(w io.Writer, header []string, rows [][]string) {
 	widths := make([]int, len(header))
 	for i, h := range header {
 		widths[i] = cells.Cells(h)
@@ -2919,7 +2925,7 @@ func printTable(header []string, rows [][]string) {
 			}
 			b.WriteString(cells.Pad(cell, widths[i]))
 		}
-		fmt.Println(strings.TrimRight(b.String(), " "))
+		fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
 	}
 	printRow(header)
 	for _, row := range rows {

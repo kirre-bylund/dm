@@ -97,12 +97,28 @@ carries no tag.
 
 `dm doctor` reports the version and the platform, whether the backend answers,
 whether `git` is on the `PATH`, the provision stamp of each harness, and the
-optional helpers. It writes nothing. It exits 0 when every required check
-passes, 1 when one fails, and 2 when it could not run.
+optional helpers. The report is one table: the state, the check, and the
+evidence.
+
+```text
+STATE    CHECK           DETAIL
+ok       version         dev
+ok       platform        linux/amd64
+ok       backend         session main reachable
+ok       git             /usr/bin/git
+current  harness pi      /home/b/.pi/agent
+current  harness claude  /home/b/.claude
+ok       helper hunk     /home/b/.hunk/bin/hunk
+absent   helper claude   not on PATH (optional)
+```
+
+It writes nothing. It exits 0 when every required check passes, 1 when one
+fails, and 2 when it could not run.
 
 `dm provision` puts dm's kit into a harness root, which is what teaches pi to
-drive dm. It needs the harness directory to exist and a dm checkout to read the
-kit from. A provision that could not finish is a warning, not a failed install:
+drive dm. It needs the harness directory to exist, and it copies the kit the
+binary carries, so a release install needs no checkout. `--link` installs the
+checkout's live edit instead, which is the dm repository's own loop. A provision that could not finish is a warning, not a failed install:
 the binary is already in place, and running `dm provision` again costs nothing.
 
 ## Updating

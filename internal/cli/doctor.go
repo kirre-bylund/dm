@@ -1,7 +1,7 @@
 package cli
 
 // dm doctor reports whether this machine can run dm and its lanes. It answers
-// in plain lines, or one object under --json, and it writes nothing: the verb
+// as a table, or one object under --json, and it writes nothing: the verb
 // that installs is provision.
 //
 // The checks are the ones a lane needs before it starts. Version, platform,
@@ -87,7 +87,7 @@ func runDoctor(c *cmdFlags) (int, error) {
 		}
 		return rep.exitCode(), nil
 	}
-	writeDoctorLines(os.Stdout, rep)
+	writeDoctorTable(os.Stdout, rep)
 	return rep.exitCode(), nil
 }
 
@@ -202,20 +202,23 @@ func helperCheck(name string) doctorCheck {
 	return ch
 }
 
-// writeDoctorLines prints one tab-separated row per fact: the verdict, the
-// subject, and the evidence. The platform row is the one place a fact and its
-// verdict differ from the build stamp, so it is printed rather than stored.
-func writeDoctorLines(w io.Writer, r doctorReport) {
-	fmt.Fprintf(w, "%s\tversion\t%s\n", doctorOK, r.Version)
+// writeDoctorTable prints the report as a table: the verdict, the check, and
+// the evidence. The platform row is the one place a fact and its verdict differ
+// from the build stamp, so it is built here rather than stored.
+func writeDoctorTable(w io.Writer, r doctorReport) {
 	status, detail := doctorOK, r.OS+"/"+r.Arch
 	if !r.Supported {
 		status = doctorFail
 		detail = fmt.Sprintf("%s/%s (dm targets %s)", r.OS, r.Arch, r.Targets)
 	}
-	fmt.Fprintf(w, "%s\tplatform\t%s\n", status, detail)
-	for _, ch := range r.Checks {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", ch.Status, ch.Name, ch.Detail)
+	rows := [][]string{
+		{doctorOK, "version", r.Version},
+		{status, "platform", detail},
 	}
+	for _, ch := range r.Checks {
+		rows = append(rows, []string{ch.Status, ch.Name, ch.Detail})
+	}
+	writeTable(w, []string{"STATE", "CHECK", "DETAIL"}, rows)
 }
 
 // writeDoctorJSON prints the report as one object. The fields are stable so a

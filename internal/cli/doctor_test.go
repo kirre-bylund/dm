@@ -251,9 +251,9 @@ func TestDoctorJSON(t *testing.T) {
 	}
 }
 
-// TestDoctorLines proves the plain form is one tab-separated row per fact, with
+// TestDoctorTable proves the plain form is one table across every fact, with
 // the platform row carrying the verdict the stamp cannot.
-func TestDoctorLines(t *testing.T) {
+func TestDoctorTable(t *testing.T) {
 	rep := doctorReport{
 		Version:   "1.2.3+abc1234",
 		OS:        "plan9",
@@ -266,19 +266,21 @@ func TestDoctorLines(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	writeDoctorLines(&buf, rep)
-	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("%d lines, want 3:\n%s", len(lines), buf.String())
+	writeDoctorTable(&buf, rep)
+	want := []string{
+		"STATE  CHECK     DETAIL",
+		"ok     version   1.2.3+abc1234",
+		"fail   platform  plan9/386 (dm targets linux, darwin)",
+		"fail   backend   session main does not exist",
 	}
-	if lines[0] != "ok\tversion\t1.2.3+abc1234" {
-		t.Errorf("version line %q", lines[0])
+	got := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+	if len(got) != len(want) {
+		t.Fatalf("%d lines, want %d:\n%s", len(got), len(want), buf.String())
 	}
-	if lines[1] != "fail\tplatform\tplan9/386 (dm targets linux, darwin)" {
-		t.Errorf("platform line %q", lines[1])
-	}
-	if lines[2] != "fail\tbackend\tsession main does not exist" {
-		t.Errorf("check line %q", lines[2])
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("line %d = %q, want %q", i, got[i], want[i])
+		}
 	}
 }
 
