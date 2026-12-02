@@ -21,12 +21,14 @@ import (
 // deleting the plan is the command, deleting these is --remove.
 var runArtifacts = []string{"state.json", "state.json.tmp", "briefs", "reports", "sessions"}
 
-// clearOpts is one sweep: how far to go, the fleet it judged against, and where
-// to say what happened.
+// clearOpts is one sweep: how far to go, the root it reads, the fleet it judged
+// against, and where to say what happened.
 type clearOpts struct {
 	remove    bool
 	worktrees bool
 	dryRun    bool
+	root      string // the encounter root a sweep without --plan reads
+	haveRoot  bool
 	agents    map[string]plan.Agent // nil when the fleet could not be read
 	why       string                // why agents is nil, empty for an empty fleet
 	warned    bool                  // the unreadable fleet has been named once
@@ -42,6 +44,11 @@ type clearOutcome struct {
 	kept    bool
 	finding bool
 	lanes   bool
+}
+
+// clearTally is what a sweep did, in the numbers the summary prints.
+type clearTally struct {
+	cleared, kept, findings, lanesKept, runs int
 }
 
 func clearCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -63,85 +70,108 @@ func clearCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	explicit := *planPath != ""
 	root, haveRoot := plan.EncounterRoot()
+	o := &clearOpts{
+		remove: *remove, worktrees: *removeWorktrees, dryRun: *dryRun,
+		root: root, haveRoot: haveRoot, out: stdout, errOut: stderr,
+	}
 
 	// One sweep over every encounter the shell can see, so a finished run of
 	// them takes one command. --plan picks one and reports like a single
 	// command instead.
-	var targets []string
+	targets, code := o.targets(*planPath, explicit)
+	if code != 0 {
+		return code
+	}
+	o.agents, o.why = fleet.Probe(ctx, *backend)
+
+	n, code := o.sweep(targets, explicit)
+	if code != 0 {
+		return code
+	}
+	if !explicit && o.remove && o.haveRoot {
+		n.runs, n.kept, n.findings = o.sweepRuns(o.root, n.kept, n.findings)
+	}
+	o.summary(n)
+	if n.findings > 0 {
+		return 1
+	}
+	return 0
+}
+
+// targets names what this sweep looks at: the one plan --plan names, or every
+// encounter the shell can see. Without --plan there has to be something to
+// clear: a plan, or, when --remove says so, the run a cleared plan left behind.
+func (o *clearOpts) targets(planPath string, explicit bool) ([]string, int) {
 	if explicit {
-		targets = []string{*planPath}
-	} else if haveRoot {
+		return []string{planPath}, 0
+	}
+	var targets []string
+	if o.haveRoot {
 		for _, e := range plan.DiscoverPlans() {
 			targets = append(targets, e.Path)
 		}
 	}
-	// Without --plan there has to be something to clear: a plan, or, when
-	// --remove says so, the run a cleared plan left behind.
-	if !explicit && len(targets) == 0 && (!*remove || !haveRoot) {
-		where := ".dungeon"
-		if haveRoot {
-			where = plan.ShortPath(root)
-		}
-		fmt.Fprintf(stderr, "dungeon: no encounters under %s\n", where)
-		return 2
+	if len(targets) > 0 || (o.remove && o.haveRoot) {
+		return targets, 0
 	}
-
-	agents, why := fleet.Probe(ctx, *backend)
-	o := &clearOpts{
-		remove: *remove, worktrees: *removeWorktrees, dryRun: *dryRun,
-		agents: agents, why: why, out: stdout, errOut: stderr,
+	where := ".dungeon"
+	if o.haveRoot {
+		where = plan.ShortPath(o.root)
 	}
+	fmt.Fprintf(o.errOut, "dungeon: no encounters under %s\n", where)
+	return nil, 2
+}
 
-	var cleared, kept, findings, lanesKept int
+// sweep clears every target and counts what it did. The first target that
+// cannot be judged stops the sweep, and its exit code is the answer.
+func (o *clearOpts) sweep(targets []string, explicit bool) (clearTally, int) {
+	var n clearTally
 	for _, path := range targets {
 		res, code := o.clearPlan(path, explicit)
 		if code != 0 {
-			return code
+			return n, code
 		}
 		if res.cleared {
-			cleared++
+			n.cleared++
 		}
 		if res.kept {
-			kept++
+			n.kept++
 		}
 		if res.finding {
-			findings++
+			n.findings++
 		}
 		if res.cleared && res.lanes && !o.worktrees {
-			lanesKept++
+			n.lanesKept++
 		}
 	}
-	var removedRuns int
-	if !explicit && *remove && haveRoot {
-		removedRuns, kept, findings = o.sweepRuns(root, kept, findings)
-	}
+	return n, 0
+}
 
-	if cleared == 0 && kept == 0 && findings == 0 && removedRuns == 0 {
-		fmt.Fprintln(stdout, "nothing to clear")
+// summary is the one block a sweep ends with: what it did, then what it left
+// for the operator to decide.
+func (o *clearOpts) summary(n clearTally) {
+	if n.cleared == 0 && n.kept == 0 && n.findings == 0 && n.runs == 0 {
+		fmt.Fprintln(o.out, "nothing to clear")
 	}
-	if findings > 0 {
-		fmt.Fprintf(stdout, "cleared %d, kept %d, %d to look at\n", cleared, kept, findings)
+	if n.findings > 0 {
+		fmt.Fprintf(o.out, "cleared %d, kept %d, %d to look at\n", n.cleared, n.kept, n.findings)
 	}
-	if removedRuns > 0 {
+	if n.runs > 0 {
 		word := "runs"
-		if removedRuns == 1 {
+		if n.runs == 1 {
 			word = "run"
 		}
-		fmt.Fprintf(stdout, "removed %d %s left by cleared plans\n", removedRuns, word)
+		fmt.Fprintf(o.out, "removed %d %s left by cleared plans\n", n.runs, word)
 	}
-	if o.dryRun && (cleared > 0 || removedRuns > 0) {
-		fmt.Fprintln(stdout, "dry run: nothing was deleted")
+	if o.dryRun && (n.cleared > 0 || n.runs > 0) {
+		fmt.Fprintln(o.out, "dry run: nothing was deleted")
 	}
-	if cleared > 0 && !o.remove && !o.dryRun {
-		fmt.Fprintln(stdout, "the state, the briefs, the reports and the sessions stay; --remove deletes them with the plan")
+	if n.cleared > 0 && !o.remove && !o.dryRun {
+		fmt.Fprintln(o.out, "the state, the briefs, the reports and the sessions stay; --remove deletes them with the plan")
 	}
-	if lanesKept > 0 && !o.dryRun {
-		fmt.Fprintln(stdout, "the lane worktrees and their branches stay; --remove-worktrees deletes them")
+	if n.lanesKept > 0 && !o.dryRun {
+		fmt.Fprintln(o.out, "the lane worktrees and their branches stay; --remove-worktrees deletes them")
 	}
-	if findings > 0 {
-		return 1
-	}
-	return 0
 }
 
 // clearPlan clears one encounter: the lanes, then the plan, then the run. An
@@ -186,7 +216,8 @@ func (o *clearOpts) clearPlan(path string, explicit bool) (clearOutcome, int) {
 	}
 	res := clearOutcome{lanes: len(lanes) > 0}
 	// The lanes go first: once the plan is gone nothing names the worktrees, and
-	// a lane that cannot be removed keeps its
+	// a lane that cannot be removed keeps its plan, so a second clear can try
+	// again.
 	if o.worktrees && !o.removeLanes(p, lanes) {
 		fmt.Fprintf(o.out, "kept %s: a lane could not be removed\n", plan.ShortPath(path))
 		res.kept, res.finding = true, true
@@ -267,7 +298,7 @@ func planLanes(p plan.Plan) []string {
 
 // removeLanes deletes the lane worktrees and their branches. Only an explicit
 // --remove-worktrees does this: a lane branch can hold work that never landed,
-// so deleting one is never implied by deleting the
+// so deleting one is never implied by deleting the plan.
 func (o *clearOpts) removeLanes(p plan.Plan, lanes []string) bool {
 	ok := true
 	for _, id := range lanes {
