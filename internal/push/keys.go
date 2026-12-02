@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math/big"
 	"os"
 	"strings"
 )
@@ -180,7 +179,7 @@ func newKeys(private, public []byte) (*Keys, error) {
 	if !bytes.Equal(ecdhKey.PublicKey().Bytes(), public) {
 		return nil, errors.New("public key does not belong to the private key")
 	}
-	signer, err := ecdsaKey(private, public)
+	signer, err := ecdsaKey(private)
 	if err != nil {
 		return nil, err
 	}
@@ -193,18 +192,14 @@ func newKeys(private, public []byte) (*Keys, error) {
 
 // ecdsaKey builds the ES256 signing key the VAPID token needs. crypto/ecdh
 // does the payload exchange and crypto/ecdsa signs the token; both read the
-// same scalar.
-func ecdsaKey(private, public []byte) (*ecdsa.PrivateKey, error) {
-	curve := elliptic.P256()
-	x := new(big.Int).SetBytes(public[1:33])
-	y := new(big.Int).SetBytes(public[33:65])
-	if !curve.IsOnCurve(x, y) {
-		return nil, errors.New("public key is not a point on P-256")
+// same scalar. The scalar is the same 32 raw bytes on disk, so the encoder is
+// the one the stored format already holds.
+func ecdsaKey(private []byte) (*ecdsa.PrivateKey, error) {
+	signer, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), private)
+	if err != nil {
+		return nil, fmt.Errorf("private key: %w", err)
 	}
-	return &ecdsa.PrivateKey{
-		PublicKey: ecdsa.PublicKey{Curve: curve, X: x, Y: y},
-		D:         new(big.Int).SetBytes(private),
-	}, nil
+	return signer, nil
 }
 
 // decodeBase64URL decodes the raw, unpadded base64url a browser reports. It

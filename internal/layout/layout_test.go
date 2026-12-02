@@ -628,8 +628,11 @@ func TestSwapSelfAndBack(t *testing.T) {
 	if got := AllPanes(root); len(got) != 2 || got[0] != "a" || got[1] != "b" {
 		t.Fatalf("a self-swap changed the tree: %v", got)
 	}
-	if !Swap(root, "a", "b") || !Swap(root, "a", "b") {
-		t.Fatal("a round-trip swap failed")
+	if !Swap(root, "a", "b") {
+		t.Fatal("the first swap of a round trip failed")
+	}
+	if !Swap(root, "a", "b") {
+		t.Fatal("the second swap of a round trip failed")
 	}
 	if got := AllPanes(root); got[0] != "a" || got[1] != "b" {
 		t.Fatalf("a round-trip swap changed the tree: %v", got)

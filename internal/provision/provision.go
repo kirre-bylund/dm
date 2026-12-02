@@ -2,9 +2,10 @@
 //
 // The kit is four artefacts from this repo: the dm-agent and dungeon-watch
 // extensions and the dm-fleet and dungeon skills. The binary carries them with
-// go:embed (package kit), so `dm provision` installs the teaching the binary
-// was built with and a release tarball needs no checkout. The dm checkout
-// itself may still link its working copy, so an edit there is live at once.
+// an embed directive (package kit), so `dm provision` installs the teaching the
+// binary was built with and a release tarball needs no checkout. The dm
+// checkout itself may still link its working copy, so an edit there is live at
+// once.
 //
 // Plan names the targets for one harness, Apply, Remove and Check carry the
 // plan out, and Installed answers what a harness holds for dm doctor. Copy

@@ -139,9 +139,10 @@ func scanLine(text string, depth int, inBlock bool) (int, bool, bool) {
 				i++
 			}
 		case quoted:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == '"' {
+			case '"':
 				quoted = false
 			}
 		case c == '"':

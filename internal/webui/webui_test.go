@@ -197,7 +197,7 @@ func TestFontsAreServedForThePage(t *testing.T) {
 		// The old path still answers, revalidating, for a page served before the
 		// version entered the URL.
 		old := get(t, srv.URL, "/static/fonts/"+name+"?t=t")
-		old.Body.Close()
+		_ = old.Body.Close()
 		if old.StatusCode != http.StatusOK {
 			t.Fatalf("%s: the unversioned path answers %d", name, old.StatusCode)
 		}
@@ -212,7 +212,7 @@ func TestFontsAreServedForThePage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		again.Body.Close()
+		_ = again.Body.Close()
 		if again.StatusCode != http.StatusNotModified {
 			t.Fatalf("%s: revalidated fetch status %d, want 304", name, again.StatusCode)
 		}

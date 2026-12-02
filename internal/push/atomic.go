@@ -30,19 +30,24 @@ func writeFileAtomic(path string, data []byte) error {
 		return fmt.Errorf("push: create temp file in %s: %w", dir, err)
 	}
 	name := tmp.Name()
-	defer os.Remove(name)
+	// The temp file is removed on every path: after a successful rename it is
+	// already gone, and on an error the failure being reported is the one that
+	// matters.
+	defer func() { _ = os.Remove(name) }()
+	// A close on an error path cannot change the error the caller sees, so the
+	// failure that led here is the one reported.
 	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("push: set mode on %s: %w", name, err)
 	}
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("push: write %s: %w", name, err)
 	}
 	// Sync before the rename: a VAPID key lost to a crash cannot be recovered,
 	// and every subscription a phone holds would go stale with it.
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("push: sync %s: %w", name, err)
 	}
 	if err := tmp.Close(); err != nil {
@@ -52,7 +57,9 @@ func writeFileAtomic(path string, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("push: open directory %s: %w", dir, err)
 	}
-	defer d.Close()
+	// Closing a read-only directory handle reports nothing the caller can act
+	// on; the sync below is the call whose result matters.
+	defer func() { _ = d.Close() }()
 	if err := os.Rename(name, path); err != nil {
 		return fmt.Errorf("push: rename %s to %s: %w", name, path, err)
 	}

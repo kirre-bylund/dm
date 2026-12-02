@@ -225,7 +225,7 @@ func TestKeysFailedOpenLeavesNoKeyFile(t *testing.T) {
 	if err := os.Chmod(dir, 0o300); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
 	if _, err := push.LoadOrCreateKeys(path); err == nil {
 		t.Fatal("LoadOrCreateKeys returned no error in a directory that cannot be opened")

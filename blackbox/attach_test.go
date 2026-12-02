@@ -117,7 +117,13 @@ func (a *attachTerm) waitExit(t *testing.T, budget time.Duration) {
 	done := make(chan error, 1)
 	go func() { done <- a.cmd.Wait() }()
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil {
+			a.mu.Lock()
+			tail := a.out.String()
+			a.mu.Unlock()
+			t.Fatalf("attach exited with %v; tail:\n%q", err, tail)
+		}
 	case <-time.After(budget):
 		a.mu.Lock()
 		tail := a.out.String()

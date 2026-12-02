@@ -176,6 +176,15 @@ func TestStateBodyIsTheStateADocument(t *testing.T) {
 			}
 		}
 	}
+	wantTokens := make([]string, 0, len(wantWins))
+	for id := range wantWins {
+		wantTokens = append(wantTokens, id)
+	}
+	sort.Strings(wantTokens)
+	sort.Strings(gotTokens)
+	if !reflect.DeepEqual(gotTokens, wantTokens) {
+		t.Fatalf("state workspaces = %v, want %v", gotTokens, wantTokens)
+	}
 	var wantWinsFlat []string
 	for _, ids := range wantWins {
 		wantWinsFlat = append(wantWinsFlat, ids...)

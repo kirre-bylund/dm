@@ -572,7 +572,7 @@ type boxSubProcess struct {
 	t    *testing.T
 	cmd  *exec.Cmd
 	news chan string
-	done chan error
+	done chan struct{}
 	errs *boxErrBuffer
 }
 
@@ -580,7 +580,7 @@ type boxSubProcess struct {
 func boxSubExec(t *testing.T, h *harness, env []string, args ...string) *boxSubProcess {
 	t.Helper()
 	p := &boxSubProcess{t: t, cmd: exec.Command(h.bin, args...), errs: &boxErrBuffer{},
-		news: make(chan string, 64), done: make(chan error, 1)}
+		news: make(chan string, 64), done: make(chan struct{}, 1)}
 	p.cmd.Env = env
 	p.cmd.Stderr = p.errs
 	out, err := p.cmd.StdoutPipe()
@@ -599,7 +599,10 @@ func boxSubExec(t *testing.T, h *harness, env []string, args ...string) *boxSubP
 			p.t.Errorf("sub stdout scan: %v", err)
 		}
 		close(p.news)
-		p.done <- p.cmd.Wait()
+		// stop kills the process, so Wait reports a signal and no caller can
+		// act on it. The channel says the goroutine is done, nothing more.
+		_ = p.cmd.Wait()
+		p.done <- struct{}{}
 	}()
 	t.Cleanup(p.stop)
 	return p

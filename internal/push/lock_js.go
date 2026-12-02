@@ -11,4 +11,4 @@ type fileLock struct{}
 func lockFile(string) (*fileLock, error) { return &fileLock{}, nil }
 
 // release has nothing to drop.
-func (l *fileLock) release() error { return nil }
+func (l *fileLock) release() {}
