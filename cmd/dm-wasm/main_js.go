@@ -1,18 +1,8 @@
-//go:build js && wasm
-
-// Command dm-wasm runs the real dm client in a browser tab. It is the spike
-// for a guided tour: proof that internal/client, which owns a terminal on a
-// real machine, runs with none.
-//
-// The client is the shipped one. The session on the other end of the pipe is
-// internal/websession: workspaces, windows and panes with a pretend shell in
-// each, no pty, no pane daemon and no server. See README.md for what that means
-// and what is left.
-//
 // This file is the page bridge only: the frame sink, the key channel, the
-// resize signal, the hub, the saved progress and the lesson. The session itself
-// has no build tags, so it is tested natively, and the tour's progress rules are
-// pure functions in progress.go, which is tested natively too.
+// resize signal and the saved progress. app_js.go holds the hub and the wiring
+// that starts the session. The session itself has no build tags, so it is
+// tested natively, and the tour's progress rules are pure functions in
+// progress.go, which is tested natively too.
 //
 // The page talks to it through one global, set before the program starts:
 //
@@ -31,14 +21,10 @@
 package main
 
 import (
-	"net"
-	"os"
 	"sync"
 	"syscall/js"
 	"time"
 
-	"dm/internal/client"
-	"dm/internal/keymap"
 	"dm/internal/lesson"
 	"dm/internal/theme"
 	"dm/internal/websession"
@@ -84,6 +70,39 @@ func (b *bridge) send(fn js.Value, p []byte) {
 	buf := js.Global().Get("Uint8Array").New(len(p))
 	js.CopyBytesToJS(buf, p)
 	fn.Invoke(buf)
+}
+
+// attachOut sets the frame sink and hands it every frame that arrived before it
+// was registered, in order.
+func (b *bridge) attachOut(fn js.Value) {
+	b.mu.Lock()
+	b.out = fn
+	held := b.pending
+	b.pending = nil
+	b.mu.Unlock()
+	for _, p := range held {
+		b.send(fn, p)
+	}
+}
+
+// attachEvents sets the event sink and hands it every event that arrived before
+// it was registered, in order.
+func (b *bridge) attachEvents(fn js.Value) {
+	b.mu.Lock()
+	b.events = fn
+	held := b.held
+	b.held = nil
+	b.mu.Unlock()
+	for _, ev := range held {
+		fn.Invoke(js.ValueOf(ev))
+	}
+}
+
+// setClipboard takes the page's clipboard, which may be none.
+func (b *bridge) setClipboard(fn js.Value) {
+	b.mu.Lock()
+	b.clip = fn
+	b.mu.Unlock()
 }
 
 // handover is the boot's fast forward. While it runs the lesson still advances,
@@ -399,216 +418,8 @@ func themeValue(th theme.Theme) map[string]any {
 }
 
 func main() {
-	size := &sizer{cols: 100, rows: 30}
-	b := &bridge{}
-	keys := make(chan []byte, 64)
-	winch := make(chan os.Signal, 1)
-	events := make(chan map[string]any, 64)
-
-	// The saved record decides the track and the step. It is hostile input:
-	// resumePlan answers the first track's first step for anything it cannot
-	// trust.
-	track, resumeAt := resumePlan(savedRaw())
-	l := lesson.Start(track)
-	hand := &handover{busy: resumeAt > 0}
-	forward := func(ev map[string]any) { report(events, l, hand, ev) }
-
-	// The hub first, so the page can name the track it plays and say it is
-	// resuming before any step is drawn. A boot that resumes draws no step:
-	// the fast forward draws the one the person reloaded on.
-	pushEvent(events, map[string]any{
-		"type": "lesson.tracks", "tracks": trackList(track.ID),
-		"resumeAt": resumeAt, "resuming": resumeAt > 0,
-	})
-	if resumeAt == 0 {
-		if _, step, ok := l.Current(); ok {
-			pushEvent(events, stepEvent("lesson.step", l, step))
-		}
-	}
-
-	// The prologue Run writes on a real machine: the alternate screen, a
-	// hidden cursor, a clear, and the mouse modes, without which the rail is
-	// never sent a click. Attach owns no terminal, so the harness opens the
-	// screen it draws on.
-	_, _ = b.Write([]byte("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H"))
-	_, _ = b.Write([]byte("\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?2004h"))
-
-	clientConn, serverConn := net.Pipe()
-	sess := websession.New(size.get, forward, serverConn)
-	go sess.Serve()
-	go func() {
-		// A browser page has no COLORTERM to detect: the canvas is 24-bit, so
-		// the harness names the depth instead of guessing it from an empty
-		// environment.
-		depth := theme.TrueColor
-		h := client.Harness{
-			Conn: clientConn, Out: b, Keys: keys, Winch: winch,
-			Size: size.get, Session: "spike", Depth: &depth,
-			// A tab has no filesystem, so the built-in keymap is the whole
-			// config. The file load would toast a missing home directory on
-			// the front door.
-			Keymap:    keymap.LoadDefault(),
-			Clipboard: b.clipboard,
-			OnEvent: func(e client.Event) {
-				ev := map[string]any{"type": e.Type}
-				if e.Name != "" {
-					ev["name"] = e.Name
-				}
-				if e.Type == "state" {
-					ev["panes"] = e.Panes
-					ev["focus"] = e.Focus
-					ev["rail"] = e.Rail
-					ev["zoom"] = e.Zoom
-					ev["sync"] = e.Sync
-				}
-				forward(ev)
-			},
-		}
-		_, _ = client.Attach(h)
-	}()
-	go drainEvents(b, events)
-	if resumeAt > 0 {
-		// The keys queue while the client attaches, so the first read loses
-		// nothing.
-		go resume(keys, l, hand, events, resumeAt)
-	}
-
-	// The ladder: one timer for the whole tour, reporting each rung once per
-	// step. The page draws what it hears. It waits while the fast forward owns
-	// the card, so a step it is replaying is not offered help.
-	go func() {
-		t := time.NewTicker(500 * time.Millisecond)
-		defer t.Stop()
-		last := lesson.NoHelp
-		lastStep := -1
-		for now := range t.C {
-			if hand.running() {
-				continue
-			}
-			level := l.Ladder(now)
-			at, step, ok := l.Current()
-			if !ok {
-				continue
-			}
-			if at != lastStep {
-				// A new step climbs on its own clock: the rung the last step
-				// reached says nothing about this one.
-				lastStep, last = at, lesson.NoHelp
-			}
-			if level == last {
-				continue
-			}
-			last = level
-			if level < lesson.Hint {
-				// The bottom rung is not help: a step that has just arrived has
-				// not stalled, so its hint stays back.
-				continue
-			}
-			pushEvent(events, map[string]any{
-				"type": "lesson.hint", "index": at + 1, "level": int(level),
-				"hint": step.Hint,
-			})
-		}
-	}()
-
-	api := map[string]any{
-		"showMe": js.FuncOf(func(_ js.Value, args []js.Value) any {
-			// Show me presses the keys through the same channel the page types
-			// on, one at a time, so the caps light and the step advances the
-			// way it does for a person.
-			stepKeys := l.Keys()
-			go func() {
-				for _, k := range stepKeys {
-					select {
-					case keys <- []byte(k.Bytes):
-					case <-time.After(time.Second):
-					}
-					time.Sleep(keyGap)
-				}
-			}()
-			return nil
-		}),
-		"tracks": js.FuncOf(func(_ js.Value, args []js.Value) any {
-			// The hub's content, from the same list the boot event carries, so
-			// the API and the page cannot disagree about a track.
-			return js.ValueOf(trackList(l.Track().ID))
-		}),
-		"pick": js.FuncOf(func(_ js.Value, args []js.Value) any {
-			// A track switch starts from a clean session: the choice is saved
-			// with no step, and the reload boots the new track at its first
-			// step. A name no track answers changes nothing.
-			if len(args) == 0 {
-				return nil
-			}
-			id := args[0].String()
-			if _, ok := lookupTrack(id); !ok {
-				return nil
-			}
-			// Nothing still running may write a step back: the reload boots
-			// the track the record names.
-			hand.halt()
-			saveProgress(progress{Track: id})
-			reload()
-			return nil
-		}),
-		"restart": js.FuncOf(func(_ js.Value, args []js.Value) any {
-			// A restart keeps the track and clears its step.
-			hand.halt()
-			clearStep(l)
-			reload()
-			return nil
-		}),
-		"onOutput": js.FuncOf(func(_ js.Value, args []js.Value) any {
-			b.mu.Lock()
-			b.out = args[0]
-			held := b.pending
-			b.pending = nil
-			b.mu.Unlock()
-			for _, p := range held {
-				b.send(b.out, p)
-			}
-			return nil
-		}),
-		"input": js.FuncOf(func(_ js.Value, args []js.Value) any {
-			select {
-			case keys <- []byte(args[0].String()):
-			default: // a page that types faster than the client reads
-			}
-			return nil
-		}),
-		"onClipboard": js.FuncOf(func(_ js.Value, args []js.Value) any {
-			b.mu.Lock()
-			b.clip = args[0]
-			b.mu.Unlock()
-			return nil
-		}),
-		"onEvent": js.FuncOf(func(_ js.Value, args []js.Value) any {
-			b.mu.Lock()
-			b.events = args[0]
-			held := b.held
-			b.held = nil
-			b.mu.Unlock()
-			for _, ev := range held {
-				b.events.Invoke(js.ValueOf(ev))
-			}
-			return nil
-		}),
-		"last": js.FuncOf(func(_ js.Value, args []js.Value) any {
-			return sess.LastRequest()
-		}),
-		"theme": js.FuncOf(func(_ js.Value, args []js.Value) any {
-			return js.ValueOf(themeValue(theme.DefaultTheme()))
-		}),
-		"resize": js.FuncOf(func(_ js.Value, args []js.Value) any {
-			size.set(args[0].Int(), args[1].Int())
-			select {
-			case winch <- resizeSignal{}:
-			default:
-			}
-			return nil
-		}),
-	}
-	js.Global().Set("dm", js.ValueOf(api))
+	a := newApp()
+	js.Global().Set("dm", js.ValueOf(a.api()))
 	if ready := js.Global().Get("onDmReady"); ready.Type() == js.TypeFunction {
 		ready.Invoke(js.Global().Get("dm"))
 	}
