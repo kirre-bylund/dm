@@ -1208,7 +1208,7 @@ func TestLaneCommitOutsidePathsBlocks(t *testing.T) {
 	}
 	note := st.Units["A"].Note
 	for _, want := range []string{"changed files outside your paths", "fleet.go",
-		"dungeon edit unit A --paths-add '<glob>'"} {
+		"dm plan edit unit A --paths-add '<glob>'"} {
 		if !strings.Contains(note, want) {
 			t.Fatalf("note %q must carry %q", note, want)
 		}
@@ -1454,7 +1454,7 @@ func blockedOutside(t *testing.T, u plan.UnitState, stdout string, files ...stri
 		t.Fatalf("unit %q, want blocked: %s\n%s", u.Status, u.Note, stdout)
 	}
 	want := append([]string{"changed files outside your paths",
-		"dungeon edit unit A --paths-add '<glob>'"}, files...)
+		"dm plan edit unit A --paths-add '<glob>'"}, files...)
 	for _, w := range want {
 		if !strings.Contains(u.Note, w) {
 			t.Fatalf("note %q must carry %q", u.Note, w)

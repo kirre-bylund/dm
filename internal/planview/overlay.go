@@ -131,7 +131,7 @@ func (m viewModel) detailOverlay() string {
 		b.WriteString(line + "\n")
 	}
 	if len(files) == 0 {
-		b.WriteString(dimStyle.Render("none. attach one with: dungeon attach "+u.ID+" <path>") + "\n")
+		b.WriteString(dimStyle.Render("none. attach one with: dm plan attach "+u.ID+" <path>") + "\n")
 	}
 
 	if us, ok := m.state.Units[u.ID]; ok && len(us.History) > 0 {

@@ -240,7 +240,7 @@ func Validate(p Plan) []Finding {
 		if role == RoleIntegrator && u.Accept != "" {
 			f = append(f, Finding{
 				EIntegratorAccept, at + ".accept",
-				fmt.Sprintf("integrator unit %q cannot set accept: its worktree is cut from base and does not contain the other writers' work. Drop the accept; dungeon land merges and re-gates", u.ID),
+				fmt.Sprintf("integrator unit %q cannot set accept: its worktree is cut from base and does not contain the other writers' work. Drop the accept; dm plan land merges and re-gates", u.ID),
 			})
 		}
 

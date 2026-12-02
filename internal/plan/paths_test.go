@@ -300,7 +300,7 @@ func TestCommittedWorkOutsideThePathsBlocks(t *testing.T) {
 	}
 	note := guarded.Units["A"].Note
 	for _, want := range []string{"changed files outside your paths", "elsewhere.txt",
-		"dungeon edit unit A --paths-add '<glob>'"} {
+		"dm plan edit unit A --paths-add '<glob>'"} {
 		if !strings.Contains(note, want) {
 			t.Fatalf("note %q must carry %q", note, want)
 		}

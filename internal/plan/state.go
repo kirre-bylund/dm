@@ -173,7 +173,7 @@ func PickToken(agents map[string]Agent, minions []Minion, gen func() string) (st
 		last = clash
 	}
 	return "", fmt.Errorf("no free agent name after %d tokens: %s is already live; "+
-		"stop the other run with dungeon down, or close that agent, then run dungeon up again",
+		"stop the other run with dm plan down, or close that agent, then run dm plan up again",
 		tokenTries, last)
 }
 

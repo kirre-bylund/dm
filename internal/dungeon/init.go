@@ -70,7 +70,7 @@ func initPlan(planPath, encounter, base string, force bool) error {
 	plan := fmt.Sprintf(`# dungeon plan. Edit this, then:
 #   dm plan check          # validates
 #   dm plan up             # spawns the lanes and dispatches
-#   dungeon view           # the live graph
+#   dm plan view           # the live graph
 encounter: %s
 repo: %s
 base: %s

@@ -139,7 +139,7 @@ func usage(w io.Writer) {
 
   dm plan attach <unit> <path>
       Keep a file with a unit: a brief, a report, a handoff note. It shows up
-      in the detail pane of dungeon view.
+      in the detail pane of dm plan view.
 
   dm plan up     [--all [--only name]] [--no-dispatch] [--split right|down|left|up]
       Spawn a workspace, a tab per role and a pane per minion. Panes grow to the

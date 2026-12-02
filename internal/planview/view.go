@@ -194,7 +194,7 @@ func loadSnapshot(planPath, statePath string) refreshedMsg {
 func loadSnapshotFor(session Session, planPath, statePath, backend string) refreshedMsg {
 	p, ok := loadValidPlan(planPath)
 	if !ok {
-		return refreshedMsg{err: fmt.Errorf("no usable plan at %s: run dungeon init or dungeon check", planPath)}
+		return refreshedMsg{err: fmt.Errorf("no usable plan at %s: run dm plan init or dm plan check", planPath)}
 	}
 	st, err := plan.LoadState(statePath)
 	if err != nil {

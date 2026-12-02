@@ -95,7 +95,7 @@ func editCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if len(rest) != 2 || (rest[0] != "unit" && rest[0] != "minion") {
-		fmt.Fprintln(stderr, "usage: dungeon edit unit|minion <id> [flags]")
+		fmt.Fprintln(stderr, "usage: dm plan edit unit|minion <id> [flags]")
 		return 2
 	}
 	t := target{section: rest[0] + "s", id: rest[1]}

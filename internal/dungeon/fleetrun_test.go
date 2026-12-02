@@ -1295,7 +1295,7 @@ func TestAnInterruptedLandDoesNotFabricateGateFailures(t *testing.T) {
 	if strings.Contains(text, "FAIL") {
 		t.Fatalf("a gate cut by the interrupt is not a failed gate:\n%s", text)
 	}
-	if !strings.Contains(text, "interrupted: lanes still working, run dungeon land --all again") {
+	if !strings.Contains(text, "interrupted: lanes still working, run dm plan land --all again") {
 		t.Fatalf("the land must say it was interrupted:\n%s", text)
 	}
 	if strings.Contains(text, "fleet branch") {
@@ -1383,7 +1383,7 @@ func TestAnInterruptedCombinedGateIsNotAFailure(t *testing.T) {
 	if strings.Contains(text, "is not good") {
 		t.Fatalf("an unjudged gate must not condemn the fleet branch:\n%s", text)
 	}
-	if !strings.Contains(text, "interrupted: lanes still working, run dungeon land --all again") {
+	if !strings.Contains(text, "interrupted: lanes still working, run dm plan land --all again") {
 		t.Fatalf("the land must say it was interrupted:\n%s", text)
 	}
 	if !strings.Contains(text, "fleet branch fleet/integration") {
