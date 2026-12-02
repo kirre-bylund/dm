@@ -33,6 +33,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	ctx, stopCtx := sweepContext(args[0])
 	defer stopCtx()
 
+	if code := nestedGuard(args[0], stderr); code != 0 {
+		return code
+	}
+
 	switch args[0] {
 	case "check":
 		return check(args[1:], stdout, stderr)
@@ -75,6 +79,31 @@ func run(args []string, stdout, stderr io.Writer) int {
 		usage(stderr)
 		return 2
 	}
+}
+
+// nestedVerbs are the commands that would start a plan. They refuse in a lane:
+// a lane is a unit's worktree, and a plan opened there dispatches a second
+// fleet inside the first one's tree.
+var nestedVerbs = map[string]bool{"init": true, "up": true, "next": true, "land": true}
+
+// nestedGuard refuses a nested plan. The reason comes from dispatch, which
+// reads the lane environment a spawned pane carries and, when there is none,
+// the worktree and the state that records it.
+func nestedGuard(verb string, stderr io.Writer) int {
+	if !nestedVerbs[verb] {
+		return 0
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return 0
+	}
+	reason := dispatch.NestedLane(dir)
+	if reason == "" {
+		return 0
+	}
+	fmt.Fprintf(stderr, "dungeon: %s\n", reason)
+	fmt.Fprintln(stderr, "dungeon: a lane does not start a plan; report blocked to the parent and stop")
+	return 2
 }
 
 // sweepContext carries the signals an operator sends to stop a sweep, for the
@@ -206,6 +235,10 @@ func usage(w io.Writer) {
 
   dm plan rail
       rail is retired; dm owns the agent rail.
+
+A lane refuses init, up, next and land. A spawned lane carries DM_ENCOUNTER,
+DM_MINION and DM_UNIT, and a lane worktree is recognised from its branch and
+the state that records it. A lane reports blocked, not a second plan.
 
 The plan defaults to `+plan.DefaultPlanPath+`. Extra encounters live at
 .dungeon/<name>/plan.yaml, each with its own state. With more than one,
