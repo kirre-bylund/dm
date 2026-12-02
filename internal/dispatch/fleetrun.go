@@ -352,6 +352,30 @@ type fleetSource struct {
 // its own gate, because half a fleet on one branch would be a lie about what the
 // fleet proved.
 func LandAll(ctx context.Context, o DispatchOpts, targets []*FleetTarget, branch string) (FleetLand, error) {
+	res, sources, withheld, err := landTargets(ctx, o, targets)
+	if err != nil || res.Held || withheld || len(sources) < 2 {
+		// One plan's integration branch is the whole result, so there is
+		// nothing to combine and nothing new to prove.
+		return res, err
+	}
+	sort.SliceStable(sources, func(i, j int) bool { return sources[i].PlanPath < sources[j].PlanPath })
+	repo, base := sources[0].Plan.Repo, sources[0].Plan.Base
+	res.Branch = branch
+	res.Worktree = BranchWorktreePath(repo, branch)
+	if err := plan.EnsureIntegrationWorktree(repo, base, res.Worktree, res.Branch); err != nil {
+		return res, err
+	}
+	if !mergeSources(o, &res, sources) {
+		return res, nil
+	}
+	gateCombined(ctx, o, &res, sources)
+	return res, nil
+}
+
+// landTargets lands every plan on its own integration branch and returns the
+// plans that produced a source to combine. A held plan stops the sweep, and a
+// conflicted plan or a failed gate withholds the combined branch.
+func landTargets(ctx context.Context, o DispatchOpts, targets []*FleetTarget) (FleetLand, []fleetSource, bool, error) {
 	var res FleetLand
 	var sources []fleetSource
 	withheld := false
@@ -360,17 +384,17 @@ func LandAll(ctx context.Context, o DispatchOpts, targets []*FleetTarget, branch
 		to.PlanPath, to.StatePath = t.PlanPath, t.StatePath
 		r, err := Land(ctx, to, t.Plan, &t.State)
 		if err != nil {
-			return res, err
+			return res, nil, false, err
 		}
 		if err := plan.SaveState(t.StatePath, t.State); err != nil {
-			return res, err
+			return res, nil, false, err
 		}
 		res.Plans = append(res.Plans, FleetLandPlan{Encounter: t.Encounter(), Result: r})
 		if r.Held {
 			// The operator stopped the sweep mid-gate. Nothing after this point
 			// was judged or landed, so the sweep stops and claims nothing.
 			res.Held = true
-			return res, nil
+			return res, nil, false, nil
 		}
 		switch {
 		case r.Conflict != "" || !GatesPassed(r):
@@ -388,19 +412,13 @@ func LandAll(ctx context.Context, o DispatchOpts, targets []*FleetTarget, branch
 			})
 		}
 	}
-	if withheld || len(sources) < 2 {
-		// One plan's integration branch is the whole result, so there is
-		// nothing to combine and nothing new to prove.
-		return res, nil
-	}
+	return res, sources, withheld, nil
+}
 
-	sort.SliceStable(sources, func(i, j int) bool { return sources[i].PlanPath < sources[j].PlanPath })
-	repo, base := sources[0].Plan.Repo, sources[0].Plan.Base
-	res.Branch = branch
-	res.Worktree = BranchWorktreePath(repo, branch)
-	if err := plan.EnsureIntegrationWorktree(repo, base, res.Worktree, res.Branch); err != nil {
-		return res, err
-	}
+// mergeSources merges each plan's integration branch into the combined tree. It
+// reports whether the merge went through: a conflict is recorded in res and
+// aborts the merge.
+func mergeSources(o DispatchOpts, res *FleetLand, sources []fleetSource) bool {
 	for _, src := range sources {
 		ids := make([]string, 0, len(src.Units))
 		for _, id := range src.Units {
@@ -412,41 +430,44 @@ func LandAll(ctx context.Context, o DispatchOpts, targets []*FleetTarget, branch
 			if _, abortErr := plan.GitRun(res.Worktree, "merge", "--abort"); abortErr != nil {
 				fmt.Fprintf(o.Out, "could not abort the merge in %s: %v\n", res.Worktree, abortErr)
 			}
-			return res, nil
+			return false
 		}
 		res.Merged = append(res.Merged, ids...)
 	}
+	return true
+}
 
-	// The gate is each unit's own accept command, run against the combined
-	// tree. A unit that passed on its plan's integration branch can still fail
-	// here, which is the point of combining before believing anything.
-	if !o.SkipGate {
-		for _, src := range sources {
-			for _, id := range src.Units {
-				u, ok := plan.FindUnit(src.Plan, id)
-				if !ok || u.Accept == "" {
-					continue
-				}
-				cmdCtx, cancel := AcceptContext(ctx, o)
-				out, err := AcceptCommand(cmdCtx, res.Worktree, u.Accept)
-				// The cause must be read before cancel, or every failed gate
-				// would look like an interrupted one.
-				held := err != nil && AcceptCutShort(cmdCtx, o)
-				cancel()
-				if held {
-					// The operator interrupted the sweep and this gate was killed
-					// with it. It was not judged, so it is not a failed gate, and
-					// no further gate runs under a cancelled context.
-					res.Held = true
-					return res, nil
-				}
-				res.Gate = append(res.Gate, GateResult{
-					Unit: src.Encounter + "/" + id, Command: u.Accept, OK: err == nil, Receipt: LastLine(string(out)),
-				})
+// gateCombined runs each unit's own accept command against the combined tree.
+// A unit that passed on its plan's integration branch can still fail here,
+// which is the point of combining before believing anything.
+func gateCombined(ctx context.Context, o DispatchOpts, res *FleetLand, sources []fleetSource) {
+	if o.SkipGate {
+		return
+	}
+	for _, src := range sources {
+		for _, id := range src.Units {
+			u, ok := plan.FindUnit(src.Plan, id)
+			if !ok || u.Accept == "" {
+				continue
 			}
+			cmdCtx, cancel := AcceptContext(ctx, o)
+			out, err := AcceptCommand(cmdCtx, res.Worktree, u.Accept)
+			// The cause must be read before cancel, or every failed gate
+			// would look like an interrupted one.
+			held := err != nil && AcceptCutShort(cmdCtx, o)
+			cancel()
+			if held {
+				// The operator interrupted the sweep and this gate was killed
+				// with it. It was not judged, so it is not a failed gate, and
+				// no further gate runs under a cancelled context.
+				res.Held = true
+				return
+			}
+			res.Gate = append(res.Gate, GateResult{
+				Unit: src.Encounter + "/" + id, Command: u.Accept, OK: err == nil, Receipt: LastLine(string(out)),
+			})
 		}
 	}
-	return res, nil
 }
 
 // GatesPassed reports whether a plan's own land gates all passed. A plan with
