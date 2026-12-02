@@ -1,11 +1,15 @@
 package cli
 
 // The provision verb end to end, against a temp home and a temp checkout:
-// apply, the idempotent second run, --print, --check, --uninstall, and the two
-// refusals. Every test moves HOME and the working directory, so none runs
-// parallel and none touches the operator's pi tree.
+// copy install, the idempotent second run, --print, --check with its stale and
+// foreign states, --uninstall, the claude adapter, and the refusals. Every test
+// moves HOME and the working directory, so none runs parallel and none touches
+// the operator's harnesses.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,8 +18,8 @@ import (
 	"dm/internal/testutil"
 )
 
-// provisionFixture is a temp checkout with the artefacts and a temp home with a
-// pi tree, entered as the working directory and HOME.
+// provisionFixture is a temp checkout and a temp home with a pi tree, entered
+// as the working directory and HOME.
 type provisionFixture struct {
 	home string
 	repo string
@@ -24,18 +28,21 @@ type provisionFixture struct {
 const (
 	extensionPath    = "skills/dm-agent/dm-agent.ts"
 	dungeonWatchPath = "skills/dungeon/dungeon-watch.ts"
-	skillPath        = "skills/dm-fleet"
+	fleetSkillPath   = "skills/dm-fleet/SKILL.md"
 	dungeonSkillPath = "skills/dungeon/SKILL.md"
-	extensionLink    = ".pi/agent/extensions/dm-agent.ts"
-	dungeonWatchLink = ".pi/agent/extensions/dungeon-watch.ts"
-	skillLink        = ".pi/agent/skills/dm-fleet"
-	dungeonSkillLink = ".pi/agent/skills/dungeon"
+
+	piDir         = ".pi/agent"
+	extensionFile = ".pi/agent/extensions/dm-agent.ts"
+	watchFile     = ".pi/agent/extensions/dungeon-watch.ts"
+	fleetSkill    = ".pi/agent/skills/dm-fleet/SKILL.md"
+	dungeonSkill  = ".pi/agent/skills/dungeon/SKILL.md"
+	stampFile     = ".pi/agent/.dm-provision.json"
 )
 
 func newProvisionFixture(t *testing.T) provisionFixture {
 	t.Helper()
 	f := provisionFixture{home: t.TempDir(), repo: t.TempDir()}
-	for _, path := range []string{extensionPath, dungeonWatchPath, skillPath, dungeonSkillPath} {
+	for _, path := range []string{extensionPath, dungeonWatchPath, fleetSkillPath, dungeonSkillPath} {
 		full := filepath.Join(f.repo, path)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			t.Fatal(err)
@@ -44,7 +51,7 @@ func newProvisionFixture(t *testing.T) provisionFixture {
 			t.Fatal(err)
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(f.home, ".pi", "agent"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(f.home, piDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", f.home)
@@ -52,18 +59,66 @@ func newProvisionFixture(t *testing.T) provisionFixture {
 	return f
 }
 
-// readLink returns what the harness entry points at, or empty when nothing is
-// there.
-func (f provisionFixture) readLink(t *testing.T, link string) string {
+// claude adds a Claude Code tree to the fixture home.
+func (f provisionFixture) claude(t *testing.T) {
 	t.Helper()
-	got, err := os.Readlink(filepath.Join(f.home, link))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return ""
-		}
-		t.Fatalf("readlink %s: %v", link, err)
+	if err := os.MkdirAll(filepath.Join(f.home, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	return got
+}
+
+// read returns a file under the fixture home.
+func (f provisionFixture) read(t *testing.T, rel string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(f.home, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatalf("read %s: %v", rel, err)
+	}
+	return string(b)
+}
+
+// exists reports whether a path under the fixture home is there.
+func (f provisionFixture) exists(rel string) bool {
+	_, err := os.Lstat(filepath.Join(f.home, filepath.FromSlash(rel)))
+	return err == nil
+}
+
+// stamp is the record a copy install leaves, as this test reads it.
+type stamp struct {
+	Harness string `json:"harness"`
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+	Files   []struct {
+		Path string `json:"path"`
+		Sum  string `json:"sum"`
+	} `json:"files"`
+}
+
+func (f provisionFixture) stamp(t *testing.T) stamp {
+	t.Helper()
+	var s stamp
+	if err := json.Unmarshal([]byte(f.read(t, stampFile)), &s); err != nil {
+		t.Fatalf("stamp: %v", err)
+	}
+	return s
+}
+
+func (f provisionFixture) writeStamp(t *testing.T, s stamp) {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.home, filepath.FromSlash(stampFile)), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// digestOf is the sha256 a stamp records for a body. A test forges an older
+// install by writing the file and recording the digest it has.
+func digestOf(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return hex.EncodeToString(sum[:])
 }
 
 // runProvisionVerb runs the verb and keeps every line it printed.
@@ -74,42 +129,41 @@ func runProvisionVerb(t *testing.T, argv ...string) (string, error) {
 	return out, runErr
 }
 
-// TestProvisionAppliesEveryLink proves the default run creates every link into
-// the harness and names what it changed.
-func TestProvisionAppliesEveryLink(t *testing.T) {
+// TestProvisionCopiesTheKit proves the default run writes the embedded kit into
+// the pi tree, stamps the harness, and that a second run changes nothing.
+func TestProvisionCopiesTheKit(t *testing.T) {
 	f := newProvisionFixture(t)
 	out, err := runProvisionVerb(t, "provision")
 	if err != nil {
 		t.Fatalf("dm provision: %v", err)
-	}
-	if got, want := f.readLink(t, extensionLink), filepath.Join(f.repo, extensionPath); got != want {
-		t.Errorf("extension link names %q, want %q", got, want)
-	}
-	if got, want := f.readLink(t, dungeonWatchLink), filepath.Join(f.repo, dungeonWatchPath); got != want {
-		t.Errorf("dungeon-watch link names %q, want %q", got, want)
-	}
-	if got, want := f.readLink(t, skillLink), filepath.Join(f.repo, skillPath); got != want {
-		t.Errorf("skill link names %q, want %q", got, want)
-	}
-	if got, want := f.readLink(t, dungeonSkillLink), filepath.Join(f.repo, "skills/dungeon"); got != want {
-		t.Errorf("dungeon skill link names %q, want %q", got, want)
 	}
 	if got := strings.Count(out, "created"); got != 4 {
 		t.Errorf("dm provision printed %q, want four created lines", out)
 	}
-}
-
-// TestProvisionIsIdempotent proves a second apply says unchanged and leaves
-// the links alone.
-func TestProvisionIsIdempotent(t *testing.T) {
-	f := newProvisionFixture(t)
-	if _, err := runProvisionVerb(t, "provision"); err != nil {
-		t.Fatalf("dm provision: %v", err)
+	if !strings.HasPrefix(out, "pi\t") {
+		t.Errorf("dm provision does not name the harness: %q", out)
 	}
-	before := f.readLink(t, skillLink)
-	out, err := runProvisionVerb(t, "provision")
+	for _, rel := range []string{extensionFile, watchFile, fleetSkill, dungeonSkill} {
+		if !f.exists(rel) {
+			t.Errorf("dm provision did not write %s", rel)
+		}
+	}
+	if got := f.read(t, fleetSkill); !strings.Contains(got, "dm-fleet") || strings.TrimSpace(got) == "kit" {
+		t.Errorf("the installed skill is not the embedded one: %q", got)
+	}
+	s := f.stamp(t)
+	if s.Harness != "pi" || s.Version == "" || s.Commit == "" {
+		t.Errorf("stamp = %+v, want the harness and the binary", s)
+	}
+	// Six files: the two extensions, dm-fleet's two, and the dungeon skill's
+	// SKILL.md and watch extension.
+	if len(s.Files) != 6 {
+		t.Errorf("stamp holds %d files, want 6", len(s.Files))
+	}
+
+	out, err = runProvisionVerb(t, "provision")
 	if err != nil {
-		t.Fatalf("dm provision: %v", err)
+		t.Fatalf("second dm provision: %v", err)
 	}
 	if got := strings.Count(out, "unchanged"); got != 4 {
 		t.Errorf("second dm provision printed %q, want four unchanged lines", out)
@@ -117,41 +171,63 @@ func TestProvisionIsIdempotent(t *testing.T) {
 	if strings.Contains(out, "created") || strings.Contains(out, "replaced") {
 		t.Errorf("second dm provision claims a change: %q", out)
 	}
-	if got := f.readLink(t, skillLink); got != before {
-		t.Errorf("second dm provision moved the skill link to %q", got)
+}
+
+// TestProvisionCopiesIntoClaudeToo proves the adapter seam: a machine with both
+// harnesses gets the two skills in Claude and no extension there.
+func TestProvisionCopiesIntoClaudeToo(t *testing.T) {
+	f := newProvisionFixture(t)
+	f.claude(t)
+	out, err := runProvisionVerb(t, "provision")
+	if err != nil {
+		t.Fatalf("dm provision: %v", err)
+	}
+	if got := strings.Count(out, "created"); got != 6 {
+		t.Errorf("dm provision printed %q, want six created lines", out)
+	}
+	for _, rel := range []string{".claude/skills/dm-fleet/SKILL.md", ".claude/skills/dungeon/SKILL.md"} {
+		if !f.exists(rel) {
+			t.Errorf("dm provision did not write %s", rel)
+		}
+	}
+	if f.exists(".claude/extensions") {
+		t.Error("dm provision gave claude an extension directory")
+	}
+	if got := f.read(t, ".claude/.dm-provision.json"); !strings.Contains(got, `"claude"`) {
+		t.Errorf("claude stamp does not name claude: %q", got)
 	}
 }
 
-// TestProvisionPrintWritesNothing proves --print reports the plan and leaves
-// both targets alone.
+// TestProvisionPrintWritesNothing proves --print reports both harnesses and
+// leaves the targets alone.
 func TestProvisionPrintWritesNothing(t *testing.T) {
 	f := newProvisionFixture(t)
+	f.claude(t)
 	out, err := runProvisionVerb(t, "provision", "--print")
 	if err != nil {
 		t.Fatalf("dm provision --print: %v", err)
 	}
-	for _, link := range []string{extensionLink, dungeonWatchLink, skillLink} {
-		if got := f.readLink(t, link); got != "" {
-			t.Errorf("dm provision --print wrote %s -> %q", link, got)
+	for _, rel := range []string{extensionFile, fleetSkill, ".claude/skills/dm-fleet/SKILL.md"} {
+		if f.exists(rel) {
+			t.Errorf("dm provision --print wrote %s", rel)
 		}
 	}
-	for _, want := range []string{"missing", "dm-agent.ts", "dm-fleet", filepath.Join(f.repo, extensionPath)} {
+	for _, want := range []string{"pi\tmissing", "claude\tmissing", "the embedded kit"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("dm provision --print does not carry %q: %q", want, out)
 		}
 	}
 }
 
-// TestProvisionCheckNamesEachBadTarget proves --check fails on every state it
-// must refuse and names the target and the state, and passes once both links
-// are in place.
+// TestProvisionCheckNamesEachBadTarget proves --check fails on a missing
+// target, passes once the copy is in place, and names the harness.
 func TestProvisionCheckNamesEachBadTarget(t *testing.T) {
 	f := newProvisionFixture(t)
 	out, err := runProvisionVerb(t, "provision", "--check")
 	if err == nil {
 		t.Fatal("dm provision --check passed on a missing install")
 	}
-	for _, want := range []string{"dm-agent.ts (missing)", "dm-fleet (missing)"} {
+	for _, want := range []string{"pi/dm-agent.ts (missing)", "pi/dm-fleet (missing)"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("check refusal misses %q: %v", want, err)
 		}
@@ -161,7 +237,7 @@ func TestProvisionCheckNamesEachBadTarget(t *testing.T) {
 	}
 
 	// A regular file where the extension goes is foreign, never replaced.
-	foreign := filepath.Join(f.home, extensionLink)
+	foreign := filepath.Join(f.home, extensionFile)
 	if err := os.MkdirAll(filepath.Dir(foreign), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -169,31 +245,54 @@ func TestProvisionCheckNamesEachBadTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := runProvisionVerb(t, "provision", "--check"); err == nil ||
-		!strings.Contains(err.Error(), "dm-agent.ts (foreign)") {
+		!strings.Contains(err.Error(), "pi/dm-agent.ts (foreign)") {
 		t.Fatalf("check over a regular file = %v, want a foreign refusal", err)
 	}
 	if b, err := os.ReadFile(foreign); err != nil || string(b) != "mine\n" {
 		t.Fatalf("check disturbed the regular file: %q, %v", b, err)
 	}
+	if _, err := runProvisionVerb(t, "provision"); err == nil {
+		t.Fatal("dm provision overwrote a foreign file")
+	}
 }
 
-// TestProvisionCheckNamesADanglingLink proves a link whose source is gone is
-// dangling, not ok.
-func TestProvisionCheckNamesADanglingLink(t *testing.T) {
+// TestProvisionCheckReportsStale proves the new state reaches the verb: files
+// an older dm wrote read stale, and the check refuses them by name.
+func TestProvisionCheckReportsStale(t *testing.T) {
 	f := newProvisionFixture(t)
 	if _, err := runProvisionVerb(t, "provision"); err != nil {
 		t.Fatalf("dm provision: %v", err)
 	}
-	if err := os.Remove(filepath.Join(f.repo, skillPath)); err != nil {
+	fleet := filepath.Join(f.home, filepath.FromSlash(fleetSkill))
+	if err := os.WriteFile(fleet, []byte("old skill\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := runProvisionVerb(t, "provision", "--check")
-	if err == nil || !strings.Contains(err.Error(), "dm-fleet (dangling)") {
-		t.Fatalf("check over a dangling link = %v, want a dangling refusal", err)
+	s := f.stamp(t)
+	s.Version, s.Commit = "0.0.1", "deadbee"
+	for i := range s.Files {
+		if s.Files[i].Path == "skills/dm-fleet/SKILL.md" {
+			s.Files[i].Sum = digestOf("old skill\n")
+		}
+	}
+	f.writeStamp(t, s)
+
+	if _, err := runProvisionVerb(t, "provision", "--check"); err == nil ||
+		!strings.Contains(err.Error(), "pi/dm-fleet (stale)") {
+		t.Fatalf("check over an older install = %v, want a stale refusal", err)
+	}
+	out, err := runProvisionVerb(t, "provision")
+	if err != nil {
+		t.Fatalf("dm provision: %v", err)
+	}
+	if !strings.Contains(out, "replaced") {
+		t.Errorf("refresh printed %q, want a replaced line", out)
+	}
+	if got := f.read(t, fleetSkill); got == "old skill\n" {
+		t.Error("dm provision left the stale skill in place")
 	}
 }
 
-// TestProvisionCheckExitsClean proves every link in place is a silent success.
+// TestProvisionCheckExitsClean proves every target in place is a silent success.
 func TestProvisionCheckExitsClean(t *testing.T) {
 	newProvisionFixture(t)
 	if _, err := runProvisionVerb(t, "provision"); err != nil {
@@ -208,50 +307,92 @@ func TestProvisionCheckExitsClean(t *testing.T) {
 	}
 }
 
-// TestProvisionUninstallKeepsAFileItDidNotMake proves --uninstall removes the
-// link it owns and leaves a regular file at the other target alone.
+// TestProvisionUninstallRemovesTheCopies proves --uninstall takes the files and
+// the stamp away, and leaves a hand-written skill directory beside them.
+func TestProvisionUninstallRemovesTheCopies(t *testing.T) {
+	f := newProvisionFixture(t)
+	mine := filepath.Join(f.home, ".pi/agent/skills/mine")
+	if err := os.MkdirAll(mine, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mine, "SKILL.md"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runProvisionVerb(t, "provision"); err != nil {
+		t.Fatalf("dm provision: %v", err)
+	}
+	out, err := runProvisionVerb(t, "provision", "--uninstall")
+	if err != nil {
+		t.Fatalf("dm provision --uninstall: %v", err)
+	}
+	if got := strings.Count(out, "removed"); got != 4 {
+		t.Errorf("uninstall printed %q, want four removed lines", out)
+	}
+	for _, rel := range []string{extensionFile, watchFile, fleetSkill, dungeonSkill, stampFile} {
+		if f.exists(rel) {
+			t.Errorf("uninstall left %s", rel)
+		}
+	}
+	if !f.exists(".pi/agent/skills/mine/SKILL.md") {
+		t.Error("uninstall removed a skill directory it did not make")
+	}
+}
+
+// TestProvisionUninstallKeepsAFileItDidNotMake proves an edited file is kept and
+// reported, and the stamp stays because a file it names is still there.
 func TestProvisionUninstallKeepsAFileItDidNotMake(t *testing.T) {
 	f := newProvisionFixture(t)
 	if _, err := runProvisionVerb(t, "provision"); err != nil {
 		t.Fatalf("dm provision: %v", err)
 	}
-	if err := os.Remove(filepath.Join(f.home, skillLink)); err != nil {
-		t.Fatal(err)
-	}
-	mine := filepath.Join(f.home, skillLink)
-	if err := os.WriteFile(mine, []byte("mine\n"), 0o644); err != nil {
+	edited := filepath.Join(f.home, filepath.FromSlash(fleetSkill))
+	if err := os.WriteFile(edited, []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out, err := runProvisionVerb(t, "provision", "--uninstall")
 	if err != nil {
 		t.Fatalf("dm provision --uninstall: %v", err)
 	}
-	if got := f.readLink(t, extensionLink); got != "" {
-		t.Errorf("uninstall left the owned link %s -> %q", extensionLink, got)
+	if !strings.Contains(out, "kept") || !strings.Contains(out, "removed") {
+		t.Errorf("uninstall printed %q, want a kept and a removed line", out)
 	}
-	if b, err := os.ReadFile(mine); err != nil || string(b) != "mine\n" {
-		t.Fatalf("uninstall removed the regular file: %q, %v", b, err)
+	if b, err := os.ReadFile(edited); err != nil || string(b) != "mine\n" {
+		t.Fatalf("uninstall took the edited file: %q, %v", b, err)
 	}
-	for _, want := range []string{"removed", "kept"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("uninstall printed %q, want a %q line", out, want)
-		}
+	if !f.exists(stampFile) {
+		t.Error("uninstall dropped the stamp with a kept file")
 	}
 }
 
-// TestProvisionRefusesWithoutPiDir proves an absent harness is a named refusal
-// that says which harness it could not find. The engine names no harness; the
-// verb names pi because pi is the adapter it calls today.
-func TestProvisionRefusesWithoutPiDir(t *testing.T) {
+// TestProvisionNeedsNoCheckout proves a tarball install works: the kit comes
+// from the binary, so the verb runs anywhere.
+func TestProvisionNeedsNoCheckout(t *testing.T) {
+	f := newProvisionFixture(t)
+	t.Chdir(t.TempDir())
+	out, err := runProvisionVerb(t, "provision")
+	if err != nil {
+		t.Fatalf("dm provision outside a checkout: %v", err)
+	}
+	if got := strings.Count(out, "created"); got != 4 {
+		t.Errorf("dm provision printed %q, want four created lines", out)
+	}
+	if !f.exists(dungeonSkill) {
+		t.Error("dm provision outside a checkout installed no skill")
+	}
+}
+
+// TestProvisionRefusesWithoutAHarness proves a machine with neither tree is a
+// named refusal that says which directories it looked for.
+func TestProvisionRefusesWithoutAHarness(t *testing.T) {
 	newProvisionFixture(t)
 	if err := os.RemoveAll(filepath.Join(os.Getenv("HOME"), ".pi")); err != nil {
 		t.Fatal(err)
 	}
 	_, err := runProvisionVerb(t, "provision")
 	if err == nil {
-		t.Fatal("dm provision without a pi tree was accepted")
+		t.Fatal("dm provision with no harness tree was accepted")
 	}
-	for _, want := range []string{"harness directory is absent", "(pi)"} {
+	for _, want := range []string{"no harness directory", ".pi/agent", ".claude"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal misses %q: %v", want, err)
 		}
@@ -270,17 +411,6 @@ func TestProvisionRefusesTwoActions(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "exclusive") {
 			t.Fatalf("dm %v = %v, want an exclusivity refusal", argv, err)
 		}
-	}
-}
-
-// TestProvisionRefusesOutsideACheckout proves a working directory with no dm
-// checkout above it is refused instead of linking a file that is not there.
-func TestProvisionRefusesOutsideACheckout(t *testing.T) {
-	newProvisionFixture(t)
-	t.Chdir(t.TempDir())
-	_, err := runProvisionVerb(t, "provision")
-	if err == nil || !strings.Contains(err.Error(), "no dm checkout") {
-		t.Fatalf("dm provision outside a checkout = %v, want a named refusal", err)
 	}
 }
 

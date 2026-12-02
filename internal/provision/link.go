@@ -13,14 +13,18 @@ import (
 type State string
 
 const (
-	// StateOK is a symlink whose target exists inside the repo root.
+	// StateOK is a target holding exactly what this binary installs: a link
+	// into the checkout in link mode, a match byte for byte in copy mode.
 	StateOK State = "ok"
-	// StateMissing is nothing at the link path.
+	// StateMissing is nothing at the target.
 	StateMissing State = "missing"
-	// StateDangling is a symlink whose target does not exist.
+	// StateDangling is a link whose target does not exist.
 	StateDangling State = "dangling"
-	// StateForeign is an entry provision did not make: a regular file, a
-	// directory, or a symlink that resolves outside the repo root.
+	// StateStale is an install this binary would change: a copy an older dm
+	// wrote, a partly removed copy, or a checkout link where a copy belongs.
+	StateStale State = "stale"
+	// StateForeign is an entry provision did not write, or one the operator
+	// has edited since.
 	StateForeign State = "foreign"
 )
 
@@ -28,8 +32,9 @@ const (
 type Status struct {
 	Target Target
 	State  State
-	// Points is the path the link names, resolved against the link's own
-	// directory. It is empty when nothing sits at the link path.
+	// Points is the path a link names, resolved against the link's own
+	// directory. It is empty when nothing sits at the link path, and for a
+	// copy install, which has no link.
 	Points string
 }
 
@@ -52,6 +57,57 @@ type Change struct {
 
 // Check reports the state of every target and writes nothing.
 func Check(p Plan) ([]Status, error) {
+	switch p.Mode {
+	case ModeLink:
+		return checkLinks(p)
+	case ModeCopy:
+		return checkCopies(p)
+	}
+	return nil, fmt.Errorf("provision: unknown mode %q", p.Mode)
+}
+
+// OK reports whether every target is ok. It is the condition the verb exits
+// non-zero on.
+func OK(statuses []Status) bool {
+	for _, s := range statuses {
+		if s.State != StateOK {
+			return false
+		}
+	}
+	return true
+}
+
+// Apply writes the plan: it creates a missing target, replaces one an older dm
+// wrote, and leaves a current target alone. It refuses before it touches
+// anything when a target holds something dm did not write, because half an
+// install is worse than none.
+func Apply(p Plan) ([]Change, error) {
+	switch p.Mode {
+	case ModeLink:
+		return applyLinks(p)
+	case ModeCopy:
+		return applyCopies(p)
+	}
+	return nil, fmt.Errorf("provision: unknown mode %q", p.Mode)
+}
+
+// Remove takes an install away. It deletes only what dm wrote: a link into the
+// checkout, or a file whose bytes it installed. Anything else, including a
+// file the operator edited, stays and is reported as kept.
+func Remove(p Plan) ([]Change, error) {
+	switch p.Mode {
+	case ModeLink:
+		return removeLinks(p)
+	case ModeCopy:
+		return removeCopies(p)
+	}
+	return nil, fmt.Errorf("provision: unknown mode %q", p.Mode)
+}
+
+// checkLinks reports each target's link state. A link is ok only when it
+// resolves inside the repo root and exists, so a checkout that lost an
+// artefact shows as dangling rather than live.
+func checkLinks(p Plan) ([]Status, error) {
 	statuses := make([]Status, 0, len(p.Targets))
 	for _, t := range p.Targets {
 		fi, err := os.Lstat(t.Link)
@@ -86,28 +142,15 @@ func Check(p Plan) ([]Status, error) {
 	return statuses, nil
 }
 
-// OK reports whether every target is ok. It is the condition the verb exits
-// non-zero on.
-func OK(statuses []Status) bool {
-	for _, s := range statuses {
-		if s.State != StateOK {
-			return false
-		}
-	}
-	return true
-}
-
-// Apply writes the plan: it creates a missing link, replaces a link that
-// points elsewhere, and leaves a correct link alone. It refuses before it
-// touches anything when a target holds a regular file or a directory, because
-// half an install is worse than none.
-func Apply(p Plan) ([]Change, error) {
-	if err := guard(p); err != nil {
+// applyLinks rewrites the links the plan names. A checkout link is the only
+// thing it makes, so a regular file or a directory at a target is refused.
+func applyLinks(p Plan) ([]Change, error) {
+	if err := guardLinks(p); err != nil {
 		return nil, err
 	}
 	changes := make([]Change, 0, len(p.Targets))
 	for _, t := range p.Targets {
-		change, err := applyTarget(t)
+		change, err := applyLink(t)
 		if err != nil {
 			return changes, err
 		}
@@ -116,43 +159,9 @@ func Apply(p Plan) ([]Change, error) {
 	return changes, nil
 }
 
-// Remove deletes a link only when the path it names sits inside the repo root.
-// A regular file, a directory, or a link that points elsewhere is left in
-// place and reported as kept.
-func Remove(p Plan) ([]Change, error) {
-	changes := make([]Change, 0, len(p.Targets))
-	for _, t := range p.Targets {
-		fi, err := os.Lstat(t.Link)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			changes = append(changes, Change{Target: t, Action: ActionUnchanged})
-			continue
-		case err != nil:
-			return changes, fmt.Errorf("provision: remove %s: %w", t.Link, err)
-		}
-		if fi.Mode()&fs.ModeSymlink == 0 {
-			changes = append(changes, Change{Target: t, Action: ActionKept})
-			continue
-		}
-		points, err := linkTarget(t.Link)
-		if err != nil {
-			return changes, fmt.Errorf("provision: remove %s: %w", t.Link, err)
-		}
-		if !insideRoot(p.RepoRoot, points) {
-			changes = append(changes, Change{Target: t, Action: ActionKept})
-			continue
-		}
-		if err := os.Remove(t.Link); err != nil {
-			return changes, fmt.Errorf("provision: remove %s: %w", t.Link, err)
-		}
-		changes = append(changes, Change{Target: t, Action: ActionRemoved})
-	}
-	return changes, nil
-}
-
-// guard refuses the whole plan when one target holds something provision did
-// not make.
-func guard(p Plan) error {
+// guardLinks refuses the whole plan when one target holds something provision
+// did not make.
+func guardLinks(p Plan) error {
 	for _, t := range p.Targets {
 		fi, err := os.Lstat(t.Link)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -168,7 +177,7 @@ func guard(p Plan) error {
 	return nil
 }
 
-func applyTarget(t Target) (Change, error) {
+func applyLink(t Target) (Change, error) {
 	fi, err := os.Lstat(t.Link)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(filepath.Dir(t.Link), 0o755); err != nil {
@@ -199,6 +208,40 @@ func applyTarget(t Target) (Change, error) {
 		return Change{}, fmt.Errorf("provision: apply %s: %w", t.Link, err)
 	}
 	return Change{Target: t, Action: ActionReplaced}, nil
+}
+
+// removeLinks deletes a link only when the path it names sits inside the repo
+// root. A regular file, a directory, or a link that points elsewhere is left
+// in place and reported as kept.
+func removeLinks(p Plan) ([]Change, error) {
+	changes := make([]Change, 0, len(p.Targets))
+	for _, t := range p.Targets {
+		fi, err := os.Lstat(t.Link)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			changes = append(changes, Change{Target: t, Action: ActionUnchanged})
+			continue
+		case err != nil:
+			return changes, fmt.Errorf("provision: remove %s: %w", t.Link, err)
+		}
+		if fi.Mode()&fs.ModeSymlink == 0 {
+			changes = append(changes, Change{Target: t, Action: ActionKept})
+			continue
+		}
+		points, err := linkTarget(t.Link)
+		if err != nil {
+			return changes, fmt.Errorf("provision: remove %s: %w", t.Link, err)
+		}
+		if !insideRoot(p.RepoRoot, points) {
+			changes = append(changes, Change{Target: t, Action: ActionKept})
+			continue
+		}
+		if err := os.Remove(t.Link); err != nil {
+			return changes, fmt.Errorf("provision: remove %s: %w", t.Link, err)
+		}
+		changes = append(changes, Change{Target: t, Action: ActionRemoved})
+	}
+	return changes, nil
 }
 
 // linkTarget reads a symlink and returns the absolute path it names, whether
