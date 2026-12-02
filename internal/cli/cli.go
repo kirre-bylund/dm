@@ -663,6 +663,28 @@ func Run(argv []string) error {
 		}
 		return runVersion(c)
 
+	case "doctor":
+		c := newFlagsAt(root, "doctor")
+		if err := c.parse(argv[1:]); err != nil {
+			return err
+		}
+		if err := c.extraArg(0); err != nil {
+			return err
+		}
+		// Doctor's exit codes are its contract: 1 for a machine that
+		// failed a required check, 2 for a doctor that could not run.
+		// Both leave through os.Exit, the way wait mirrors the command it
+		// ran, and main keeps its one error exit for a real error.
+		code, err := runDoctor(c)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "dm:", err)
+			os.Exit(2)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return nil
+
 	case "man":
 		fs := flag.NewFlagSet("man", flag.ExitOnError)
 		fs.Usage = func() { fmt.Fprint(os.Stderr, clidoc.VerbHelp("man")) }
