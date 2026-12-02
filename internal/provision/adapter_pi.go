@@ -2,9 +2,9 @@ package provision
 
 import "path/filepath"
 
-// Pi is the only harness this package installs into today, and this function
-// is the whole adapter: the directories, the artefact names and the mounts.
-// The plan and the link rules take a Harness and never ask which one it is.
+// Pi and Claude are the harnesses this package installs into, and each adapter
+// is one function: the directories, the artefact names and the mounts. The
+// plan and the write rules take a Harness and never ask which one it is.
 //
 // Pi loads ~/.pi/agent/extensions/*.ts by directory and discovers skill
 // directories under ~/.pi/agent/skills, so an extension is a link file and

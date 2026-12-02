@@ -1,8 +1,13 @@
 package cli
 
-// dm provision installs dm's teaching kit into the one harness dm drives, pi.
-// The plan and the link rules live in internal/provision; this file is the
-// verb: the flags, the repo root the kit ships from, and the lines it prints.
+// dm provision installs dm's teaching kit from the binary into every harness
+// whose directory exists. The plan and the write rules live in
+// internal/provision; this file is the verb: the flags, the harnesses it
+// installs into, and the lines it prints.
+//
+// Copy is the default, because a release tarball has no checkout to link. The
+// verb still finds a checkout when it runs inside one, so an uninstall can tell
+// a link this checkout owns from one it does not.
 
 import (
 	"errors"
@@ -14,72 +19,79 @@ import (
 	"dm/internal/provision"
 )
 
-// kitFile marks a dm checkout: the extension provision links. The verb walks
-// up from the working directory for it, so `dm provision` in a checkout needs
-// no path flag, and the link names the same file the binary does.
+// kitFile marks a dm checkout: the extension a link install names. A copy
+// install carries its own kit, so a missing checkout is not a refusal here.
 const kitFile = "skills/dm-agent/dm-agent.ts"
 
-// errNoKitRoot reports a working directory with no dm checkout above it.
-var errNoKitRoot = errors.New("provision: no dm checkout above the working directory")
-
-// runProvision reads the three flags, builds the plan for pi, and carries out
-// the one action asked for. Apply is the default, because installing is what
-// the verb is for; --check, --print and --uninstall each turn it into a
-// report instead.
+// runProvision reads the flags, builds one plan per harness whose root exists,
+// and carries out the one action asked for. Apply is the default, because
+// installing is what the verb is for; --check, --print and --uninstall each
+// turn it into a report instead.
 func runProvision(c *cmdFlags) error {
 	if c.check && c.print || c.check && c.uninstall || c.print && c.uninstall {
 		return errors.New("provision: --check, --print and --uninstall are exclusive")
-	}
-	root, err := kitRoot()
-	if err != nil {
-		return err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("provision: home directory: %w", err)
 	}
-	plan, err := provision.New(root, provision.Pi(home))
+	harnesses, err := presentHarnesses(home)
 	if err != nil {
 		return err
+	}
+	root := checkoutRoot()
+	plans := make([]provision.Plan, 0, len(harnesses))
+	for _, h := range harnesses {
+		plan, err := provision.New(root, h, provision.ModeCopy)
+		if err != nil {
+			return err
+		}
+		plans = append(plans, plan)
 	}
 	switch {
 	case c.check:
-		return checkProvision(plan)
+		return checkProvision(plans)
 	case c.print:
-		return printProvision(plan)
+		return printProvision(plans)
 	case c.uninstall:
-		changes, err := provision.Remove(plan)
-		if err != nil {
-			return err
-		}
-		for _, ch := range changes {
-			fmt.Printf("%s\t%s\t%s\n", ch.Action, ch.Target.Name, ch.Target.Link)
-		}
-		return nil
+		return changeProvision(plans, provision.Remove)
 	default:
-		changes, err := provision.Apply(plan)
-		if err != nil {
-			return err
-		}
-		for _, ch := range changes {
-			fmt.Printf("%s\t%s\t%s\n", ch.Action, ch.Target.Name, ch.Target.Link)
-		}
-		return nil
+		return changeProvision(plans, provision.Apply)
 	}
 }
 
-// checkProvision reports every target and refuses with the names of the ones
-// that are not ok, so the exit status and the message agree.
-func checkProvision(p provision.Plan) error {
-	statuses, err := provision.Check(p)
-	if err != nil {
-		return err
+// presentHarnesses returns every adapter whose root exists, in adapter order.
+// One absent harness is not a refusal while another is installable; none is.
+func presentHarnesses(home string) ([]provision.Harness, error) {
+	var present []provision.Harness
+	var absent []string
+	for _, h := range provision.Harnesses(home) {
+		if _, err := os.Stat(h.Dir); err == nil {
+			present = append(present, h)
+			continue
+		}
+		absent = append(absent, h.Dir)
 	}
-	bad := make([]string, 0, len(statuses))
-	for _, s := range statuses {
-		fmt.Printf("%s\t%s\t%s\n", s.State, s.Target.Name, s.Target.Link)
-		if s.State != provision.StateOK {
-			bad = append(bad, fmt.Sprintf("%s (%s)", s.Target.Name, s.State))
+	if len(present) == 0 {
+		return nil, fmt.Errorf("provision: no harness directory: tried %s", strings.Join(absent, ", "))
+	}
+	return present, nil
+}
+
+// checkProvision reports every target and refuses with the harness and the
+// target that are not ok, so the exit status and the message agree.
+func checkProvision(plans []provision.Plan) error {
+	var bad []string
+	for _, p := range plans {
+		statuses, err := provision.Check(p)
+		if err != nil {
+			return err
+		}
+		for _, s := range statuses {
+			fmt.Printf("%s\t%s\t%s\t%s\n", p.Harness.Name, s.State, s.Target.Name, s.Target.Link)
+			if s.State != provision.StateOK {
+				bad = append(bad, fmt.Sprintf("%s/%s (%s)", p.Harness.Name, s.Target.Name, s.State))
+			}
 		}
 	}
 	if len(bad) > 0 {
@@ -88,35 +100,54 @@ func checkProvision(p provision.Plan) error {
 	return nil
 }
 
-// printProvision prints the plan it would carry out, with the file each link
-// names, and writes nothing.
-func printProvision(p provision.Plan) error {
-	statuses, err := provision.Check(p)
-	if err != nil {
-		return err
-	}
-	for _, s := range statuses {
-		fmt.Printf("%s\t%s\t%s -> %s\n", s.State, s.Target.Name, s.Target.Link, s.Target.Source)
+// printProvision prints the plans it would carry out and writes nothing.
+func printProvision(plans []provision.Plan) error {
+	for _, p := range plans {
+		statuses, err := provision.Check(p)
+		if err != nil {
+			return err
+		}
+		for _, s := range statuses {
+			origin := s.Target.Source
+			if p.Mode == provision.ModeCopy {
+				origin = "the embedded kit"
+			}
+			fmt.Printf("%s\t%s\t%s\t%s -> %s\n", p.Harness.Name, s.State, s.Target.Name, s.Target.Link, origin)
+		}
 	}
 	return nil
 }
 
-// kitRoot finds the dm checkout provision links from. It is the nearest
-// directory at or above the working directory that holds the extension, so a
-// run from a subdirectory or a test finds the same repo, and a run outside a
-// checkout refuses rather than link a file that is not there.
-func kitRoot() (string, error) {
+// changeProvision carries the plans out and names every change per harness, so
+// a machine with two harnesses reads which one moved.
+func changeProvision(plans []provision.Plan, do func(provision.Plan) ([]provision.Change, error)) error {
+	for _, p := range plans {
+		changes, err := do(p)
+		if err != nil {
+			return err
+		}
+		for _, ch := range changes {
+			fmt.Printf("%s\t%s\t%s\t%s\n", p.Harness.Name, ch.Action, ch.Target.Name, ch.Target.Link)
+		}
+	}
+	return nil
+}
+
+// checkoutRoot is the nearest dm checkout at or above the working directory,
+// or empty when the run is a tarball install. The kit travels in the binary, so
+// a missing checkout refuses nothing here.
+func checkoutRoot() string {
 	dir, err := os.Getwd()
 	if err != nil {
-		return "", fmt.Errorf("provision: working directory: %w", err)
+		return ""
 	}
 	for {
 		if _, err := os.Stat(filepath.Join(dir, kitFile)); err == nil {
-			return dir, nil
+			return dir
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("%w: no %s", errNoKitRoot, filepath.Join("skills", "dm-agent", "dm-agent.ts"))
+			return ""
 		}
 		dir = parent
 	}

@@ -8,9 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	// provision.go keeps the kit table under the name kit, so the package
-	// it embeds under takes an alias in this file.
-	kitfs "dm/internal/provision/kit"
+	"dm/internal/provision/kit"
 )
 
 // kitSources are the artefacts the binary carries, named relative to the repo
@@ -38,7 +36,7 @@ func TestKitMatchesSkills(t *testing.T) {
 	sources := kitSourceFiles(t, repo)
 
 	embedded := make(map[string]bool)
-	err = fs.WalkDir(kitfs.FS, ".", func(name string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(kit.FS, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -55,7 +53,7 @@ func TestKitMatchesSkills(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		got, err := fs.ReadFile(kitfs.FS, name)
+		got, err := fs.ReadFile(kit.FS, name)
 		if err != nil {
 			return err
 		}
