@@ -53,9 +53,17 @@ type Screen struct {
 	rows []screenRow
 }
 
+// screenRun is one run on a row: a segment the screen paints, or text the
+// caller already painted and the screen writes as it is. raw is the
+// discriminator; an empty segment paints nothing anyway.
+type screenRun struct {
+	seg segment.Seg
+	raw string
+}
+
 // screenRow is one row's runs and the cells they cover, from column zero.
 type screenRow struct {
-	segs  []segment.Seg
+	runs  []screenRun
 	width int
 }
 
@@ -67,18 +75,29 @@ func NewScreen(cols, rows int) *Screen {
 	return f
 }
 
-// Row writes segs to row y, starting at column x. A gap between the last run
-// written and x is filled with plain spaces, a run that runs past the frame's
-// last column is clipped, and a run past the last row is dropped: a renderer
-// that is wrong about its geometry cannot write cells outside the frame.
-func (f *Screen) Row(x, y int, segs []segment.Seg) {
+// at returns row y ready to be written at column x, filling the gap from the
+// row's last cell to x with plain spaces. It returns nil when the write lies
+// outside the frame: a renderer that is wrong about its geometry cannot write
+// cells outside its bounds.
+func (f *Screen) at(x, y int) *screenRow {
 	if f == nil || x < 0 || y < 0 || y >= f.Rows || x >= f.Cols {
-		return
+		return nil
 	}
 	r := &f.rows[y]
 	if x > r.width {
-		r.segs = append(r.segs, segment.Seg{Text: strings.Repeat(" ", x-r.width)})
+		r.runs = append(r.runs, screenRun{seg: segment.Seg{Text: strings.Repeat(" ", x-r.width)}})
 		r.width = x
+	}
+	return r
+}
+
+// Row writes segs to row y, starting at column x. A gap between the last run
+// written and x is filled with plain spaces, and a run that runs past the
+// frame's last column is clipped.
+func (f *Screen) Row(x, y int, segs []segment.Seg) {
+	r := f.at(x, y)
+	if r == nil {
+		return
 	}
 	for _, s := range segs {
 		if r.width >= f.Cols {
@@ -89,14 +108,32 @@ func (f *Screen) Row(x, y int, segs []segment.Seg) {
 			continue
 		}
 		r.width += cells.Cells(s.Text)
-		r.segs = append(r.segs, s)
+		r.runs = append(r.runs, screenRun{seg: s})
 	}
 }
 
+// Raw writes text to row y, starting at column x, as it is: the text carries its
+// own SGR, so the screen forces no foreground and no ground. It clips the text
+// by its visible cells and writes the rest verbatim. It is how one renderer
+// hands the screen a block another renderer already painted.
+func (f *Screen) Raw(x, y int, text string) {
+	r := f.at(x, y)
+	if r == nil {
+		return
+	}
+	text = clipVisible(text, f.Cols-r.width)
+	if text == "" {
+		return
+	}
+	r.width += displayWidth(text)
+	r.runs = append(r.runs, screenRun{raw: text})
+}
+
 // Bytes is the frame as the bytes of one write: every row addressed from column
-// one, its runs painted, an erased row where nothing was written, and one reset
-// at the end. Each run is written by segment.Write, so the frame paints the
-// same escapes the client does.
+// one, its runs written, an erased row where nothing was written, and one reset
+// at the end. A run written by Row is painted by segment.Write, so the frame
+// paints the same escapes the client does; a run written by Raw goes out as it
+// came, with the escapes it already carried.
 //
 // Every painted row is padded to the frame's last column. A full repaint must
 // overwrite the whole row: a row that painted only its shorter text would leave
@@ -109,12 +146,16 @@ func (f *Screen) Bytes() []byte {
 	}
 	for y := 0; y < f.Rows; y++ {
 		fmt.Fprintf(&buf, "\x1b[%d;1H", y+1)
-		if y >= len(f.rows) || len(f.rows[y].segs) == 0 {
+		if y >= len(f.rows) || len(f.rows[y].runs) == 0 {
 			buf.WriteString("\x1b[2K")
 			continue
 		}
-		for _, s := range f.rows[y].segs {
-			segment.Write(&buf, s)
+		for _, run := range f.rows[y].runs {
+			if run.raw != "" {
+				buf.WriteString(run.raw)
+				continue
+			}
+			segment.Write(&buf, run.seg)
 		}
 		if pad := f.Cols - f.rows[y].width; pad > 0 {
 			buf.WriteString(strings.Repeat(" ", pad))

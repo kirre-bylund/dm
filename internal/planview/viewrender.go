@@ -3,7 +3,6 @@ package planview
 import (
 	"dm/internal/cells"
 	"dm/internal/plan"
-	"dm/internal/segment"
 	"io"
 	"strings"
 
@@ -195,15 +194,14 @@ func (m viewModel) render() string {
 // becomes one row of the runtime's Screen, which clips it to the frame and
 // writes it. A row is one run of already painted text: the view's spans carry
 // their own SGR, so the row starts with a reset and the terminal's own colours
-// stay in charge of the text between them. That reset goes when the last two
-// renderers paint segments themselves.
+// stay in charge of the text between them.
 func screen(m viewModel) *Screen {
 	f := NewScreen(max(1, m.width), max(1, m.height))
 	for y, line := range frameLines(m) {
 		if y >= f.Rows {
 			break
 		}
-		f.Row(0, y, []segment.Seg{{Text: "\x1b[0m" + line}})
+		f.Raw(0, y, "\x1b[0m"+line)
 	}
 	return f
 }
