@@ -470,8 +470,8 @@ func TestShutdownClosesThePtyAndHupsTheShell(t *testing.T) {
 	cmd := sleepingShell(t, "sleep 30")
 	p := &paneProc{vt: vt.NewTerm(20, 5), ring: NewRing(ringDefault), ptmx: testPty{w}, cmd: cmd}
 
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	done := make(chan struct{}, 1)
+	go func() { _ = cmd.Wait(); done <- struct{}{} }()
 	p.shutdown()
 
 	_ = r.SetReadDeadline(time.Now().Add(5 * time.Second))

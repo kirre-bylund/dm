@@ -704,14 +704,6 @@ func askSizedTUI(t *testing.T, questions []wire.AskQuestion, cols int) (*tui, ch
 	return tui, got
 }
 
-// askBorderRow is the ask float's bottom border: the row the keys ride.
-func askBorderRow(t *testing.T, v *askView, cols, rows int) string {
-	t.Helper()
-	screen := askFloatScreen(t, v, cols, rows)
-	r := v.float.Rect
-	return boxScreenRow(screen, r.Y+r.H, r.X-1, r.W+2)
-}
-
 // askPanes reads the float's interior as three blocks: the option column, the
 // context column and the rule between them. leftW is the option column's width;
 // the rule is the cell after it.

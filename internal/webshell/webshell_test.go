@@ -8,7 +8,7 @@ import (
 
 // plain drops the SGR sequences, so an assertion can read the words.
 func plain(s string) string {
-	return regexp.MustCompile("\\x1b\\[[0-9;]*m").ReplaceAllString(s, "")
+	return regexp.MustCompile(`\x1b\[[0-9;]*m`).ReplaceAllString(s, "")
 }
 
 // type is one line as a person would type it, then enter.

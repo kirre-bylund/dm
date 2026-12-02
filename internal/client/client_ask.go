@@ -552,8 +552,6 @@ func (t *tui) setAskText(i int, text string) {
 	text = strings.TrimSpace(text)
 	v.texts[i] = text
 	if text != "" {
-		// A single-select question takes one option or custom text, never
-		// both, so typing replaces the pick.
 		v.pick[i] = -1
 	}
 	v.note = ""

@@ -10,12 +10,6 @@ import (
 	"dm/internal/theme"
 )
 
-// fg0 is the escape segment.Write paints for a foreground RGB: the same
-// colours RGB.FG spells, prefixed with the reset the rail rows carry.
-func fg0(c theme.RGB) string {
-	return "\x1b[0;" + strings.TrimPrefix(c.FG(), "\x1b[")
-}
-
 // TestRailDropInsertionLine replaces the drop boundary's row with an
 // insertion line in the dragged project's accent, and a drop row past the
 // last item changes nothing.

@@ -97,15 +97,6 @@ func TestSnapshotResizesOnlyOnAChange(t *testing.T) {
 	t.Logf("steady snapshot %.0f allocs, two resizes %.0f allocs", steadyAllocs, resizeAllocs)
 }
 
-// pictureAt is a pane picture of one grid, with text so a restore and a resize
-// both have content to keep.
-func pictureAt(cols, rows int) *vt.Snapshot {
-	term := vt.NewTerm(cols, rows)
-	term.Write([]byte("AB"))
-	term.Flush()
-	return term.Snapshot()
-}
-
 // TestScreenResizeIsGuarded proves the screen path does not resize a grid the
 // state lane already set: a same-size grid resize clears the cursor's pending
 // wrap, so the flag is the witness that the guard skipped the call. A picture

@@ -211,7 +211,7 @@ func (c Colour) drawSquare(buf *bytes.Buffer, p ColourProps, r layout.Rect) {
 			// Coalesce the run of neighbours that share both subpixels, and
 			// stop at the cursor so it is never painted over.
 			end := x + 1
-			for end < r.W && !(end == cx && y == cy) {
+			for end < r.W && (end != cx || y != cy) {
 				if hslToRGB(c.hueAt(end, r.W), c.sat, colourLightAt(2*y, r.H)) != top ||
 					hslToRGB(c.hueAt(end, r.W), c.sat, colourLightAt(2*y+1, r.H)) != bottom {
 					break

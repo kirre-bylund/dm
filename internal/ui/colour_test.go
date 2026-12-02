@@ -53,12 +53,11 @@ func TestColourCellPaintsTheColourItNames(t *testing.T) {
 	}
 	sq, bar := colourSquare()
 	c.Fit(sq.W, sq.H)
-	term := colourTerm(t, c, colourProps(th, sq, bar), 30, 16)
 
 	// Every cell but the cursor paints its own hue and lightness. The cursor
 	// is the one solid cell, so it is sampled apart.
 	c.SetAt(6, 3)
-	term = colourTerm(t, c, colourProps(th, sq, bar), 30, 16)
+	term := colourTerm(t, c, colourProps(th, sq, bar), 30, 16)
 	for _, at := range []struct{ x, y int }{{0, 0}, {5, 2}, {19, 9}, {12, 7}} {
 		cell := term.Grid().Cell(sq.X+at.x, sq.Y+at.y)
 		top := hslToRGB(c.hueAt(at.x, sq.W), c.sat, colourLightAt(2*at.y, sq.H))

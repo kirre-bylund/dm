@@ -119,8 +119,8 @@ func waitPaneText(t *testing.T, v *Viewer, id, want string) {
 func runIn(t *testing.T, v *Viewer) func() {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- v.Run(ctx) }()
+	done := make(chan struct{}, 1)
+	go func() { _ = v.Run(ctx); done <- struct{}{} }()
 	return func() {
 		cancel()
 		select {
@@ -614,7 +614,7 @@ func TestCellModeSendsNoRequest(t *testing.T) {
 		}
 		writeFrames(c, wire.Msg{Type: "snapshot", Snap: testSnapshot(wire.StreamVersion, "w1p1")})
 		// Whatever arrives next is not the attach: a second frame is the bug.
-		c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
 		if m, err := wire.ReadMsg(c); err == nil {
 			t.Errorf("the cell viewer sent a second frame: %+v", m)
 		}

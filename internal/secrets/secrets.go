@@ -126,13 +126,13 @@ func Hydrate(path, value string) error {
 		return fmt.Errorf("secrets: temp in %s: %w", dir, err)
 	}
 	tmp := f.Name()
-	defer os.Remove(tmp)
+	defer func() { _ = os.Remove(tmp) }()
 	if err := f.Chmod(0o600); err != nil {
-		f.Close()
+		_ = f.Close()
 		return fmt.Errorf("secrets: chmod %s: %w", tmp, err)
 	}
 	if _, err := f.WriteString(value); err != nil {
-		f.Close()
+		_ = f.Close()
 		return fmt.Errorf("secrets: write %s: %w", tmp, err)
 	}
 	if err := f.Close(); err != nil {
