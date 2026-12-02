@@ -175,8 +175,11 @@ func newExportUnit(st plan.State, statePath string, decl plan.Unit, r plan.UnitR
 		Accept: decl.Accept,
 		Paths:  decl.Paths,
 		Colour: statusColour(r.Status),
-		Open:   r.Status != "done" && r.Status != "canceled" && r.Status != "rejected",
 	}
+	// A settled unit with nothing to read stays folded; everything else opens.
+	// The page is a record, so its default is to show the work.
+	settled := r.Status == "done" || r.Status == "canceled"
+
 	if us, ok := st.Units[r.ID]; ok {
 		u.History = us.History
 	}
@@ -190,6 +193,16 @@ func newExportUnit(st plan.State, statePath string, decl plan.Unit, r plan.UnitR
 		}
 		u.Files = append(u.Files, f)
 	}
+	// A missing file is listed but is not something to read, so it does not
+	// open a settled unit on its own.
+	readable := false
+	for _, f := range u.Files {
+		if f.Err == "" {
+			readable = true
+			break
+		}
+	}
+	u.Open = !settled || readable
 	return u
 }
 

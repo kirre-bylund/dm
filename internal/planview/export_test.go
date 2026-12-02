@@ -165,9 +165,10 @@ func TestExportRefusesCode(t *testing.T) {
 	}
 }
 
-// TestExportFoldsSettledUnits proves a finished unit opens folded and a unit
-// that wants a person opens wide, so the page leads with the work left.
-func TestExportFoldsSettledUnits(t *testing.T) {
+// TestExportFoldsOnlyAnEmptySettledUnit proves the page shows the work by
+// default: a unit with a brief or a report opens, and only a settled unit with
+// nothing to read is folded.
+func TestExportFoldsOnlyAnEmptySettledUnit(t *testing.T) {
 	t.Parallel()
 	planPath, statePath := exportFixture(t)
 	page := renderExport(t, ExportOptions{PlanPath: planPath, StatePath: statePath})
@@ -175,8 +176,19 @@ func TestExportFoldsSettledUnits(t *testing.T) {
 	if !strings.Contains(page, `<details open id="unit-beta">`) {
 		t.Fatal("a blocked unit must open")
 	}
+	if !strings.Contains(page, `<details open id="unit-alpha">`) {
+		t.Fatal("a done unit with a brief and a report must open: the page is a record")
+	}
+
+	// A settled unit whose files are gone has nothing to read, so it folds.
+	for _, name := range []string{"briefs/alpha.md", "reports/alpha.md", "notes/alpha-handoff.md"} {
+		if err := os.Remove(filepath.Join(filepath.Dir(planPath), name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page = renderExport(t, ExportOptions{PlanPath: planPath, StatePath: statePath})
 	if !strings.Contains(page, `<details id="unit-alpha">`) {
-		t.Fatal("a done unit must stay folded")
+		t.Fatal("a settled unit with nothing to read must fold")
 	}
 }
 
