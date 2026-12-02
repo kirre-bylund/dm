@@ -82,7 +82,7 @@ func TestInitKeepsTheRunOutOfGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"state.json", "briefs/", "reports/", "sessions/"} {
+	for _, want := range []string{"state.json", "briefs/", "reports/", "sessions/", "export.html"} {
 		if !strings.Contains(string(ignore), want) {
 			t.Fatalf(".dungeon/.gitignore should ignore %q:\n%s", want, ignore)
 		}

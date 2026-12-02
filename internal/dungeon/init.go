@@ -18,6 +18,7 @@ const initGitignore = `state.json
 sessions/
 briefs/
 reports/
+export.html
 *.tmp
 `
 

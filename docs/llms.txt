@@ -84,6 +84,7 @@ A command is the first word after `dm`. With no command, `dm` attaches to a sess
 | `dm plan set` | `unit\|minion <id> <status> [--note text]` | record a change to a unit or a minion | `dm plan set unit\|minion <id> <status> [--note text]` |
 | `dm plan edit` | `unit\|minion <id> [--goal text] [--accept cmd] [--paths-add glob]...` | change the plan without hand-editing yaml, printing the diff | `dm plan edit unit\|minion <id> [--goal text] [--accept cmd] [--paths-add glob]...` |
 | `dm plan view` | `[--once] [--interval 2s] [--plan path] [--state path]` | the live table: j/k move, g/G ends, d detail, space actions | `dm plan view [--once] [--interval 2s] [--plan path] [--state path]` |
+| `dm plan export` | `[-o path] [--plan path] [--state path] [--open]` | write one self contained HTML page for a finished encounter | `dm plan export [-o path] [--plan path] [--state path] [--open]` |
 | `dm plan fleet` | `[--once] [--json] [--interval 2s] [--all]` | every encounter in one pane; --all gathers every plan in the session | `dm plan fleet [--once] [--json] [--interval 2s] [--all]` |
 | `dm plan attach` | `<unit> <path>` | keep a file with a unit: a brief, a report, a handoff note | `dm plan attach <unit> <path>` |
 | `dm plan link` | `<unit> <url> \| --clear` | pin a pull request, a review or any link to a unit | `dm plan link <unit> <url> \| --clear` |
