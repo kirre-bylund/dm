@@ -409,7 +409,9 @@ func LandAll(ctx context.Context, o DispatchOpts, targets []*FleetTarget, branch
 		if _, err := plan.GitRun(res.Worktree, "merge", "--no-ff", src.Branch, "-m",
 			"fleet: land "+strings.Join(ids, " ")); err != nil {
 			res.Conflict, res.Reason = src.Encounter, LastLine(err.Error())
-			plan.GitRun(res.Worktree, "merge", "--abort")
+			if _, abortErr := plan.GitRun(res.Worktree, "merge", "--abort"); abortErr != nil {
+				fmt.Fprintf(o.Out, "could not abort the merge in %s: %v\n", res.Worktree, abortErr)
+			}
 			return res, nil
 		}
 		res.Merged = append(res.Merged, ids...)

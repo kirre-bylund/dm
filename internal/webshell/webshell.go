@@ -78,9 +78,7 @@ func (s *Shell) Repaint(rows int) []byte {
 
 // record keeps the lines of a print, so Repaint can draw them again.
 func (s *Shell) record(out string) {
-	for _, line := range strings.Split(strings.TrimSuffix(out, "\r\n"), "\r\n") {
-		s.scroll = append(s.scroll, line)
-	}
+	s.scroll = append(s.scroll, strings.Split(strings.TrimSuffix(out, "\r\n"), "\r\n")...)
 }
 
 // Cwd is where the shell stands.
@@ -100,7 +98,7 @@ func (s *Shell) prompt() string {
 // Feed runs one read of keys and returns what the terminal should show.
 func (s *Shell) Feed(in []byte) []byte {
 	var out []byte
-	for _, r := range []rune(string(in)) {
+	for _, r := range string(in) {
 		switch {
 		case s.esc == 1:
 			// ESC then a byte: a two-byte sequence, and '[' or 'O' starts a

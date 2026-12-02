@@ -60,8 +60,8 @@ func runPaneDaemon(t *testing.T, root string, args ...string) string {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start the pane daemon: %v", err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	done := make(chan struct{}, 1)
+	go func() { _ = cmd.Wait(); done <- struct{}{} }()
 	t.Cleanup(func() {
 		// The daemon's own handler closes the pty, which hangs the shell up.
 		_ = cmd.Process.Signal(syscall.SIGTERM)

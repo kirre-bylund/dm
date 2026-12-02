@@ -1326,9 +1326,7 @@ func (t *tui) startScroll(p *wire.PaneInfo) {
 		t.notify(altScrollRefusal)
 		return
 	}
-	// A search belongs to one pane's rows. A wheel to another pane replaces the
-	// target, so the old model would paint and step over the new pane's rows;
-	// drop it and let the operator search the pane they are looking at.
+	// The search belongs to the previous pane's rows: drop it.
 	if t.scroll != p.ID {
 		t.search = nil
 	}

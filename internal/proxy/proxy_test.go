@@ -61,8 +61,8 @@ func runProxy(t *testing.T, audit func(Audit)) (*Proxy, string) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	go p.Serve()
-	t.Cleanup(func() { p.Close() })
+	go func() { _ = p.Serve() }()
+	t.Cleanup(func() { _ = p.Close() })
 	return p, "http://" + p.Addr()
 }
 
@@ -79,7 +79,7 @@ func get(t *testing.T, url string, header ...string) *http.Response {
 	if err != nil {
 		t.Fatalf("do %s: %v", url, err)
 	}
-	t.Cleanup(func() { resp.Body.Close() })
+	t.Cleanup(func() { _ = resp.Body.Close() })
 	return resp
 }
 
@@ -420,7 +420,7 @@ func TestRedirectNeverFollowed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("do: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("status = %d, want 302 streamed back untouched", resp.StatusCode)
 	}
@@ -468,7 +468,7 @@ func TestRequestHopHeadersStripped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("do: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	for _, c := range up.seenConns() {
 		if strings.Contains(c, "evil-injection") {

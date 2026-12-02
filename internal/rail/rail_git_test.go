@@ -214,7 +214,7 @@ func TestRailGitMarkPaintsOnlyWhenShown(t *testing.T) {
 	// The pointer paints it on a clean row: the glyph appears in the quiet
 	// cell and takes the full accent.
 	snap.All[1].Behind = 0
-	twoRow, markX := -1, -1
+	twoRow := -1
 	for i, it := range RailItems(snap) {
 		if it.Kind == Window && it.Window == "w2" {
 			twoRow = i
@@ -225,7 +225,7 @@ func TestRailGitMarkPaintsOnlyWhenShown(t *testing.T) {
 		t.Fatalf("a clean row's mark at rest = %q, want the blank cell", c.Char)
 	}
 	term = railPaintTerm(t, snap, theme.GlyphUnicode, Paint{Hover: twoRow})
-	markX = snap.Rail - 2 - gitAirCells - gitMarkCells
+	markX := snap.Rail - 2 - gitAirCells - gitMarkCells
 	c := cellOf(term, markX, twoRow)
 	if c.Char != []rune(th.Glyphs.GitMark)[0] {
 		t.Fatalf("a clean row under the pointer = %q, want the mark glyph", c.Char)

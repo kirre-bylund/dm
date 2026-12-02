@@ -279,7 +279,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.auditRequest(matched.name, r, rec.status)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	copyResponseHeaders(rec, resp.Header)
 	rec.WriteHeader(resp.StatusCode)

@@ -255,8 +255,7 @@ func (t *tui) commandPaletteKey() bool {
 		// language.
 		r, size, ok, wait := textRune(t.inbuf)
 		if wait {
-			// The rune is still arriving. The expiry closes on a stall, as
-			// it does for a pending escape.
+			// The rune is still arriving: the next read completes it.
 			if !t.pending {
 				t.pending = true
 				t.escAt = time.Now()

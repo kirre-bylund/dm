@@ -408,7 +408,7 @@ func TestRailRowLadder(t *testing.T) {
 	// facts box, so it is the last thing the row gives up.
 	long := row
 	long.Label = strings.Repeat("n", 22)
-	left, right, tail = RailRow(th, long, 24, false, theme.GlyphUnicode)
+	left, right, _ = RailRow(th, long, 24, false, theme.GlyphUnicode)
 	if !strings.Contains(railSegTextsJoined(left), th.Glyphs.Ellipsis) {
 		t.Fatalf("a long label at 24 item cells = %q, want it elided", railSegTextsJoined(left))
 	}

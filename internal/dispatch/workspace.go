@@ -49,20 +49,20 @@ func FindWorkspace(ctx context.Context, h fleet.Client, label string) string {
 // CloseEncounter closes the workspace up created, unless a pane the operator
 // pinned lives inside it. A pinned pane belongs to the operator, so the
 // workspace stays and they close it when they are done.
-func CloseEncounter(ctx context.Context, h fleet.Client, p plan.Plan) {
+func CloseEncounter(ctx context.Context, h fleet.Client, p plan.Plan) error {
 	ws := FindWorkspace(ctx, h, p.Encounter)
 	if ws == "" {
-		return
+		return nil
 	}
 	for _, m := range p.Minions {
 		if m.Pane == "" {
 			continue
 		}
 		if info, err := h.Pane(ctx, m.Pane); err == nil && info.Workspace == ws {
-			return
+			return nil
 		}
 	}
-	h.CloseWorkspace(ctx, ws)
+	return h.CloseWorkspace(ctx, ws)
 }
 
 // TabFor is one role's tab: its root pane, and how many of its minions are

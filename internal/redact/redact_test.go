@@ -205,7 +205,9 @@ func BenchmarkOneByteFeeds(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		s := New()
-		s.Register("big", secret)
+		if err := s.Register("big", secret); err != nil {
+			b.Fatalf("Register: %v", err)
+		}
 		var out bytes.Buffer
 		for j := 0; j < len(stream); j++ {
 			s.Feed([]byte(stream[j:j+1]), &out)
@@ -217,7 +219,9 @@ func BenchmarkOneByteFeeds(b *testing.B) {
 func BenchmarkNoMatchStream(b *testing.B) {
 	s := New()
 	for i := 0; i < 100; i++ {
-		s.Register(fmt.Sprintf("s%d", i), fmt.Sprintf("secret-value-%d-xxxxxxxx", i))
+		if err := s.Register(fmt.Sprintf("s%d", i), fmt.Sprintf("secret-value-%d-xxxxxxxx", i)); err != nil {
+			b.Fatalf("Register: %v", err)
+		}
 	}
 	data := bytes.Repeat([]byte{0xff}, 1<<20)
 	b.ResetTimer()
