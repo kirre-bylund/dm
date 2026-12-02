@@ -14,7 +14,7 @@ import (
 	"dm/internal/testutil"
 )
 
-// provisionFixture is a temp checkout with the two artefacts and a temp home
+// provisionFixture is a temp checkout with the three artefacts and a temp home
 // with a pi tree, entered as the working directory and HOME.
 type provisionFixture struct {
 	home string
@@ -22,16 +22,18 @@ type provisionFixture struct {
 }
 
 const (
-	extensionPath = "skills/dm-agent/dm-agent.ts"
-	skillPath     = "skills/dm-fleet"
-	extensionLink = ".pi/agent/extensions/dm-agent.ts"
-	skillLink     = ".pi/agent/skills/dm-fleet"
+	extensionPath    = "skills/dm-agent/dm-agent.ts"
+	skillPath        = "skills/dm-fleet"
+	dungeonSkillPath = "skills/dungeon/SKILL.md"
+	extensionLink    = ".pi/agent/extensions/dm-agent.ts"
+	skillLink        = ".pi/agent/skills/dm-fleet"
+	dungeonSkillLink = ".pi/agent/skills/dungeon"
 )
 
 func newProvisionFixture(t *testing.T) provisionFixture {
 	t.Helper()
 	f := provisionFixture{home: t.TempDir(), repo: t.TempDir()}
-	for _, path := range []string{extensionPath, skillPath} {
+	for _, path := range []string{extensionPath, skillPath, dungeonSkillPath} {
 		full := filepath.Join(f.repo, path)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			t.Fatal(err)
@@ -70,9 +72,9 @@ func runProvisionVerb(t *testing.T, argv ...string) (string, error) {
 	return out, runErr
 }
 
-// TestProvisionAppliesTheTwoLinks proves the default run creates both links
-// into the harness and names what it changed.
-func TestProvisionAppliesTheTwoLinks(t *testing.T) {
+// TestProvisionAppliesEveryLink proves the default run creates every link into
+// the harness and names what it changed.
+func TestProvisionAppliesEveryLink(t *testing.T) {
 	f := newProvisionFixture(t)
 	out, err := runProvisionVerb(t, "provision")
 	if err != nil {
@@ -84,8 +86,11 @@ func TestProvisionAppliesTheTwoLinks(t *testing.T) {
 	if got, want := f.readLink(t, skillLink), filepath.Join(f.repo, skillPath); got != want {
 		t.Errorf("skill link names %q, want %q", got, want)
 	}
-	if got := strings.Count(out, "created"); got != 2 {
-		t.Errorf("dm provision printed %q, want two created lines", out)
+	if got, want := f.readLink(t, dungeonSkillLink), filepath.Join(f.repo, "skills/dungeon"); got != want {
+		t.Errorf("dungeon skill link names %q, want %q", got, want)
+	}
+	if got := strings.Count(out, "created"); got != 3 {
+		t.Errorf("dm provision printed %q, want three created lines", out)
 	}
 }
 
@@ -101,8 +106,8 @@ func TestProvisionIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dm provision: %v", err)
 	}
-	if got := strings.Count(out, "unchanged"); got != 2 {
-		t.Errorf("second dm provision printed %q, want two unchanged lines", out)
+	if got := strings.Count(out, "unchanged"); got != 3 {
+		t.Errorf("second dm provision printed %q, want three unchanged lines", out)
 	}
 	if strings.Contains(out, "created") || strings.Contains(out, "replaced") {
 		t.Errorf("second dm provision claims a change: %q", out)
@@ -183,7 +188,7 @@ func TestProvisionCheckNamesADanglingLink(t *testing.T) {
 	}
 }
 
-// TestProvisionCheckExitsClean proves both links in place is a silent success.
+// TestProvisionCheckExitsClean proves every link in place is a silent success.
 func TestProvisionCheckExitsClean(t *testing.T) {
 	newProvisionFixture(t)
 	if _, err := runProvisionVerb(t, "provision"); err != nil {
@@ -193,8 +198,8 @@ func TestProvisionCheckExitsClean(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dm provision --check after apply: %v", err)
 	}
-	if got := strings.Count(out, "ok"); got != 2 {
-		t.Errorf("check printed %q, want two ok lines", out)
+	if got := strings.Count(out, "ok"); got != 3 {
+		t.Errorf("check printed %q, want three ok lines", out)
 	}
 }
 

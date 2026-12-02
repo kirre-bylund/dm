@@ -112,30 +112,37 @@ func TestProvision(t *testing.T) {
 	agent := filepath.Join(h.home, ".pi", "agent")
 	ext := filepath.Join(agent, "extensions", "dm-agent.ts")
 	skill := filepath.Join(agent, "skills", "dm-fleet")
+	dungeon := filepath.Join(agent, "skills", "dungeon")
 	extSource := filepath.Join(h.root, "skills", "dm-agent", "dm-agent.ts")
 	skillSource := filepath.Join(h.root, "skills", "dm-fleet")
+	dungeonSource := filepath.Join(h.root, "skills", "dungeon")
 
-	// Apply writes both links into the harness directories and names what it
+	// Apply writes every link into the harness directories and names what it
 	// changed, one line per target.
 	provisionLines(t, h.run("provision"),
 		"created\tdm-agent.ts\t"+ext,
 		"created\tdm-fleet\t"+skill,
+		"created\tdungeon\t"+dungeon,
 	)
 	provisionAssertLink(t, ext, extSource)
 	provisionAssertLink(t, skill, skillSource)
+	provisionAssertLink(t, dungeon, dungeonSource)
 
 	// A second apply is idempotent: same links, and it reports no change.
 	provisionLines(t, h.run("provision"),
 		"unchanged\tdm-agent.ts\t"+ext,
 		"unchanged\tdm-fleet\t"+skill,
+		"unchanged\tdungeon\t"+dungeon,
 	)
 	provisionAssertLink(t, ext, extSource)
 	provisionAssertLink(t, skill, skillSource)
+	provisionAssertLink(t, dungeon, dungeonSource)
 
 	// A clean tree passes check before the test breaks it.
 	provisionLines(t, h.run("provision", "--check"),
 		"ok\tdm-agent.ts\t"+ext,
 		"ok\tdm-fleet\t"+skill,
+		"ok\tdungeon\t"+dungeon,
 	)
 
 	// A regular file replaces one link. Check must report it foreign and exit
@@ -157,6 +164,7 @@ func TestProvision(t *testing.T) {
 	for _, want := range []string{
 		"foreign\tdm-agent.ts\t" + ext,
 		"ok\tdm-fleet\t" + skill,
+		"ok\tdungeon\t" + dungeon,
 		"dm: provision: dm-agent.ts (foreign)",
 	} {
 		if !strings.Contains(out, want) {
@@ -169,6 +177,7 @@ func TestProvision(t *testing.T) {
 	provisionLines(t, h.run("provision", "--uninstall"),
 		"kept\tdm-agent.ts\t"+ext,
 		"removed\tdm-fleet\t"+skill,
+		"removed\tdungeon\t"+dungeon,
 	)
 	if _, err := os.Lstat(skill); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("skill link after uninstall: %v, want it removed", err)
@@ -187,7 +196,7 @@ func TestProvision(t *testing.T) {
 	if string(kept) != provisionKeep {
 		t.Fatalf("kept file holds %q, want %q", kept, provisionKeep)
 	}
-	for _, src := range []string{extSource, skillSource} {
+	for _, src := range []string{extSource, skillSource, dungeonSource} {
 		if _, err := os.Stat(src); err != nil {
 			t.Fatalf("repo artefact %s: %v", src, err)
 		}
