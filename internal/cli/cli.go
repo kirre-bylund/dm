@@ -20,6 +20,7 @@ import (
 	"dm/internal/cells"
 	"dm/internal/clidoc"
 	"dm/internal/client"
+	"dm/internal/dungeon"
 	"dm/internal/form"
 	"dm/internal/keymap"
 	"dm/internal/paths"
@@ -1020,6 +1021,17 @@ func Run(argv []string) error {
 			return err
 		}
 		return runSecret(c)
+
+	case "plan":
+		// The plan group: dungeon's verbs under dm's front door. The package
+		// routes every verb itself, so this case forwards and reimplements
+		// nothing. Its exit codes are part of its contract, so a nonzero one
+		// leaves through os.Exit the way wait mirrors the command it ran, and
+		// a bare `dm plan` prints the group's usage and exits 2.
+		if code := dungeon.Run(argv[1:]); code != 0 {
+			os.Exit(code)
+		}
+		return nil
 
 	case "layout":
 		return runLayout(argv[1:])
