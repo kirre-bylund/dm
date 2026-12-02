@@ -216,7 +216,9 @@ func ovPlain(line string) string {
 	return b.String()
 }
 
-type artifact struct {
+// File is one file a unit keeps: what the overlay lists and what a page
+// renders. Size and Mod are zero when the file is missing.
+type File struct {
 	Path  string
 	Label string
 	Size  int64
@@ -225,15 +227,15 @@ type artifact struct {
 }
 
 // artifacts is the detail overlay's view of one unit's files.
-func (m viewModel) artifacts(u plan.UnitRow) []artifact {
-	return unitArtifacts(m.state, m.statePath, u.ID)
+func (m viewModel) artifacts(u plan.UnitRow) []File {
+	return UnitArtifacts(m.state, m.statePath, u.ID)
 }
 
-// unitArtifacts resolves the files a unit keeps: the ones attached by hand,
+// UnitArtifacts resolves the files a unit keeps: the ones attached by hand,
 // then the brief and report a dispatch writes under the encounter directory,
 // which is the plan's own .dungeon/ so they live as long as the plan does.
-func unitArtifacts(st plan.State, statePath, unit string) []artifact {
-	var out []artifact
+func UnitArtifacts(st plan.State, statePath, unit string) []File {
+	var out []File
 	seen := map[string]bool{}
 
 	dir := filepath.Dir(statePath)
@@ -256,7 +258,7 @@ func unitArtifacts(st plan.State, statePath, unit string) []artifact {
 			return
 		}
 		seen[path] = true
-		a := artifact{Path: path, Label: label(path)}
+		a := File{Path: path, Label: label(path)}
 		if info, err := os.Stat(path); err != nil {
 			a.Err = "missing"
 		} else if info.IsDir() {
@@ -348,7 +350,7 @@ func (m viewModel) detailFiles(u plan.UnitRow, inner int) []string {
 
 // detailFileRow is one file line: the cursor mark, the label, and the size and
 // age or the reason the file is not there.
-func (m viewModel) detailFileRow(i int, a artifact, inner int) string {
+func (m viewModel) detailFileRow(i int, a File, inner int) string {
 	mark := " "
 	if i == m.artIdx {
 		mark = "▸"

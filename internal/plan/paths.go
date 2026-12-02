@@ -83,6 +83,13 @@ func DiscoverPlans() []Encounter {
 	return discoverPlansFrom(root)
 }
 
+// DiscoverPlansIn lists every encounter under root's .dungeon directory. The
+// rail uses it for a pane whose cwd is not the rail's cwd; a viewer that serves
+// several checkouts reads each root with it.
+func DiscoverPlansIn(root string) []Encounter {
+	return discoverPlansFrom(filepath.Join(root, ".dungeon"))
+}
+
 // discoverPlansFrom is discoverPlans rooted at one .dungeon directory. The
 // rail uses it for a pane whose cwd is not the rail's cwd.
 func discoverPlansFrom(root string) []Encounter {

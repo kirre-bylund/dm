@@ -1,0 +1,225 @@
+// Package planweb serves the plan as pages: the fleet, one encounter, one unit.
+//
+// It holds no plan of its own. Every fact on a page comes from plan, the same
+// package dm plan fleet and dm plan status read, so the browser and the terminal
+// cannot disagree about a unit. It writes nothing: a reader may look, and no
+// request changes a plan, a state or a lane.
+package planweb
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+	"path/filepath"
+	"sort"
+
+	"dm/internal/plan"
+)
+
+// Config is what the viewer needs from the page that mounts it.
+type Config struct {
+	// Roots names the checkouts to read .dungeon under, one per pane's working
+	// directory. Nil reads the nearest .dungeon of this process's working
+	// directory, which is what a listener started inside a repo wants.
+	Roots func(context.Context) []string
+	// PaneURL turns a lane's pane id into a link on the session page, or ""
+	// when there is no such page. The plan routes read the same either way.
+	PaneURL func(pane string) string
+	// Cache holds the expensive worktrunk answer between requests, so two
+	// clients do not run it twice. Nil means the viewer keeps its own.
+	Cache *plan.FleetCache
+	// Run is the subprocess the fleet scan uses for worktrunk and hunk. Nil
+	// runs them for real; a test passes a runner that answers nothing, so a
+	// test never depends on a tool being installed.
+	Run plan.CommandRunner
+}
+
+// Register mounts every plan route on mux. The patterns are absolute, so one
+// call serves them on the session page's mux or on a listener of its own.
+func Register(mux *http.ServeMux, cfg Config) {
+	s := &server{cfg: cfg, cache: cfg.Cache}
+	if s.cache == nil {
+		s.cache = &plan.FleetCache{}
+	}
+	mux.HandleFunc("GET /plan", s.fleetPage)
+	mux.HandleFunc("GET /plan/{$}", s.fleetPage)
+	mux.HandleFunc("GET /plan/{project}/{encounter}/{$}", s.encounterPage)
+	mux.HandleFunc("GET /plan/{project}/{encounter}/{unit}/{$}", s.unitPage)
+	mux.HandleFunc("GET /api/plan", s.fleetJSON)
+	mux.HandleFunc("GET /api/plan/{project}/{encounter}/{$}", s.encounterJSON)
+}
+
+// server is the viewer's state: the configuration and the one cache.
+type server struct {
+	cfg   Config
+	cache *plan.FleetCache
+}
+
+// roots is the scan's roots. A configured source that answers nothing is an
+// empty list, never nil: nil would scan this process's working directory, which
+// is the one thing a session-scoped viewer must not fall back to.
+func (s *server) roots(ctx context.Context) []string {
+	if s.cfg.Roots == nil {
+		return nil
+	}
+	roots := s.cfg.Roots(ctx)
+	if roots == nil {
+		return []string{}
+	}
+	return roots
+}
+
+// model is the fleet as the pane and the page both read it.
+func (s *server) model(ctx context.Context) plan.FleetModel {
+	return plan.BuildFleetModel(ctx, plan.FleetOptions{
+		Roots: s.roots(ctx),
+		Cache: s.cache,
+		Run:   s.cfg.Run,
+	})
+}
+
+// locate finds the encounter two route segments address. It reads only the plan
+// files under the roots: a page needs one encounter, not a worktrunk sweep
+// across every repo in the session.
+func (s *server) locate(ctx context.Context, project, encounter string) (plan.Encounter, plan.Plan, bool) {
+	want := routeKey{Project: project, Encounter: encounter}
+	for _, found := range s.discover(ctx) {
+		if found.key != want {
+			continue
+		}
+		return found.enc, found.plan, true
+	}
+	return plan.Encounter{}, plan.Plan{}, false
+}
+
+// discovered is one plan file the roots hold, with the key its route uses.
+type discovered struct {
+	enc  plan.Encounter
+	plan plan.Plan
+	key  routeKey
+}
+
+// discover reads every plan under the roots and keys it. It is the cheap half
+// of a fleet scan: no state join, no worktrunk, no hunk.
+func (s *server) discover(ctx context.Context) []discovered {
+	var encounters []plan.Encounter
+	roots := s.roots(ctx)
+	if roots == nil {
+		encounters = plan.DiscoverPlans()
+	} else {
+		for _, root := range roots {
+			encounters = append(encounters, plan.DiscoverPlansIn(root)...)
+		}
+	}
+	out := make([]discovered, 0, len(encounters))
+	for _, e := range encounters {
+		p, findings, err := plan.DecodeFile(e.Path)
+		if err != nil || len(findings) > 0 {
+			// A plan that does not read still has a row on the fleet page,
+			// through the fleet model's own error, but no page of its own.
+			continue
+		}
+		out = append(out, discovered{enc: e, plan: p, key: keyOf(e.Path, p)})
+	}
+	// Two checkouts of different repos can carry the same folder name and the
+	// same encounter name. Path order decides which keeps the plain address and
+	// which takes a suffix, so a link never changes between two requests.
+	sort.SliceStable(out, func(i, j int) bool { return out[i].enc.Path < out[j].enc.Path })
+	seen := map[routeKey]int{}
+	for i := range out {
+		base := out[i].key
+		if n := seen[base]; n > 0 {
+			out[i].key.Encounter = fmt.Sprintf("%s-%d", base.Encounter, n+1)
+		}
+		seen[base]++
+	}
+	return out
+}
+
+// encounterByRoute is locate, with the keys a page needs to link a unit.
+func (s *server) encounterByRoute(ctx context.Context, project, encounter string) (discovered, bool) {
+	for _, d := range s.discover(ctx) {
+		if d.key == (routeKey{Project: project, Encounter: encounter}) {
+			return d, true
+		}
+	}
+	return discovered{}, false
+}
+
+// load reads the run beside a plan and the snapshot both pages draw.
+func (s *server) load(planPath string) (plan.State, plan.Snapshot, string, error) {
+	statePath := plan.StatePath(planPath)
+	st, err := plan.LoadState(statePath)
+	if err != nil {
+		return plan.State{}, plan.Snapshot{}, statePath, err
+	}
+	p, findings, err := plan.LoadPlan(planPath)
+	if err != nil {
+		return st, plan.Snapshot{}, statePath, err
+	}
+	if len(findings) > 0 {
+		return st, plan.Snapshot{}, statePath, fmt.Errorf("%s", findings[0])
+	}
+	return st, plan.BuildSnapshot(p, planPath, st, nil), statePath, nil
+}
+
+// render writes one page, or only the part a poll swaps. Every plan route sends
+// no-store: a cached fleet is a stale fleet.
+func (s *server) render(w http.ResponseWriter, r *http.Request, body string, data bodySetter) {
+	name := body
+	if r.URL.Query().Get("frag") == "" {
+		name = "page"
+	}
+	data.setBody(body)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if name == body {
+		if err := tmpl.ExecuteTemplate(w, name, data); err != nil {
+			log.Printf("planweb: %s: %v", r.URL.Path, err)
+		}
+		return
+	}
+	// The page is three templates, so a page cannot be half written: the head
+	// and the foot are drawn only once both have rendered.
+	var buf bytes.Buffer
+	for _, name := range []string{"head", body, "foot"} {
+		if err := tmpl.ExecuteTemplate(&buf, name, data); err != nil {
+			log.Printf("planweb: %s: %v", r.URL.Path, err)
+			http.Error(w, "planweb: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	w.Write(buf.Bytes())
+}
+
+// notFound answers a route that names no plan, in the page's own voice.
+func (s *server) notFound(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNotFound)
+	data := missingData{pageData: pageData{Title: "not found", Path: r.URL.Path, Body: "missing"}, Path: r.URL.Path}
+	var buf bytes.Buffer
+	for _, name := range []string{"head", "missing", "foot"} {
+		if err := tmpl.ExecuteTemplate(&buf, name, &data); err != nil {
+			log.Printf("planweb: %s: %v", r.URL.Path, err)
+			return
+		}
+	}
+	w.Write(buf.Bytes())
+}
+
+// panes returns the lane's link, when the host has a session page to link to.
+func (s *server) pane(pane string) string {
+	if pane == "" || s.cfg.PaneURL == nil {
+		return ""
+	}
+	return s.cfg.PaneURL(pane)
+}
+
+// encDir is the state file's directory, which is where a run's briefs and
+// reports sit.
+func encDir(statePath string) string {
+	return filepath.Dir(statePath)
+}

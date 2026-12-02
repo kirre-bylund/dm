@@ -140,7 +140,7 @@ func newExportPage(p plan.Plan, st plan.State, planPath, statePath string, agent
 	for _, s := range plan.Sections {
 		if n := snap.Counts[s.Status]; n > 0 {
 			page.Counts = append(page.Counts, exportChip{
-				Label: s.Label, Status: s.Status, Count: n, Colour: statusColour(s.Status),
+				Label: s.Label, Status: s.Status, Count: n, Colour: StatusColour(s.Status),
 			})
 		}
 	}
@@ -149,17 +149,9 @@ func newExportPage(p plan.Plan, st plan.State, planPath, statePath string, agent
 	for _, u := range p.Units {
 		declared[u.ID] = u
 	}
-	byStatus := map[string][]plan.UnitRow{}
-	for _, r := range snap.Units {
-		byStatus[r.Status] = append(byStatus[r.Status], r)
-	}
-	for _, s := range plan.Sections {
-		rows := byStatus[s.Status]
-		if len(rows) == 0 {
-			continue
-		}
-		section := exportSection{Label: s.Label, Status: s.Status, Colour: statusColour(s.Status), Count: len(rows)}
-		for _, r := range rows {
+	for _, band := range SectionsOf(snap) {
+		section := exportSection{Label: band.Label, Status: band.Status, Colour: band.Colour, Count: len(band.Units)}
+		for _, r := range band.Units {
 			section.Units = append(section.Units, newExportUnit(st, statePath, declared[r.ID], r))
 		}
 		page.Sections = append(page.Sections, section)
@@ -174,7 +166,7 @@ func newExportUnit(st plan.State, statePath string, decl plan.Unit, r plan.UnitR
 		Row:    r,
 		Accept: decl.Accept,
 		Paths:  decl.Paths,
-		Colour: statusColour(r.Status),
+		Colour: StatusColour(r.Status),
 	}
 	// A settled unit with nothing to read stays folded; everything else opens.
 	// The page is a record, so its default is to show the work.
@@ -183,7 +175,7 @@ func newExportUnit(st plan.State, statePath string, decl plan.Unit, r plan.UnitR
 	if us, ok := st.Units[r.ID]; ok {
 		u.History = us.History
 	}
-	for _, a := range unitArtifacts(st, statePath, r.ID) {
+	for _, a := range UnitArtifacts(st, statePath, r.ID) {
 		f := exportFile{Label: a.Label, Path: a.Path, Err: a.Err}
 		if a.Err == "" {
 			f.Size = exportSize(a.Size)
@@ -219,9 +211,9 @@ func exportProse(path string, size int64) string {
 	return prose.HTML(string(data))
 }
 
-// statusColour is the colour the terminal gives this status, as a stylesheet
+// StatusColour is the colour the terminal gives this status, as a stylesheet
 // hex. The page and the frame therefore read the same palette entry.
-func statusColour(status string) string {
+func StatusColour(status string) string {
 	if s, ok := statusStyles[status]; ok && (s.fg != (theme.RGB{})) {
 		return s.fg.Hex()
 	}
