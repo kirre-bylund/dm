@@ -13,12 +13,25 @@ works the screen you work.
 
 ## Install
 
-Download the tarball for your platform from the latest release:
-`dm_linux_amd64.tar.gz`, `dm_linux_arm64.tar.gz`, `dm_darwin_amd64.tar.gz` or
-`dm_darwin_arm64.tar.gz`. Untar it and put `dm` on your `PATH`. If you use pi,
-the agent harness, run `dm provision` once to link its extension and the skill
-into `~/.pi/agent`. Each release also carries `checksums.txt`, so `sha256sum -c`
-proves the tarball before you install it.
+dm targets Linux and macOS only, on amd64 and arm64. From a checkout, one
+script does the install:
+
+```sh
+sh scripts/install.sh
+```
+
+It reads `uname`, downloads `dm_<goos>_<goarch>.tar.gz` from the latest release,
+checks it against the release's `checksums.txt`, and puts `dm` in
+`$HOME/.local/bin`. It then runs `dm doctor` and `dm provision`. Set
+`DM_INSTALL_DIR` to install somewhere else, `DM_VERSION` to pin a tag, or
+`DM_DIST_DIR` to install what `make dist` wrote.
+[Install](docs/guide/install.md) covers each variable and the manual path.
+
+To install by hand, download `dm_linux_amd64.tar.gz`, `dm_linux_arm64.tar.gz`,
+`dm_darwin_amd64.tar.gz` or `dm_darwin_arm64.tar.gz` beside its
+`checksums.txt`, check the digest, untar it, and put `dm` on your `PATH`. The
+archive holds one file, `dm`. If you use pi, the agent harness, run
+`dm provision` once to link its extension and the skill into `~/.pi/agent`.
 
 This file is also published, with a sidebar and search, at
 https://darkmage.dev/dm/. `PLUGINS.md` is the plugin contract by hand: the

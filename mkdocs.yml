@@ -88,6 +88,7 @@ nav:
   - Home: README.md
   - Guide:
       - docs/guide/README.md
+      - Install: docs/guide/install.md
       - Sessions: docs/guide/sessions.md
       - Panes: docs/guide/panes.md
       - Windows: docs/guide/windows.md

@@ -1,7 +1,12 @@
 package arch
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -89,6 +94,38 @@ func TestModel(t *testing.T) {
 	}
 }
 
+// TestUnixFilesCarryBuildTag is the platform gate. A _unix.go file name is not
+// a build constraint, so the name lies unless the file also carries
+// //go:build unix. Every file named that way must carry the tag exactly, which
+// keeps a syscall out of a build for a platform that has none.
+func TestUnixFilesCarryBuildTag(t *testing.T) {
+	root, err := moduleRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := unixFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatal("the module has no _unix.go file: the gate would pass by finding nothing")
+	}
+	for _, path := range files {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			rel = path
+		}
+		tag, err := buildTag(path)
+		if err != nil {
+			t.Errorf("%s: %v", rel, err)
+			continue
+		}
+		if tag != "unix" {
+			t.Errorf("%s carries //go:build %s, want //go:build unix", rel, tag)
+		}
+	}
+}
+
 // TestGateReportsForbiddenImport proves the gate reads the tree. internal/theme
 // imports internal/cells. A rule that forbids that edge must fail and must name
 // the importing package, the import and the rule.
@@ -142,6 +179,62 @@ func TestRuleText(t *testing.T) {
 			t.Errorf("the %s rule reads %q, want the prefix %q", layer.Name, got, want)
 		}
 	}
+}
+
+// unixFiles returns every file named _unix.go under root, sorted. It skips the
+// directories that hold no source of this module: git, the local build output,
+// the staged and built docs site, and the caches.
+func unixFiles(root string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if path == root {
+				return nil
+			}
+			switch name := entry.Name(); {
+			case strings.HasPrefix(name, "."), name == "out", name == "site", name == "node_modules":
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(entry.Name(), "_unix.go") {
+			out = append(out, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// buildTag returns the expression of the //go:build line that governs path. The
+// line has to sit in the file header, before the package clause, which is the
+// only place the toolchain reads it.
+func buildTag(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if strings.HasPrefix(line, "package ") {
+			break
+		}
+		if expression, ok := strings.CutPrefix(line, "//go:build"); ok {
+			return strings.TrimSpace(expression), nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", err
+	}
+	return "", errors.New("no //go:build line before the package clause")
 }
 
 func importsItself(layer Layer) bool {
