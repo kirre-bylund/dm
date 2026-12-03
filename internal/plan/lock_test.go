@@ -27,7 +27,7 @@ func TestAcquireRefusesASecondWriter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first acquire: %v", err)
 	}
-	defer first.Release()
+	defer func() { _ = first.Release() }()
 
 	_, err = Acquire(statePath, "set")
 	if err == nil {

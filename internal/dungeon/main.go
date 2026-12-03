@@ -246,7 +246,7 @@ func setCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if code != 0 {
 		return code
 	}
-	defer lock.Release()
+	defer func() { _ = lock.Release() }()
 	st, err := plan.LoadState(*statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
@@ -349,7 +349,7 @@ func upCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if code != 0 {
 		return code
 	}
-	defer lock.Release()
+	defer func() { _ = lock.Release() }()
 	st, resolved, code := upState(p, *planPath, statePath, stderr)
 	if code != 0 {
 		return code
@@ -489,7 +489,7 @@ func nextCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if code != 0 {
 		return code
 	}
-	defer lock.Release()
+	defer func() { _ = lock.Release() }()
 	st, err := plan.LoadState(statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)

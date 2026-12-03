@@ -206,7 +206,7 @@ func (o *clearOpts) clearPlan(path string, explicit bool) (clearOutcome, int) {
 		fmt.Fprintf(o.out, "kept %s: %v\n", plan.ShortPath(path), err)
 		return clearOutcome{finding: true}, 0
 	}
-	defer lock.Release()
+	defer func() { _ = lock.Release() }()
 	st, err := plan.LoadState(statePath)
 	if err != nil {
 		fmt.Fprintf(o.out, "skipped %s: %v\n", plan.ShortPath(path), err)

@@ -23,7 +23,7 @@ func TestWriterVerbsRefuseAHeldEncounter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Release()
+	defer func() { _ = lock.Release() }()
 	if _, err := os.Stat(filepath.Join(filepath.Dir(statePath))); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestReaderVerbsIgnoreTheLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Release()
+	defer func() { _ = lock.Release() }()
 
 	if code, _, stderr := runCLI("status", "--plan", planPath); code != 0 {
 		t.Fatalf("status refused under a held lock: %q", stderr)

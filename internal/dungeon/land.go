@@ -52,7 +52,7 @@ func landCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if code != 0 {
 		return code
 	}
-	defer lock.Release()
+	defer func() { _ = lock.Release() }()
 	st, err := plan.LoadState(statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)

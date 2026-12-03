@@ -36,13 +36,13 @@ func TestPlanViewerIsBehindTheToken(t *testing.T) {
 	defer srv.Close()
 
 	res := get(t, srv.URL, "/plan/")
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status %d without a token, want 401", res.StatusCode)
 	}
 
 	res = get(t, srv.URL, "/plan/?t=tok")
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("status %d with the token, want 200", res.StatusCode)
 	}
@@ -75,7 +75,7 @@ func TestPlanViewerReadsTheSessionRoots(t *testing.T) {
 	for _, path := range []string{"/plan/?t=tok", "/plan/lane/lane-page/?t=tok", "/plan/lane/lane-page/ship-the-page/?t=tok"} {
 		res := get(t, srv.URL, path)
 		body, _ := io.ReadAll(res.Body)
-		res.Body.Close()
+		_ = res.Body.Close()
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("%s answered %d: %s", path, res.StatusCode, body)
 		}
@@ -92,7 +92,7 @@ func TestPlanViewerWithoutTheSessionShowsNoPlan(t *testing.T) {
 	defer srv.Close()
 
 	res := get(t, srv.URL, "/plan/?t=tok")
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	body, _ := io.ReadAll(res.Body)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("status %d: %s", res.StatusCode, body)

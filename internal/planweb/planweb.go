@@ -134,20 +134,6 @@ func (s *server) model(ctx context.Context) plan.FleetModel {
 	return m
 }
 
-// locate finds the encounter two route segments address. It reads only the plan
-// files under the roots: a page needs one encounter, not a worktrunk sweep
-// across every repo in the session.
-func (s *server) locate(ctx context.Context, project, encounter string) (plan.Encounter, plan.Plan, bool) {
-	want := routeKey{Project: project, Encounter: encounter}
-	for _, found := range s.discover(ctx) {
-		if found.key != want {
-			continue
-		}
-		return found.enc, found.plan, true
-	}
-	return plan.Encounter{}, plan.Plan{}, false
-}
-
 // discovered is one plan file the roots hold, with the key its route uses.
 type discovered struct {
 	enc  plan.Encounter
@@ -245,7 +231,7 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, body string, dat
 			return
 		}
 	}
-	w.Write(buf.Bytes())
+	_, _ = w.Write(buf.Bytes())
 }
 
 // notFound answers a route that names no plan, in the page's own voice.
@@ -261,7 +247,7 @@ func (s *server) notFound(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	w.Write(buf.Bytes())
+	_, _ = w.Write(buf.Bytes())
 }
 
 // panes returns the lane's link, when the host has a session page to link to.
