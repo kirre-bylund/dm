@@ -85,6 +85,18 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .md table { width: auto; }
 .md td, .md th { border: 1px solid var(--rule); }
 .empty { margin-top: 20px; color: var(--dim); }
+.views { color: var(--dim); font-size: 13px; margin-top: 10px; }
+.views a { color: #7aa2f7; }
+/* The drawing scales with the page: viewBox and a width, no fixed height, so a
+   wide window draws a bigger graph instead of a small one in a wide margin. */
+.graph { overflow-x: auto; margin-top: 18px; }
+.graph svg { display: block; width: 100%; height: auto; min-width: 480px; }
+.graph .node rect { fill: var(--panel); stroke-width: 1.5; }
+.graph .node.dim rect { opacity: .45; }
+.graph .node.dim text { opacity: .6; }
+.graph .edge { fill: none; stroke: #4c4c4c; stroke-width: 1.5; }
+.graph .edge.dim { stroke: #333; }
+.graph a:hover rect { stroke-width: 2.5; }
 #stale-note { display: none; margin: 0 0 12px; color: #f0c674; }
 body.stale #stale-note { display: block; }
 body.stale #live { opacity: .7; }
@@ -169,7 +181,7 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 <h1>{{.Key.Encounter}}</h1>
 <p class="meta">{{with .Plan.Repo}}{{.}}{{else}}no repo named{{end}}{{with .Plan.Base}} &middot; base {{.}}{{end}} &middot; concurrency {{.Plan.Concurrency}}</p>
 <p class="meta">{{.Enc.Path}}</p>
-<p class="views">{{if eq .View "graph"}}list &middot; graph{{else}}<a href="{{.Key.String}}/?view=graph">graph</a> &middot; list{{end}}</p>
+<p class="views">{{if eq .View "graph"}}<a href="{{.Key.String}}/">list</a> &middot; graph{{else}}list &middot; <a href="{{.Key.String}}/?view=graph">graph</a>{{end}}</p>
 </header>
 <main>
 {{- if eq .View "graph"}}

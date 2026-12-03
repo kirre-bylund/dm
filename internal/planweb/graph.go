@@ -19,8 +19,8 @@ import (
 // The box the graph is drawn in, in SVG units. The page scales it, so these are
 // proportions rather than pixels.
 const (
-	nodeW    = 196
-	nodeH    = 46
+	nodeW    = 208
+	nodeH    = 62
 	colGap   = 78
 	rowGap   = 16
 	graphPad = 18
@@ -215,9 +215,12 @@ func laneOf(u plan.UnitRow) string {
 // function's own output.
 func (g graphLayout) SVG() template.HTML {
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" width="100%%" height="%d" role="img" aria-label="plan graph">`,
-		g.Width, g.Height, g.Height)
-	fmt.Fprintf(&b, `<g font-family="inherit" font-size="12">`)
+	// No width or height attribute: the stylesheet gives the drawing the page's
+	// width and lets the viewBox keep the aspect, so a wide window draws a bigger
+	// graph rather than a small one in a wide margin.
+	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" preserveAspectRatio="xMinYMin meet" role="img" aria-label="plan graph">`,
+		g.Width, g.Height)
+	fmt.Fprintf(&b, `<g font-family="ui-monospace, monospace">`)
 	for _, e := range g.Edges {
 		if e.Foreign {
 			continue
@@ -241,13 +244,17 @@ func (g graphLayout) SVG() template.HTML {
 		fmt.Fprintf(&b, `<title>%s: %s</title>`, html.EscapeString(n.ID), html.EscapeString(n.Goal))
 		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="%d" rx="2" stroke="%s"/>`,
 			n.X, n.Y, nodeW, nodeH, n.Colour)
-		fmt.Fprintf(&b, `<text x="%d" y="%d" fill="%s" class="status">%s</text>`,
-			n.X+10, n.Y+17, n.Colour, html.EscapeString(strings.ToUpper(n.Status)))
-		fmt.Fprintf(&b, `<text x="%d" y="%d" class="id">%s</text>`,
-			n.X+10, n.Y+34, html.EscapeString(n.Label))
+		// Every run carries its own fill and size, so the drawing is readable
+		// even where the stylesheet has not loaded, and the stylesheet only dims.
+		fmt.Fprintf(&b, `<text x="%d" y="%d" fill="%s" font-size="10" letter-spacing="1">%s</text>`,
+			n.X+11, n.Y+17, n.Colour, html.EscapeString(strings.ToUpper(n.Status)))
+		fmt.Fprintf(&b, `<text x="%d" y="%d" fill="#e6e6e6" font-size="13" font-weight="700">%s</text>`,
+			n.X+11, n.Y+37, html.EscapeString(n.Label))
 		if n.Lane != "" {
-			fmt.Fprintf(&b, `<text x="%d" y="%d" class="lane" text-anchor="end">%s</text>`,
-				n.X+nodeW-10, n.Y+34, html.EscapeString(n.Lane))
+			// The lane gets its own line: an id and a lane on one line collide at
+			// exactly the length where both matter.
+			fmt.Fprintf(&b, `<text x="%d" y="%d" fill="#9a9a9a" font-size="11">%s</text>`,
+				n.X+11, n.Y+52, html.EscapeString(n.Lane))
 		}
 		fmt.Fprintf(&b, `</a>`)
 	}
