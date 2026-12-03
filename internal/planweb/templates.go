@@ -85,10 +85,6 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .md table { width: auto; }
 .md td, .md th { border: 1px solid var(--rule); }
 .empty { margin-top: 20px; color: var(--dim); }
-.step { display: flex; gap: 12px; align-items: baseline; margin: 14px 0 4px; }
-.step button { font: inherit; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink); background: var(--panel); border: 1px solid var(--rule); padding: 5px 12px; cursor: pointer; }
-.step button:hover { border-color: #5a5a5a; }
-.step button:disabled { opacity: .5; cursor: default; }
 #stale-note { display: none; margin: 0 0 12px; color: #f0c674; }
 body.stale #stale-note { display: block; }
 body.stale #live { opacity: .7; }
@@ -127,57 +123,6 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
     }
   }
   setInterval(poll, 2000);
-
-  // The round is the page's only write. A round settles lanes and runs their
-  // accept command, so it is minutes: the page starts it and asks about it
-  // rather than holding a request open.
-  const form = document.getElementById("step");
-  if (!form) return;
-
-  function digestLines(state) {
-    if (state.error) return state.error;
-    const lines = [];
-    for (const [key, value] of Object.entries(state.digest || {})) {
-      if (Array.isArray(value) && value.length) lines.push(key + " " + value.join(", "));
-    }
-    return lines.length ? lines.join(" · ") : "nothing to do";
-  }
-
-  async function watch(out) {
-    for (;;) {
-      await new Promise((r) => setTimeout(r, 2000));
-      const res = await fetch(form.dataset.action, { cache: "no-store" });
-      if (!res.ok) {
-        out.textContent = (await res.text()).trim();
-        return;
-      }
-      const state = await res.json();
-      if (state.running) continue;
-      out.textContent = digestLines(state);
-      return;
-    }
-  }
-
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const out = document.getElementById("step-out");
-    const button = form.querySelector("button");
-    if (!confirm("next round for " + form.dataset.encounter + "? this dispatches lanes")) return;
-    button.disabled = true;
-    out.textContent = "one round is running";
-    try {
-      const res = await fetch(form.dataset.action, { method: "POST", cache: "no-store" });
-      if (!res.ok) {
-        out.textContent = (await res.text()).trim();
-        return;
-      }
-      await watch(out);
-    } catch (err) {
-      out.textContent = "the round failed: " + err;
-    } finally {
-      button.disabled = false;
-    }
-  });
 })();
 </script>{{end}}
 </body>
@@ -224,12 +169,6 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 <h1>{{.Key.Encounter}}</h1>
 <p class="meta">{{with .Plan.Repo}}{{.}}{{else}}no repo named{{end}}{{with .Plan.Base}} &middot; base {{.}}{{end}} &middot; concurrency {{.Plan.Concurrency}}</p>
 <p class="meta">{{.Enc.Path}}</p>
-{{- if .CanAct}}
-<form id="step" class="step" data-action="{{.Action}}" data-encounter="{{.Key.Encounter}}">
-<button type="submit">next round</button>
-<span id="step-out" class="dim">settle what stopped, dispatch what is ready</span>
-</form>
-{{- end}}
 </header>
 <main>
 {{- range .Sections}}

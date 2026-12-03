@@ -17,11 +17,6 @@ import (
 	"dm/internal/prose"
 )
 
-// roundTimeout bounds one round. It is the length of the CLI's wait, because a
-// round runs the accept command of any lane that stopped, and an accept is a test
-// suite.
-const roundTimeout = 30 * time.Minute
-
 // maxFile is how much of one file the unit page renders. The page is served,
 // not embedded, so the limit keeps one pathological log from holding a request,
 // not the document small.
@@ -39,10 +34,6 @@ type pageData struct {
 	// Session is the session page a reader came from, empty when the plan is
 	// served on its own.
 	Session string
-	// CanAct is true when this host may run a round, so the page draws the
-	// control. It is false for a read-only listener and for one that cannot run
-	// a dispatch at all.
-	CanAct bool
 }
 
 func (p *pageData) setBody(body string) { p.Body = body }
@@ -85,8 +76,6 @@ type encounterData struct {
 	Plan     plan.Plan
 	Snapshot plan.Snapshot
 	Sections []encounterSection
-	// Action is the route a round posts to, drawn only when CanAct.
-	Action string
 }
 
 // encounterSection is one status band of one encounter.
@@ -204,7 +193,6 @@ func (s *server) encounterPage(w http.ResponseWriter, r *http.Request) {
 		Enc:      d.enc,
 		Plan:     d.plan,
 		Snapshot: snap,
-		Action:   d.key.String() + "/step",
 	}
 	for _, band := range planview.SectionsOf(snap) {
 		section := encounterSection{Label: band.Label, Status: band.Status, Colour: band.Colour}
@@ -283,13 +271,7 @@ func (s *server) unitPage(w http.ResponseWriter, r *http.Request) {
 // page is the layout's data for one route: the title, the route itself, and
 // whether the page polls.
 func (s *server) page(title, path string, live bool) pageData {
-	return pageData{
-		Title:   title,
-		Path:    path,
-		Live:    live,
-		Session: s.cfg.SessionURL,
-		CanAct:  !s.cfg.ReadOnly && s.cfg.Step != nil,
-	}
+	return pageData{Title: title, Path: path, Live: live, Session: s.cfg.SessionURL}
 }
 
 // files resolves a unit's record: the report first, then the brief, then what
@@ -321,87 +303,6 @@ func files(st plan.State, statePath, unit string) []unitFile {
 		out = append(out, view)
 	}
 	return out
-}
-
-// startStep runs one round for the encounter the route names. It is the
-// viewer's only write: it settles the lanes that stopped and dispatches the
-// units whose deps landed. The round runs as a job, because a settle pass runs
-// the unit's accept command and that is minutes, not milliseconds.
-func (s *server) startStep(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.ReadOnly || s.cfg.Step == nil {
-		http.Error(w, "planweb: this listener is read only", http.StatusForbidden)
-		return
-	}
-	d, ok := s.encounterByRoute(r.Context(), r.PathValue("project"), r.PathValue("encounter"))
-	if !ok {
-		http.Error(w, "planweb: no such encounter", http.StatusNotFound)
-		return
-	}
-	key := d.enc.Path
-	s.mu.Lock()
-	held := s.rounds[key]
-	if held != nil && held.running {
-		s.mu.Unlock()
-		http.Error(w, "planweb: a round is already running for this encounter", http.StatusConflict)
-		return
-	}
-	job := &round{running: true, started: time.Now()}
-	s.rounds[key] = job
-	s.mu.Unlock()
-
-	go s.runRound(key, d.enc.Path, plan.StatePath(d.enc.Path))
-	writeJSON(w, map[string]any{"running": true})
-}
-
-// runRound is the job: one round under its own deadline, so a browser that walks
-// away neither aborts a dispatch halfway nor ends the round early.
-func (s *server) runRound(key, planPath, statePath string) {
-	ctx, cancel := context.WithTimeout(context.Background(), roundTimeout)
-	defer cancel()
-	out, err := s.cfg.Step(ctx, planPath, statePath)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	job := s.rounds[key]
-	if job == nil {
-		return
-	}
-	job.running = false
-	job.ended = time.Now()
-	if err != nil {
-		job.err = err.Error()
-		return
-	}
-	job.digest = out
-}
-
-// stepState answers what the encounter's round is doing, or what the last one
-// did. The page asks this after it starts a round, so a long accept command
-// shows as running instead of as a hung request.
-func (s *server) stepState(w http.ResponseWriter, r *http.Request) {
-	d, ok := s.encounterByRoute(r.Context(), r.PathValue("project"), r.PathValue("encounter"))
-	if !ok {
-		http.Error(w, "planweb: no such encounter", http.StatusNotFound)
-		return
-	}
-	s.mu.Lock()
-	job := s.rounds[d.enc.Path]
-	var reply map[string]any
-	if job == nil {
-		reply = map[string]any{"running": false}
-	} else {
-		reply = map[string]any{"running": job.running, "started": job.started}
-		if !job.ended.IsZero() {
-			reply["ended"] = job.ended
-		}
-		if job.err != "" {
-			reply["error"] = job.err
-		}
-		if job.digest != nil {
-			reply["digest"] = job.digest
-		}
-	}
-	s.mu.Unlock()
-	writeJSON(w, reply)
 }
 
 func (s *server) fleetJSON(w http.ResponseWriter, r *http.Request) {

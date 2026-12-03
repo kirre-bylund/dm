@@ -27,20 +27,10 @@ type paneStatus struct {
 // OSC 7501 status is real, not inferred.
 type Client struct {
 	session string
-	// root is the state tree the session lives in. Empty means the environment's,
-	// which is what a command running inside a pane wants. A caller that is not a
-	// pane, such as the web server, names both rather than inheriting them.
-	root string
 }
 
 func New() Client {
 	return Client{session: os.Getenv("DM_SESSION")}
-}
-
-// At is the client for one session in one state tree. The web server knows both
-// and must not guess them from its own environment.
-func At(root, session string) Client {
-	return Client{session: session, root: root}
 }
 
 // sessionName is the session this backend addresses: DM_SESSION, else main,
@@ -60,27 +50,6 @@ func (d Client) sessionName() string {
 // action is what the old subprocess bought. The deadline covers the read, so a
 // server that answers nothing fails in the same minute the subprocess did.
 func (d Client) call(ctx context.Context, m wire.Msg, out any) error {
-	if d.root != "" {
-		// One request, one connection, addressed by root and session: the same
-		// call the web server makes for its own actions.
-		got, err := transport.RPCAt(d.root, d.sessionName(), m)
-		if err != nil {
-			return fmt.Errorf("dm %s: %w", m.Action, err)
-		}
-		if !got.OK {
-			if got.Error == "" {
-				return fmt.Errorf("dm %s: refused", m.Action)
-			}
-			return fmt.Errorf("dm %s: %s", m.Action, got.Error)
-		}
-		if out == nil || len(got.Res) == 0 {
-			return nil
-		}
-		if err := json.Unmarshal(got.Res, out); err != nil {
-			return fmt.Errorf("dm %s: %w", m.Action, err)
-		}
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	conn, err := transport.Dial(d.sessionName())

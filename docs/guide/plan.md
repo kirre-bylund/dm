@@ -64,7 +64,6 @@ depends on it starts.
 | check | `dm plan check` | findings, or a clean plan |
 | dispatch | `dm plan up` | a workspace and one pane per agent, then the first units start |
 | round | `dm plan next` | it reads the units that stopped and dispatches the ready ones |
-| one round | `dm plan next --once` | the same round, once, then the digest |
 | watch | `dm plan view` | the live graph, in a pane beside the work |
 | watch all | `dm plan fleet` | every encounter in one pane, with the selected lane's live output |
 | land | `dm plan land` | it merges the done units, then re-runs every accept on the result |
@@ -125,12 +124,6 @@ the text.
 A unit page links its lane's pane, so a page and the transcript behind it are
 one tap apart. That link is why the viewer lives on the session page: it has
 nothing to link to on its own.
-
-An encounter page carries one control, `next round`, and it asks before it acts.
-The round is `dm plan next --once`: settle the lanes that stopped, dispatch the
-units whose deps landed. It runs as a job, because a settle runs the unit's
-accept command and that is minutes; the page starts it, then asks how it went.
-`dm web --read-only` draws no control and refuses the route.
 
 The fleet scans the checkouts the session's panes work in, which is the rule
 `dm plan fleet --all` uses. One scan answers every reader for two seconds, so
