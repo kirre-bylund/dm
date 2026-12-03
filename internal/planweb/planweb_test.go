@@ -152,8 +152,8 @@ func TestFleetPageListsEveryEncounter(t *testing.T) {
 	}
 }
 
-// TestEncounterPageKeepsTheProseOut proves the encounter page lists units and
-// their facts and carries no report body, so it stays one screen.
+// TestEncounterPageKeepsTheProseOut proves the encounter page reads as an
+// outline: ids, connectors and states, and no report body anywhere on it.
 func TestEncounterPageKeepsTheProseOut(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -166,9 +166,8 @@ func TestEncounterPageKeepsTheProseOut(t *testing.T) {
 	for _, want := range []string{
 		"first",
 		"/plan/alpha/alpha-run/first/",
-		"landed as one commit",
-		"alpha-run/integration@0f1e2d3",
-		"1/1",
+		`class="prefix"`,
+		"blocked",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("%q missing from the encounter page", want)
@@ -176,6 +175,19 @@ func TestEncounterPageKeepsTheProseOut(t *testing.T) {
 	}
 	if strings.Contains(body, "What changed") {
 		t.Fatal("the encounter page must not carry a report body")
+	}
+
+	// The sections view is the table the terminal draws: the facts a row has no
+	// room for in the tree.
+	_, sections := get(t, h, "/plan/alpha/alpha-run/?view=sections")
+	for _, want := range []string{
+		"landed as one commit",
+		"alpha-run/integration@0f1e2d3",
+		"1/1",
+	} {
+		if !strings.Contains(sections, want) {
+			t.Fatalf("%q missing from the sections view", want)
+		}
 	}
 }
 

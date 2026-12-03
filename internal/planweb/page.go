@@ -76,15 +76,12 @@ type encounterData struct {
 	Plan     plan.Plan
 	Snapshot plan.Snapshot
 	Sections []encounterSection
-	// View is "graph" or "list": the shape of the workspace, or the tables the
-	// terminal draws. A page is one or the other, linked from the header.
-	View  string
-	Graph template.HTML
-	// Note is the drawing's shape in words: units, deps and waves.
+	// View is "tree" or "sections", the two modes dm plan view offers. Tree is
+	// the default: the plan indented under the work it unblocks.
+	View string
+	Tree []treeRow
+	// Note is the shape in words: units and deps.
 	Note string
-	// Foreign names the deps that point into another plan, which the graph
-	// cannot draw and the page names instead.
-	Foreign []string
 }
 
 // encounterSection is one status band of one encounter.
@@ -196,9 +193,9 @@ func (s *server) encounterPage(w http.ResponseWriter, r *http.Request) {
 	for _, u := range d.plan.Units {
 		declared[u.ID] = u
 	}
-	view := "list"
-	if r.URL.Query().Get("view") == "graph" {
-		view = "graph"
+	view := "tree"
+	if r.URL.Query().Get("view") == "sections" {
+		view = "sections"
 	}
 	data := encounterData{
 		pageData: s.page(d.plan.Encounter, d.key.String()+"/", true),
@@ -208,11 +205,8 @@ func (s *server) encounterPage(w http.ResponseWriter, r *http.Request) {
 		Snapshot: snap,
 		View:     view,
 	}
-	if view == "graph" {
-		layout := graphOf(snap, d.key)
-		data.Graph = layout.SVG()
-		data.Note = layout.Note
-		data.Foreign = layout.Foreign
+	if view == "tree" {
+		data.Tree, data.Note = treeOf(snap, d.key)
 	}
 	for _, band := range planview.SectionsOf(snap) {
 		section := encounterSection{Label: band.Label, Status: band.Status, Colour: band.Colour}

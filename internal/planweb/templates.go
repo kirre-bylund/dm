@@ -87,6 +87,35 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .empty { margin-top: 20px; color: var(--dim); }
 .views { color: var(--dim); font-size: 13px; margin-top: 10px; }
 .views a { color: #7aa2f7; }
+.note { color: var(--dim); font-size: 12px; margin: 18px 0 2px; }
+/* The tree is rows, not a canvas: connectors are characters, so the indentation
+   is exact at any font size and needs no scale, no scroll and no image. */
+.tree { margin-top: 4px; }
+.trow {
+  display: flex; gap: 9px; align-items: baseline; padding: 2px 2px;
+  color: var(--ink); text-decoration: none; border-bottom: 1px solid #1a1a1a;
+  /* The connector glyphs only draw as one continuous rule when the rows sit
+     close: a taller line opens a gap at every glyph. */
+  line-height: 1.32;
+}
+a.trow:hover { background: var(--panel); }
+/* Each row lays out its own prefix, so the id moves right with the depth. A
+   shared column would line every id up in one place and flatten the tree into a
+   list with connectors in the margin. */
+.trow .prefix { flex: 0 0 auto; color: #6a6a6a; white-space: pre; }
+.trow .ident { flex: 0 0 auto; font-weight: 700; white-space: nowrap; }
+.trow .join { flex: 0 0 2.2em; color: var(--dim); font-size: 11px; }
+.trow .lane { flex: 0 0 auto; min-width: 3.5em; color: var(--dim); white-space: nowrap; }
+.trow .goal { flex: 1 1 auto; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trow .state { flex: 0 0 auto; font-weight: 700; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+.trow.loop { color: var(--dim); }
+.trow.loop .ident { font-weight: 400; color: var(--dim); }
+@media (max-width: 720px) {
+  .trow { gap: 6px; }
+  .trow .join, .trow .lane { display: none; }
+}
+.views { color: var(--dim); font-size: 13px; margin-top: 10px; }
+.views a { color: #7aa2f7; }
 /* The drawing scales with the page: viewBox and a width, no fixed height, so a
    wide window draws a bigger graph instead of a small one in a wide margin. */
 .graph { overflow-x: auto; margin-top: 18px; }
@@ -183,18 +212,30 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 <h1>{{.Key.Encounter}}</h1>
 <p class="meta">{{with .Plan.Repo}}{{.}}{{else}}no repo named{{end}}{{with .Plan.Base}} &middot; base {{.}}{{end}} &middot; concurrency {{.Plan.Concurrency}}</p>
 <p class="meta">{{.Enc.Path}}</p>
-<p class="views">{{if eq .View "graph"}}<a href="{{.Key.String}}/">list</a> &middot; graph{{else}}list &middot; <a href="{{.Key.String}}/?view=graph">graph</a>{{end}}</p>
+<p class="views">{{if eq .View "tree"}}tree &middot; <a href="{{.Key.String}}/?view=sections">sections</a>{{else}}<a href="{{.Key.String}}/">tree</a> &middot; sections{{end}}</p>
 </header>
 <main>
-{{- if eq .View "graph"}}
-{{- if .Snapshot.Units}}
-<div class="graph">{{.Graph}}</div>
-<p class="graph-note">{{.Note}}</p>
+{{- if eq .View "tree"}}
+{{- if .Tree}}
+<p class="note">{{.Note}}</p>
+<div class="tree">
+{{- range .Tree}}
+{{- if .Loop}}
+<div class="trow loop"><span class="prefix">{{.Prefix}}</span><span class="ident">{{.Label}}</span><span class="goal">loop</span></div>
+{{- else}}
+<a class="trow" href="{{.Href}}">
+<span class="prefix">{{.Prefix}}</span>
+<span class="ident">{{.Label}}</span>
+{{- if gt .Join 1}}<span class="join">&and;{{.Join}}</span>{{else}}<span class="join"></span>{{end}}
+<span class="lane">{{.Unit.Minion}}{{if .Unit.Pane}} {{.Unit.Pane}}{{end}}</span>
+<span class="goal">{{.Goal}}</span>
+<span class="state" style="color:{{.Colour}}">{{.State}}</span>
+</a>
+{{- end}}
+{{- end}}
+</div>
 {{- else}}
 <p class="empty">This plan lists no unit.</p>
-{{- end}}
-{{- if .Foreign}}
-<p class="meta">waits on another plan: {{join .Foreign " "}}</p>
 {{- end}}
 {{- else}}
 {{- range .Sections}}

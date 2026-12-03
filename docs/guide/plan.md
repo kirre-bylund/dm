@@ -125,29 +125,21 @@ A unit page links its lane's pane, so a page and the transcript behind it are
 one tap apart. That link is why the viewer lives on the session page: it has
 nothing to link to on its own.
 
-An encounter page draws two views, and the header switches between them. `list`
-is the table the terminal draws. `graph` is the plan as arrows, read downwards:
-one row per wave of work, one node per unit, and an edge from the unit that must
-finish down to the one that waits. A dashed rule separates the waves. It is what
-`dm plan view` shows as indented rows, drawn as a shape, and it polls, so a unit
-changes colour as it moves.
+An encounter page draws two views, and the header switches between them. They
+are the two `dm plan view` modes. `tree` is the default: one row per unit,
+indented under the unit it unblocks, with the connectors as characters. `sections`
+is the table, grouped by status, with the facts a tree row has no room for.
 
-Downwards because that is how the work went and how a page scrolls: depth is the
-tall axis, so the busiest wave decides the width rather than the deepest chain.
-A sixty unit plan across twelve waves is twelve rows deep and five units wide,
-which reads on a phone as well as on a desk. A dep that points into another plan
-has no node to point at, so the graph names it below the drawing.
+The tree is what a DAG can be without lying: a unit sits under its deepest
+dependency, and a unit that waits on several carries a join marker naming how
+many. Every unit appears once, so the shape is read by indentation, the same way
+the terminal reads it. A unit that waits on another plan says so in its own row
+and in its unit page.
 
-The drawing comes in two sizes, and the size follows the plan. Up to thirty units
-it draws roomy, with the lane in each box. Past that it draws dense, without the
-lane, and truncates the id. Either way it fills the page up to one and a half
-times its own width, and a drawing wider than the page keeps its size and
-scrolls, because a 2,400 unit wide graph fitted to a window is text nobody can
-read.
-
-Inside a wave the work that wants a person stands first: blocked, then failed,
-then working, then ready, then settled. A caption under the drawing says how many
-units, deps and waves it holds.
+Rows are read downwards, so the page is as tall as the plan is long and no wider
+than its longest line: 60 units are 60 rows, whatever the font size, on a phone
+as much as on a desk. Each row carries the status in its colour, the lane, the
+goal, and a link to the unit page.
 
 One writer per encounter: a round holds the state in memory, so `next`, `up`,
 `land`, `down`, `set`, `link`, `attach` and `clear` take the encounter's lock
