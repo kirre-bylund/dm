@@ -29,6 +29,43 @@ func TestURLMatchAtRow(t *testing.T) {
 	}
 }
 
+// TestURLAtRowHyperlink checks a link whose label hides the URL. An app that
+// prints a markdown link leaves the URL only in the OSC 8 hyperlink, so the
+// row text never carries it and the click must read the hyperlink instead.
+func TestURLAtRowHyperlink(t *testing.T) {
+	t.Parallel()
+	term := vt.NewTerm(24, 2)
+	term.Write([]byte("see \x1b]8;;https://x.y/a\x1b\\label\x1b]8;;\x1b\\."))
+	term.Flush()
+	if got := urlAtRow(term, 24, 0, 6); got != "https://x.y/a" {
+		t.Fatalf("urlAtRow = %q, want https://x.y/a", got)
+	}
+	if got := urlAtRow(term, 24, 0, 3); got != "" {
+		t.Fatalf("urlAtRow off the label = %q, want empty", got)
+	}
+	url, rng := urlMatchAtRow(term, 24, 0, 6)
+	if url != "https://x.y/a" {
+		t.Fatalf("urlMatchAtRow = %q, want https://x.y/a", url)
+	}
+	if rng == nil || rng.lo != 4 || rng.hi != 8 {
+		t.Fatalf("range = %+v, want lo 4 hi 8", rng)
+	}
+}
+
+// TestURLAtRowHyperlinkScheme checks that a hyperlink dm does not open stays
+// closed: a file target or a handler scheme never reaches the opener.
+func TestURLAtRowHyperlinkScheme(t *testing.T) {
+	t.Parallel()
+	for _, link := range []string{"file:///etc/passwd", "mailto:a@b.c", "javascript:x"} {
+		term := vt.NewTerm(24, 2)
+		term.Write([]byte("\x1b]8;;" + link + "\x1b\\label\x1b]8;;\x1b\\."))
+		term.Flush()
+		if got := urlAtRow(term, 24, 0, 2); got != "" {
+			t.Fatalf("%s opened as %q", link, got)
+		}
+	}
+}
+
 // TestHoverUnderline checks that a hover range underlines exactly the cells it
 // covers. The hover paint carries SGR 4 on the URL run; the plain paint does
 // not, and a nil hover paints like the plain one.

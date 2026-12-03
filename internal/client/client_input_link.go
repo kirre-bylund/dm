@@ -120,9 +120,45 @@ func rowText(term *vt.Term, w, row int) string {
 	return strings.TrimRight(b.String(), " ")
 }
 
+// openableLink reports whether dm opens link. Only http and https, the schemes
+// urlPattern accepts: an app names an OSC 8 target, so a file or a handler
+// scheme would hand the opener something dm never shows.
+func openableLink(link string) bool {
+	l := strings.ToLower(link)
+	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
+}
+
+// linkAtRow returns the OSC 8 hyperlink the cell at x carries, and the cell
+// range of the run that shares it. An app that prints a link as a label, a
+// markdown link for one, leaves the URL only in the hyperlink, so the row text
+// never holds it.
+func linkAtRow(term *vt.Term, w, row, x int) (string, *selRange) {
+	if term == nil || w < 1 || x < 0 || x >= w {
+		return "", nil
+	}
+	g := term.Grid()
+	cols, rows := g.Size()
+	if row < 0 || row >= rows || x >= cols {
+		return "", nil
+	}
+	link := g.Cell(x, row).Link
+	if !openableLink(link) {
+		return "", nil
+	}
+	lo, hi := x, x
+	for lo > 0 && g.Cell(lo-1, row).Link == link {
+		lo--
+	}
+	for hi+1 < w && hi+1 < cols && g.Cell(hi+1, row).Link == link {
+		hi++
+	}
+	return link, &selRange{lo: lo, hi: hi}
+}
+
 // urlAtRow returns the URL in row of vt whose cell range covers x. The row is
-// read as text and matched against urlPattern. Cells are treated one per rune,
-// which holds for the ASCII URLs this matches.
+// read as text and matched against urlPattern. A cell that carries no URL in
+// its text falls back to the OSC 8 hyperlink the cell names. Cells are treated
+// one per rune, which holds for the ASCII URLs this matches.
 func urlAtRow(term *vt.Term, w, row, x int) string {
 	text := rowText(term, w, row)
 	for _, loc := range urlPattern.FindAllStringIndex(text, -1) {
@@ -132,12 +168,15 @@ func urlAtRow(term *vt.Term, w, row, x int) string {
 			return strings.TrimRight(text[loc[0]:loc[1]], ".,;:!?")
 		}
 	}
-	return ""
+	link, _ := linkAtRow(term, w, row, x)
+	return link
 }
 
 // urlMatchAtRow returns the URL in row of vt whose cell range covers x and the
-// cell range itself. The row is read as text and matched against urlPattern.
-// Cells are treated one per rune, which holds for the ASCII URLs this matches.
+// cell range itself. The row is read as text and matched against urlPattern. A
+// cell that carries no URL in its text falls back to the OSC 8 hyperlink the
+// cell names, with the run of cells that shares it. Cells are treated one per
+// rune, which holds for the ASCII URLs this matches.
 func urlMatchAtRow(term *vt.Term, w, row, x int) (string, *selRange) {
 	text := rowText(term, w, row)
 	for _, loc := range urlPattern.FindAllStringIndex(text, -1) {
@@ -148,7 +187,7 @@ func urlMatchAtRow(term *vt.Term, w, row, x int) (string, *selRange) {
 			return url, &selRange{lo: start, hi: end}
 		}
 	}
-	return "", nil
+	return linkAtRow(term, w, row, x)
 }
 
 // paneHoverAt resolves the point in pane p to the URL range under it, or nil.
