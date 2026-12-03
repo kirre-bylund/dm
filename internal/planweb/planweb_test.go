@@ -166,7 +166,7 @@ func TestEncounterPageKeepsTheProseOut(t *testing.T) {
 	for _, want := range []string{
 		"first",
 		"/plan/alpha/alpha-run/first/",
-		`class="prefix"`,
+		`<ul class="tree">`,
 		"blocked",
 	} {
 		if !strings.Contains(body, want) {

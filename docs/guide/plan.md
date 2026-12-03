@@ -127,8 +127,8 @@ nothing to link to on its own.
 
 An encounter page draws two views, and the header switches between them. They
 are the two `dm plan view` modes. `tree` is the default: one row per unit,
-indented under the unit it unblocks, with the connectors as characters. `sections`
-is the table, grouped by status, with the facts a tree row has no room for.
+nested under the unit it unblocks, one rule per branch. `sections` is the table,
+grouped by status, with the facts a tree row has no room for.
 
 The tree is what a DAG can be without lying: a unit sits under its deepest
 dependency, and a unit that waits on several carries a join marker naming how

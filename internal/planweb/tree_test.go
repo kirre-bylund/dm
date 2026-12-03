@@ -19,45 +19,60 @@ func treeFixture() plan.Snapshot {
 	}}
 }
 
-// TestTreeIndentsUnderTheWorkItUnblocks proves the shape the terminal draws: a
-// unit sits under its deepest dependency with connectors to its parent, so a
-// chain reads as a staggered column and a second root starts a new column.
-func TestTreeIndentsUnderTheWorkItUnblocks(t *testing.T) {
+// TestTreeNestsUnderTheWorkItUnblocks proves the shape the terminal draws: a
+// unit hangs under its deepest dependency, so a chain is a nest of one child per
+// level and a second root starts a second branch.
+func TestTreeNestsUnderTheWorkItUnblocks(t *testing.T) {
 	t.Parallel()
-	rows, note := treeOf(treeFixture(), routeKey{Project: "dm", Encounter: "demo"})
-	if len(rows) != 5 {
-		t.Fatalf("%d rows, want 5", len(rows))
-	}
+	roots, note := treeOf(treeFixture(), routeKey{Project: "dm", Encounter: "demo"})
 	if note != "5 units · 4 deps" {
 		t.Fatalf("note is %q", note)
 	}
+	if len(roots) != 2 {
+		t.Fatalf("%d roots, want 2", len(roots))
+	}
 
-	byID := map[string]treeRow{}
+	// dig is a root; fill hangs under it, and build under fill.
+	dig := roots[0]
+	if dig.Label != "dig" {
+		t.Fatalf("first root is %q", dig.Label)
+	}
+	if len(dig.Children) == 0 || dig.Children[0].Label != "fill" {
+		t.Fatalf("dig's children are %v, want fill first", labels(dig.Children))
+	}
+	fill := dig.Children[0]
+	if len(fill.Children) != 1 || fill.Children[0].Label != "build" {
+		t.Fatalf("fill's children are %v, want build", labels(fill.Children))
+	}
+	// join waits on dig and build: it hangs under the deeper one and carries the
+	// marker, because the nesting alone cannot say it waits on two.
+	build := fill.Children[0]
+	if len(build.Children) != 1 || build.Children[0].Label != "join" {
+		t.Fatalf("build's children are %v, want join", labels(build.Children))
+	}
+	if got := build.Children[0].Join; got != 2 {
+		t.Fatalf("join carries %d inputs, want 2", got)
+	}
+	if fill.Join != 1 || build.Join != 1 {
+		t.Fatalf("a single dep got a join marker: fill %d, build %d", fill.Join, build.Join)
+	}
+	// Every unit row keeps its colour and its link to the unit page.
+	if fill.Href != "/plan/dm/demo/fill/" || fill.Colour == "" || fill.State != "blocked" {
+		t.Fatalf("fill row is %+v", fill)
+	}
+	// The other root is untouched by the chain.
+	if roots[1].Label != "side" {
+		t.Fatalf("second root is %q", roots[1].Label)
+	}
+}
+
+// labels is a row list's ids, for a failure message.
+func labels(rows []treeNode) []string {
+	out := make([]string, 0, len(rows))
 	for _, r := range rows {
-		byID[r.Label] = r
+		out = append(out, r.Label)
 	}
-	if got := byID["dig"].Prefix; got != "" {
-		t.Fatalf("a root is indented by %q", got)
-	}
-	// fill waits on dig, build waits on fill: each is one connector deeper.
-	if !strings.Contains(byID["fill"].Prefix, "└─") && !strings.Contains(byID["fill"].Prefix, "├─") {
-		t.Fatalf("fill's prefix %q has no branch", byID["fill"].Prefix)
-	}
-	if len(strings.ReplaceAll(byID["build"].Prefix, "\u00a0", " ")) <= len(strings.ReplaceAll(byID["fill"].Prefix, "\u00a0", " ")) {
-		t.Fatalf("build %q is not deeper than fill %q", byID["build"].Prefix, byID["fill"].Prefix)
-	}
-	// A unit that waits on two carries the join marker; a unit that waits on one
-	// does not, because the connector already says so.
-	if byID["join"].Join != 2 {
-		t.Fatalf("join carries %d inputs, want 2", byID["join"].Join)
-	}
-	if byID["build"].Join != 1 {
-		t.Fatalf("build carries %d inputs, want 1", byID["build"].Join)
-	}
-	// Every row keeps its own colour and its link to the unit page.
-	if byID["fill"].Href != "/plan/dm/demo/fill/" || byID["fill"].Colour == "" {
-		t.Fatalf("fill row is %+v", byID["fill"])
-	}
+	return out
 }
 
 // TestTreeDefaultViewOnThePage proves the encounter page opens on the tree, the
@@ -74,8 +89,8 @@ func TestTreeDefaultViewOnThePage(t *testing.T) {
 	if !strings.Contains(page, "?view=sections") {
 		t.Fatal("the tree offers no way to the sections")
 	}
-	if !strings.Contains(page, `class="prefix"`) {
-		t.Fatal("the tree drew no connectors")
+	if !strings.Contains(page, `<ul class="tree">`) || !strings.Contains(page, "<li>") {
+		t.Fatal("the tree drew no nested rows")
 	}
 
 	_, sections := get(t, h, "/plan/alpha/alpha-run/?view=sections")

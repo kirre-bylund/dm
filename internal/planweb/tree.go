@@ -1,14 +1,14 @@
 package planweb
 
-// The tree is the plan as the terminal draws it: one row per unit, indented
-// under the unit it unblocks, with the connectors as characters. A DAG is not a
-// tree, so the rule that makes it one is plan.BuildForest's: a unit sits under
-// its deepest dependency, and a unit with several inputs carries a join marker
-// naming how many it waits on.
+// The tree is the plan as the terminal draws it: one row per unit, nested under
+// the unit it unblocks. A DAG is not a tree, so the rule that makes it one is
+// plan.Tree's: a unit hangs under its deepest dependency, and a unit with
+// several inputs carries a join marker naming how many it waits on.
 //
-// Rows rather than a canvas, because that is what reads: 60 units are 60 rows,
-// tall and narrow, on any width and at any font size. A rectangle per unit needs
-// a layout, a scale and a scrollbar to say less.
+// Nested rows, rules drawn by the stylesheet. The first cut drew the connectors
+// as characters, which only works in a face whose box glyphs join up: in the
+// system mono the vertical bars broke at every row and the elbows sat beside
+// them. A border is a border at any font, any zoom, and it cannot drift.
 
 import (
 	"fmt"
@@ -18,22 +18,21 @@ import (
 	"dm/internal/planview"
 )
 
-// treeRow is one line of the tree: the unit, the connectors to its left, and the
-// facts a reader needs to choose it.
-type treeRow struct {
-	Unit   plan.UnitRow
-	Prefix string
-	Loop   bool
-	Label  string
-	Href   string
-	Colour string
-	Join   int    // how many units this one waits on, drawn only above one
-	Goal   string // one line, already flattened
-	State  string // the status word as the row shows it
+// treeNode is one row and its subtree.
+type treeNode struct {
+	Unit     plan.UnitRow
+	Label    string
+	Loop     bool
+	Href     string
+	Colour   string
+	Join     int    // how many units this one waits on, drawn only above one
+	Goal     string // one line, already flattened
+	State    string // the status word the row shows
+	Children []treeNode
 }
 
-// treeOf flattens a snapshot into rows, the way the terminal does.
-func treeOf(snap plan.Snapshot, key routeKey) (rows []treeRow, note string) {
+// treeOf builds the nested rows, and the note that says how big the plan is.
+func treeOf(snap plan.Snapshot, key routeKey) (roots []treeNode, note string) {
 	byID := map[string]plan.UnitRow{}
 	for _, u := range snap.Units {
 		byID[u.ID] = u
@@ -42,34 +41,33 @@ func treeOf(snap plan.Snapshot, key routeKey) (rows []treeRow, note string) {
 	for _, u := range snap.Units {
 		deps += len(u.Inputs)
 	}
-	for _, line := range plan.FlattenForest(plan.BuildForest(snap)) {
-		row := treeRow{
-			Prefix: nbsp(line.Prefix),
-			Loop:   line.Loop,
-			Label:  line.Label,
-			State:  "",
+	var convert func(u *plan.TreeUnit) treeNode
+	convert = func(u *plan.TreeUnit) treeNode {
+		node := treeNode{
+			Label: u.Label,
+			Loop:  u.Loop,
+			Join:  u.Inputs,
 		}
-		if u, ok := byID[line.ID]; ok {
-			row.Unit = u
-			row.Href = key.String() + "/" + u.ID + "/"
-			row.Colour = planview.StatusColour(u.Status)
-			row.Join = len(u.Inputs)
-			row.Goal = strings.Join(strings.Fields(u.Goal), " ")
-			row.State = u.Status
+		if row, ok := byID[u.ID]; ok {
+			node.Unit = row
+			node.Href = key.String() + "/" + row.ID + "/"
+			node.Colour = planview.StatusColour(row.Status)
+			node.Goal = strings.Join(strings.Fields(row.Goal), " ")
+			node.State = row.Status
 		}
-		if !row.Loop && row.Label == "" {
-			row.Label = line.ID
+		if node.Label == "" {
+			node.Label = u.ID
 		}
-		rows = append(rows, row)
+		for _, c := range u.Children {
+			node.Children = append(node.Children, convert(c))
+		}
+		return node
+	}
+	for _, u := range plan.Tree(snap) {
+		roots = append(roots, convert(u))
 	}
 	note = fmt.Sprintf("%s · %s",
 		plural(len(snap.Units), "1 unit", fmt.Sprintf("%d units", len(snap.Units))),
 		plural(deps, "1 dep", fmt.Sprintf("%d deps", deps)))
-	return rows, note
-}
-
-// nbsp keeps the connectors' spacing in HTML, which would otherwise collapse a
-// run of spaces and break the indentation the tree is made of.
-func nbsp(s string) string {
-	return strings.ReplaceAll(s, " ", "\u00a0")
+	return roots, note
 }

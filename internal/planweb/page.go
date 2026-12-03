@@ -77,9 +77,9 @@ type encounterData struct {
 	Snapshot plan.Snapshot
 	Sections []encounterSection
 	// View is "tree" or "sections", the two modes dm plan view offers. Tree is
-	// the default: the plan indented under the work it unblocks.
+	// the default: the plan nested under the work it unblocks.
 	View string
-	Tree []treeRow
+	Tree []treeNode
 	// Note is the shape in words: units and deps.
 	Note string
 }

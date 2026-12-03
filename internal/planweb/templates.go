@@ -90,19 +90,26 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .note { color: var(--dim); font-size: 12px; margin: 18px 0 2px; }
 /* The tree is rows, not a canvas: connectors are characters, so the indentation
    is exact at any font size and needs no scale, no scroll and no image. */
-.tree { margin-top: 4px; }
+/* The tree is nested lists and rules, not a canvas and not glyphs: the rail is a
+   border on the child list, the stub is a hairline on the child, and the last
+   child masks the rail below it so a branch ends where it ends. */
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree { margin-top: 6px; }
+.tree ul { margin-left: 13px; padding-left: 17px; border-left: 1px solid #333; }
+.tree li { position: relative; }
+.tree li::before {
+  content: ""; position: absolute; left: -17px; top: 13px; width: 17px; height: 1px; background: #333;
+}
+.tree li:last-child::after {
+  content: ""; position: absolute; left: -18px; top: 13px; bottom: 0; width: 1px;
+  background: var(--ground);
+}
+.tree > li::before, .tree > li::after { display: none; }
 .trow {
-  display: flex; gap: 9px; align-items: baseline; padding: 2px 2px;
+  display: flex; gap: 9px; align-items: baseline; padding: 3px 2px; min-height: 26px;
   color: var(--ink); text-decoration: none; border-bottom: 1px solid #1a1a1a;
-  /* The connector glyphs only draw as one continuous rule when the rows sit
-     close: a taller line opens a gap at every glyph. */
-  line-height: 1.32;
 }
 a.trow:hover { background: var(--panel); }
-/* Each row lays out its own prefix, so the id moves right with the depth. A
-   shared column would line every id up in one place and flatten the tree into a
-   list with connectors in the margin. */
-.trow .prefix { flex: 0 0 auto; color: #6a6a6a; white-space: pre; }
 .trow .ident { flex: 0 0 auto; font-weight: 700; white-space: nowrap; }
 .trow .join { flex: 0 0 2.2em; color: var(--dim); font-size: 11px; }
 .trow .lane { flex: 0 0 auto; min-width: 3.5em; color: var(--dim); white-space: nowrap; }
@@ -113,6 +120,9 @@ a.trow:hover { background: var(--panel); }
 @media (max-width: 720px) {
   .trow { gap: 6px; }
   .trow .join, .trow .lane { display: none; }
+  .tree ul { padding-left: 13px; margin-left: 9px; }
+  .tree li::before { left: -13px; width: 13px; }
+  .tree li:last-child::after { left: -14px; }
 }
 .views { color: var(--dim); font-size: 13px; margin-top: 10px; }
 .views a { color: #7aa2f7; }
@@ -218,22 +228,9 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 {{- if eq .View "tree"}}
 {{- if .Tree}}
 <p class="note">{{.Note}}</p>
-<div class="tree">
-{{- range .Tree}}
-{{- if .Loop}}
-<div class="trow loop"><span class="prefix">{{.Prefix}}</span><span class="ident">{{.Label}}</span><span class="goal">loop</span></div>
-{{- else}}
-<a class="trow" href="{{.Href}}">
-<span class="prefix">{{.Prefix}}</span>
-<span class="ident">{{.Label}}</span>
-{{- if gt .Join 1}}<span class="join">&and;{{.Join}}</span>{{else}}<span class="join"></span>{{end}}
-<span class="lane">{{.Unit.Minion}}{{if .Unit.Pane}} {{.Unit.Pane}}{{end}}</span>
-<span class="goal">{{.Goal}}</span>
-<span class="state" style="color:{{.Colour}}">{{.State}}</span>
-</a>
-{{- end}}
-{{- end}}
-</div>
+<ul class="tree">
+{{- range .Tree}}{{template "tree-node" .}}{{end}}
+</ul>
 {{- else}}
 <p class="empty">This plan lists no unit.</p>
 {{- end}}
@@ -367,6 +364,37 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 <p class="empty">This unit kept no file: no brief, no report, none attached.</p>
 {{- end}}
 </main>
+{{end}}
+
+{{define "tree-node"}}
+<li>
+{{- if .Loop}}{{template "tree-loop" .}}{{else}}{{template "tree-unit" .}}{{end}}
+{{- if .Children}}
+<ul>
+{{- range .Children}}{{template "tree-node" .}}{{end}}
+</ul>
+{{- end}}
+</li>
+{{end}}
+
+{{define "tree-unit"}}
+<a class="trow" href="{{.Href}}">
+<span class="ident">{{.Label}}</span>
+<span class="join">{{if gt .Join 1}}&and;{{.Join}}{{end}}</span>
+<span class="lane">{{.Unit.Minion}}{{if .Unit.Pane}} {{.Unit.Pane}}{{end}}</span>
+<span class="goal">{{.Goal}}</span>
+<span class="state" style="color:{{.Colour}}">{{.State}}</span>
+</a>
+{{end}}
+
+{{define "tree-loop"}}
+<div class="trow loop">
+<span class="ident">{{.Label}}</span>
+<span class="join"></span>
+<span class="lane"></span>
+<span class="goal">loop</span>
+<span class="state"></span>
+</div>
 {{end}}
 
 {{define "missing"}}

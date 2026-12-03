@@ -274,3 +274,29 @@ func TestForestStripsTheLoopPrefixFromGeneratedIDs(t *testing.T) {
 		}
 	}
 }
+
+// TestTreeExportsTheNesting proves the projection a renderer outside this
+// package reads: the same forest, with the join count kept, so a caller can draw
+// the branches as rules rather than parse connector characters.
+func TestTreeExportsTheNesting(t *testing.T) {
+	t.Parallel()
+	snap := Snapshot{Units: []UnitRow{
+		{ID: "dig", Status: "done"},
+		{ID: "fill", Status: "working", Inputs: []string{"dig"}},
+		{ID: "join", Status: "planned", Inputs: []string{"dig", "fill"}},
+	}}
+	roots := Tree(snap)
+	if len(roots) != 1 || roots[0].ID != "dig" {
+		t.Fatalf("roots are %v, want dig", roots)
+	}
+	if len(roots[0].Children) != 1 || roots[0].Children[0].ID != "fill" {
+		t.Fatalf("dig's children are %v, want fill", roots[0].Children)
+	}
+	join := roots[0].Children[0].Children
+	if len(join) != 1 || join[0].ID != "join" {
+		t.Fatalf("fill's children are %v, want join", join)
+	}
+	if join[0].Inputs != 2 {
+		t.Fatalf("join carries %d inputs, want 2", join[0].Inputs)
+	}
+}

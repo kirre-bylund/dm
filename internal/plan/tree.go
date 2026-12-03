@@ -172,3 +172,35 @@ func LoopChildKind(loopID, unitID string) (string, int, bool) {
 	}
 	return kind, round, true
 }
+
+// TreeUnit is one row of the plan's tree for a caller outside this package: the
+// unit or loop, and the units that wait on it. A DAG is not a tree, so this is
+// BuildForest's projection of it: a unit hangs under its deepest dependency and
+// Inputs says how many it truly waits on.
+type TreeUnit struct {
+	ID       string
+	Label    string // display id, empty means ID
+	Loop     bool
+	Inputs   int
+	Children []*TreeUnit
+}
+
+// Tree is the forest as a caller outside this package can read it. The caller
+// that draws rows wants the nesting, not the connector strings: rules belong to
+// the renderer, and a character is only one way to draw a branch.
+func Tree(s Snapshot) []*TreeUnit {
+	var convert func(n *forestNode) *TreeUnit
+	convert = func(n *forestNode) *TreeUnit {
+		out := &TreeUnit{ID: n.ID, Label: n.Label, Loop: n.Loop, Inputs: n.Inputs}
+		for _, c := range n.Children {
+			out.Children = append(out.Children, convert(c))
+		}
+		return out
+	}
+	roots := BuildForest(s)
+	out := make([]*TreeUnit, 0, len(roots))
+	for _, r := range roots {
+		out = append(out, convert(r))
+	}
+	return out
+}
