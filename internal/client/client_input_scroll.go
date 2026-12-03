@@ -1,7 +1,6 @@
 package client
 
 import (
-	"bytes"
 	"dm/internal/keymap"
 	"dm/internal/vt"
 	"dm/internal/wire"
@@ -189,11 +188,7 @@ func (t *tui) searchPaste(seq []byte) {
 	if t.search == nil {
 		return
 	}
-	text := seq
-	if bytes.HasPrefix(text, []byte(pasteStart)) && bytes.HasSuffix(text, []byte(pasteEnd)) &&
-		len(text) >= len(pasteStart)+len(pasteEnd) {
-		text = text[len(pasteStart) : len(text)-len(pasteEnd)]
-	}
+	text := pasteBody(seq)
 	t.search.Search.Input.InsertString(strings.NewReplacer("\r\n", "", "\n", "", "\r", "").Replace(string(text)))
 	t.dirty = true
 }

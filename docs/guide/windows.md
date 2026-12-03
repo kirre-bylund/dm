@@ -94,6 +94,11 @@ it.
 | `backspace` | delete one character |
 | `ctrl+w` | delete the word before the cursor |
 | `ctrl+u` | clear the line |
+| `paste` | insert the block at the cursor, on one line |
+
+A pasted block joins the draft at the cursor. Its line breaks and tabs become
+single spaces and any other control character goes, because a label is one
+line of text. The prompt stays open.
 
 An empty answer cancels the prompt, because a workspace label is never blank.
 `dm rename-workspace s1 build` renames from a script, and `dm exec` sends

@@ -246,9 +246,9 @@ func TestRenamePromptEmptyDraftCancels(t *testing.T) {
 	}
 }
 
-// Esc, an arrow key and a bracketed paste each close the prompt and send
-// nothing. A paste never reaches the draft.
-func TestRenamePromptEscArrowAndPasteCancel(t *testing.T) {
+// Esc and an arrow key each close the prompt and send nothing. A paste is text
+// for the draft: the prompt stays open and no byte reaches a pane.
+func TestRenamePromptEscAndArrowCancel(t *testing.T) {
 	t.Parallel()
 	tr, got := renamePromptTUI(t)
 
@@ -281,13 +281,33 @@ func TestRenamePromptEscArrowAndPasteCancel(t *testing.T) {
 	renamePromptKeys(tr, "\x02r")
 	renamePromptKeys(tr, "keep")
 	renamePromptKeys(tr, "\x1b[200~pasted name\x1b[201~")
-	if tr.mode != "" {
-		t.Fatalf("paste left mode %q", tr.mode)
+	if tr.mode != "rename" {
+		t.Fatalf("paste closed the prompt: mode %q", tr.mode)
 	}
-	if strings.Contains(tr.renameDraft.String(), "pasted") {
-		t.Fatalf("paste reached the draft: %q", tr.renameDraft.String())
+	if got := tr.renameDraft.String(); got != "mainkeeppasted name" {
+		t.Fatalf("paste draft = %q, want %q", got, "mainkeeppasted name")
 	}
 	testutil.NoMsg(t, got)
+}
+
+// A pasted block folds onto one line before it reaches the draft: a run of line
+// breaks or tabs becomes one space, and a control rune goes, because the server
+// refuses a name that carries one. A window name takes a paste the same way a
+// workspace label does.
+func TestRenamePromptPasteFoldsToALine(t *testing.T) {
+	t.Parallel()
+	tr, got := renamePromptTUI(t)
+	tr.openRenamePromptFor("window", "w1", "")
+	renamePromptKeys(tr, "\x1b[200~\r\napi\t\twork\x07\x1b[201~")
+	if got := tr.renameDraft.String(); got != "api work" {
+		t.Fatalf("draft = %q, want %q", got, "api work")
+	}
+	testutil.NoMsg(t, got)
+	renamePromptKeys(tr, "\r")
+	m := testutil.NextMsg(t, got)
+	if m.Action != "rename-window" || m.Target != "w1" || m.Name != "api work" {
+		t.Fatalf("sent %+v, want rename-window w1 api work", m)
+	}
 }
 
 // No byte reaches the pane while the prompt is open, and a stray click leaves

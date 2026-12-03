@@ -195,12 +195,10 @@ func (t *tui) expireOSCReply(now time.Time) bool {
 }
 
 // forwardPaste sends a bracketed paste to the focused pane as one keys message.
-// A paste closes any open menu, picker, prompt or scrollback first and disarms
-// the prefix: its bytes are text for the pane, never dm commands. A paste into
-// the rename prompt closes it and the bytes go nowhere: a workspace label is
-// typed, not dropped in. A paste over the scrollback query row is query text:
-// the prompt keeps the keyboard, so the block edits the draft and no byte
-// reaches a pane.
+// A paste closes any open menu, picker or scrollback first and disarms the
+// prefix: its bytes are text for the pane, never dm commands. A paste into a
+// one-line prompt is text for its draft: the prompt keeps the keyboard, the
+// block edits the line, and no byte reaches a pane.
 func (t *tui) forwardPaste(seq []byte) {
 	t.pasteDeadline = time.Time{}
 	t.pasteHeld = 0
@@ -208,9 +206,7 @@ func (t *tui) forwardPaste(seq []byte) {
 	t.disarm()
 	switch t.mode {
 	case "rename":
-		// A pasted block is not a workspace name: close the prompt and drop
-		// its bytes rather than feed them to the draft or the pane.
-		t.closeRename()
+		t.renamePaste(seq)
 		return
 	case "menu":
 		t.closeMenu()
@@ -243,6 +239,19 @@ func (t *tui) pasteKeys(seq []byte, pane string) []byte {
 	}
 	if len(seq) < len(pasteStart)+len(pasteEnd) {
 		return nil
+	}
+	return seq[len(pasteStart) : len(seq)-len(pasteEnd)]
+}
+
+// pasteBody strips the bracketed-paste framing from a block, so a prompt that
+// takes the text never sees the markers. A block without the framing comes back
+// whole.
+func pasteBody(seq []byte) []byte {
+	if len(seq) < len(pasteStart)+len(pasteEnd) {
+		return seq
+	}
+	if !bytes.HasPrefix(seq, pasteStart) || !bytes.HasSuffix(seq, pasteEnd) {
+		return seq
 	}
 	return seq[len(pasteStart) : len(seq)-len(pasteEnd)]
 }

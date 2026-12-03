@@ -79,8 +79,12 @@ A copy writes OSC 52. dm probes the terminal once per attach with an OSC 52
 read. A terminal silent for 300 ms gets the copy piped to `pbcopy`, `wl-copy` or
 `xclip` instead, the first one the host has.
 
-dm enables bracketed paste at attach. A paste inserts newlines literally, and no
-byte inside it is read as a dm key.
+dm enables bracketed paste at attach. A paste into a pane inserts newlines
+literally, and no byte inside it is read as a dm key.
+
+A one-line prompt folds the block onto its own line instead. The rename prompt
+and the scrollback query row take the paste as text at the cursor, and the
+prompt stays up.
 
 A copy raises a toast, and so does a failed request, an unknown key, an empty
 scrollback and a pane exit. The client keeps up to three toasts above the bar,

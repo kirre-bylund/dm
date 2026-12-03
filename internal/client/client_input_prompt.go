@@ -6,6 +6,7 @@ import (
 	"dm/internal/wire"
 	"strings"
 	"time"
+	"unicode"
 )
 
 func (t *tui) moveSel(step int) {
@@ -186,6 +187,34 @@ func (t *tui) submitRename() {
 	if t.conn != nil {
 		_ = t.conn.Send(wire.Msg{Type: "req", Action: action, Target: target, Name: name})
 	}
+}
+
+// renamePaste puts a pasted block into the draft at the caret and leaves the
+// prompt open. The markers are framing, and a name is one line: a line break or
+// a tab in the block becomes one space, and every other control rune goes,
+// because the server refuses a name that carries one.
+func (t *tui) renamePaste(seq []byte) {
+	out := make([]rune, 0, len(seq))
+	gap := false
+	for _, r := range string(pasteBody(seq)) {
+		switch {
+		case r == '\r' || r == '\n' || r == '\t':
+			gap = true
+		case unicode.IsControl(r):
+			// A control rune is not name text.
+		default:
+			if gap && len(out) > 0 {
+				out = append(out, ' ')
+			}
+			gap = false
+			out = append(out, r)
+		}
+	}
+	if len(out) == 0 {
+		return
+	}
+	t.renameDraft.InsertString(string(out))
+	t.dirty = true
 }
 
 // renameKey consumes one key while the rename prompt is open. No byte leaves
