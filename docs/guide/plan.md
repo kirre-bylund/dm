@@ -138,7 +138,11 @@ and in its unit page.
 
 Rows are read downwards, so the page is as tall as the plan is long and no wider
 than its longest line: 60 units are 60 rows, whatever the font size, on a phone
-as much as on a desk. Each row carries the lane, the goal, a link to the unit
+as much as on a desk. A row is also an address: its anchor is the unit id, so
+`/plan/<project>/<encounter>/#u-<unit>` opens the tree at that line and the unit
+page's breadcrumb hands you back to it.
+
+Each row carries the lane, the goal, a link to the unit
 page, and on the right the sentence the terminal puts there: `needs you` for a
 unit a person has to judge, `waits <unit>` for one that is only waiting, and the
 status word otherwise.

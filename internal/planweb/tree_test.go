@@ -98,7 +98,7 @@ func TestTreeDefaultViewOnThePage(t *testing.T) {
 	if !strings.Contains(page, "?view=sections") {
 		t.Fatal("the tree offers no way to the sections")
 	}
-	if !strings.Contains(page, `<ul class="tree">`) || !strings.Contains(page, "<li>") {
+	if !strings.Contains(page, `<ul class="tree">`) || !strings.Contains(page, `<li id="u-first">`) {
 		t.Fatal("the tree drew no nested rows")
 	}
 
@@ -108,5 +108,30 @@ func TestTreeDefaultViewOnThePage(t *testing.T) {
 	}
 	if !strings.Contains(sections, "<table") {
 		t.Fatal("the sections view drew no table")
+	}
+}
+
+// TestARowIsAPlace proves a row has an address and the unit page hands it back:
+// opening the encounter at #u-<id> lands on that line, and coming back from the
+// unit returns there instead of to the top of a sixty row plan.
+func TestARowIsAPlace(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	h := f.server(t)
+
+	// A fragment never reaches a server, so the tree is asked for its path and
+	// the page is asked whether it points at the row: #u-first is the browser's
+	// business, and the anchor is what makes it work.
+	_, tree := get(t, h, "/plan/alpha/alpha-run/")
+	if !strings.Contains(tree, `<li id="u-first">`) {
+		t.Fatal("the tree row has no anchor")
+	}
+	_, unit := get(t, h, "/plan/alpha/alpha-run/first/")
+	if !strings.Contains(unit, `href="/plan/alpha/alpha-run/#u-first"`) {
+		t.Fatal("the unit page does not hand the row back")
+	}
+	_, sections := get(t, h, "/plan/alpha/alpha-run/?view=sections")
+	if !strings.Contains(sections, `<tr id="u-first">`) {
+		t.Fatal("the same row has a different address in the sections view")
 	}
 }

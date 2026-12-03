@@ -20,6 +20,9 @@ import (
 
 // treeNode is one row and its subtree.
 type treeNode struct {
+	// ID is the unit id, which is also the row's anchor: the encounter page can
+	// be opened at the line a reader came from.
+	ID     string
 	Unit   plan.UnitRow
 	Label  string
 	Loop   bool
@@ -57,6 +60,7 @@ func treeOf(snap plan.Snapshot, key routeKey) (roots []treeNode, note string) {
 	var convert func(u *plan.TreeUnit) treeNode
 	convert = func(u *plan.TreeUnit) treeNode {
 		node := treeNode{
+			ID:    u.ID,
 			Label: u.Label,
 			Loop:  u.Loop,
 			Join:  u.Inputs,

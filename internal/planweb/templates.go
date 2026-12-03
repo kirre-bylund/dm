@@ -115,6 +115,10 @@ a.trow:hover { background: var(--panel); }
 .trow .lane { flex: 0 0 auto; min-width: 3.5em; color: var(--dim); white-space: nowrap; }
 .trow .goal { flex: 1 1 auto; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trow .state { flex: 0 0 auto; font-size: 12px; }
+/* The row the address names: the page opened at a line, or a reader came back
+   to the tree from the unit they were reading. */
+.tree li:target > .trow, .tree li:target > .trow:hover { background: #232323; box-shadow: inset 2px 0 0 #7aa2f7; }
+tr:target { background: #232323; }
 .trow.loop { color: var(--dim); }
 .trow.loop .ident { font-weight: 400; color: var(--dim); }
 @media (max-width: 720px) {
@@ -243,7 +247,7 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 <tbody>
 {{- $colour := .Colour}}
 {{- range .Rows}}
-<tr>
+<tr id="u-{{.Row.ID}}">
 <td><span class="status" style="color:{{$colour}}">{{.Row.Status}}</span></td>
 <td><a href="{{.Href}}">{{.Row.ID}}</a></td>
 <td class="dim">{{.Row.Minion}}{{if .Row.Role}} &middot; {{.Row.Role}}{{end}}</td>
@@ -310,7 +314,7 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 
 {{define "unit"}}
 <header>
-<nav class="crumbs">{{if .Session}}<a href="{{.Session}}">session</a> / {{end}}<a href="/plan/">plan</a> / <a href="/plan/{{.Key.Project}}/">{{.Key.Project}}</a> / <a href="{{.Key.String}}/">{{.Key.Encounter}}</a></nav>
+<nav class="crumbs">{{if .Session}}<a href="{{.Session}}">session</a> / {{end}}<a href="/plan/">plan</a> / <a href="/plan/{{.Key.Project}}/">{{.Key.Project}}</a> / <a href="{{.Key.String}}/#u-{{.Row.ID}}">{{.Key.Encounter}}</a></nav>
 <h1>{{.Row.ID}}</h1>
 <p class="meta"><span class="status" style="color:{{.Colour}}">{{.Row.Status}}</span> &middot; {{.Row.Minion}}{{if .Row.Role}} &middot; {{.Row.Role}}{{end}}{{- if .Row.Pane}} &middot; {{if .PaneLink}}<a href="{{.PaneLink}}" class="dim">lane {{.Row.Pane}}</a>{{else}}<span class="dim">lane {{.Row.Pane}}</span>{{end}}{{if .Row.Agent}} <span class="dim">({{.Row.Agent}})</span>{{end}}{{end}}</p>
 </header>
@@ -367,7 +371,7 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 {{end}}
 
 {{define "tree-node"}}
-<li>
+<li id="u-{{.ID}}">
 {{- if .Loop}}{{template "tree-loop" .}}{{else}}{{template "tree-unit" .}}{{end}}
 {{- if .Children}}
 <ul>
