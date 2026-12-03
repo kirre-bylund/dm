@@ -70,6 +70,12 @@ func Register(mux *http.ServeMux, cfg Config) {
 	mux.HandleFunc("GET /plan/{$}", s.fleetPage)
 	mux.HandleFunc("GET /plan/{project}/{encounter}/{$}", s.encounterPage)
 	mux.HandleFunc("GET /plan/{project}/{encounter}/{unit}/{$}", s.unitPage)
+	// A plan path no plan answers lands on the "not found" fragment, which links
+	// back to the fleet. The mux's own 404 is bare text, and the page swaps
+	// whatever a plan fetch returns into the pane: bare text would leave the
+	// reader on a plan pane with nothing to click.
+	mux.HandleFunc("GET /plan/", s.notFound)
+
 	mux.HandleFunc("GET /api/plan", s.fleetJSON)
 	mux.HandleFunc("GET /api/plan/{project}/{encounter}/{$}", s.encounterJSON)
 }

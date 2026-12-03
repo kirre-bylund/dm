@@ -163,7 +163,7 @@ const planTemplates = `{{define "fleet"}}
 {{define "unit"}}
 <div id="live">
 <header>
-<nav class="crumbs">{{if .Session}}<a href="{{.Session}}">session</a> / {{end}}<a href="/plan/">plan</a> / <a href="/plan/{{.Key.Project}}/">{{.Key.Project}}</a> / <a href="{{.Key.String}}/#u-{{.Row.ID}}">{{.Key.Encounter}}</a></nav>
+<nav class="crumbs">{{if .Session}}<a href="{{.Session}}">session</a> / {{end}}<a href="/plan/">plan</a> / {{.Key.Project}} / <a href="{{.Key.String}}/#u-{{.Row.ID}}">{{.Key.Encounter}}</a></nav>
 <h1>{{.Row.ID}}</h1>
 <p class="meta"><span class="status" style="color:{{.Colour}}">{{.Row.Status}}</span> &middot; {{.Row.Minion}}{{if .Row.Role}} &middot; {{.Row.Role}}{{end}}{{- if .Row.Pane}} &middot; {{if .PaneLink}}<a href="{{.PaneLink}}" class="dim">lane {{.Row.Pane}}</a>{{else}}<span class="dim">lane {{.Row.Pane}}</span>{{end}}{{if .Row.Agent}} <span class="dim">({{.Row.Agent}})</span>{{end}}{{end}}</p>
 </header>

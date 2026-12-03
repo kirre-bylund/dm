@@ -135,7 +135,7 @@ func TestPageRouteAnswersTheHostPage(t *testing.T) {
 		},
 	})
 
-	for _, path := range []string{"/plan/", "/plan/alpha/alpha-run/", "/plan/alpha/alpha-run/first/", "/plan/nobody/nothing/"} {
+	for _, path := range []string{"/plan/", "/plan/alpha/alpha-run/", "/plan/alpha/alpha-run/first/", "/plan/nobody/", "/plan/nobody/nothing/"} {
 		code, body := get(t, mux, path)
 		if code != http.StatusOK {
 			t.Fatalf("%s answered %d", path, code)
@@ -259,6 +259,9 @@ func TestUnitPageLeadsWithTheReport(t *testing.T) {
 			t.Fatalf("%q missing from the unit page", want)
 		}
 	}
+	if strings.Contains(body, `href="/plan/alpha/"`) {
+		t.Fatal("the project crumb links a plan route the viewer does not serve")
+	}
 	if strings.Index(body, "reports/first.md") > strings.Index(body, "briefs/first.md") {
 		t.Fatal("the report must lead the brief on a finished unit")
 	}
@@ -346,6 +349,26 @@ func TestUnknownRoutes(t *testing.T) {
 	} {
 		if code, _ := get(t, h, path); code != http.StatusNotFound {
 			t.Fatalf("%s answered %d, want 404", path, code)
+		}
+	}
+}
+
+// TestPlanPathNoRouteAnswersTheNotFoundPage proves an address the viewer does
+// not serve lands on the page that links back to the fleet, not the mux's bare
+// 404: the app swaps whatever a plan fetch returns into the pane, so bare text
+// would leave the reader on a page with nothing to click.
+func TestPlanPathNoRouteAnswersTheNotFoundPage(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	h := f.server(t)
+
+	for _, path := range []string{"/plan/alpha/", "/plan/alpha/alpha-run/first/extra/"} {
+		code, body := get(t, h, path+"?frag=1")
+		if code != http.StatusNotFound {
+			t.Fatalf("%s answered %d, want 404", path, code)
+		}
+		if !strings.Contains(body, `<a href="/plan/">`) {
+			t.Fatalf("%s gave the reader no way back to the fleet:\n%s", path, body)
 		}
 	}
 }
