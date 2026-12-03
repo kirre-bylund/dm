@@ -76,6 +76,13 @@ type encounterData struct {
 	Plan     plan.Plan
 	Snapshot plan.Snapshot
 	Sections []encounterSection
+	// View is "graph" or "list": the shape of the workspace, or the tables the
+	// terminal draws. A page is one or the other, linked from the header.
+	View  string
+	Graph template.HTML
+	// Foreign names the deps that point into another plan, which the graph
+	// cannot draw and the page names instead.
+	Foreign []string
 }
 
 // encounterSection is one status band of one encounter.
@@ -187,12 +194,22 @@ func (s *server) encounterPage(w http.ResponseWriter, r *http.Request) {
 	for _, u := range d.plan.Units {
 		declared[u.ID] = u
 	}
+	view := "list"
+	if r.URL.Query().Get("view") == "graph" {
+		view = "graph"
+	}
 	data := encounterData{
 		pageData: s.page(d.plan.Encounter, d.key.String()+"/", true),
 		Key:      d.key,
 		Enc:      d.enc,
 		Plan:     d.plan,
 		Snapshot: snap,
+		View:     view,
+	}
+	if view == "graph" {
+		layout := graphOf(snap, d.key)
+		data.Graph = layout.SVG()
+		data.Foreign = layout.Foreign
 	}
 	for _, band := range planview.SectionsOf(snap) {
 		section := encounterSection{Label: band.Label, Status: band.Status, Colour: band.Colour}

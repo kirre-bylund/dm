@@ -125,6 +125,18 @@ A unit page links its lane's pane, so a page and the transcript behind it are
 one tap apart. That link is why the viewer lives on the session page: it has
 nothing to link to on its own.
 
+An encounter page draws two views, and the header switches between them. `list`
+is the table the terminal draws. `graph` is the plan as arrows: one node per
+unit, placed by how many deps stand between it and the start, with an edge per
+dependency. It is what `dm plan view` shows as indented rows, drawn as a shape,
+and it polls, so a unit changes colour as it moves. A dep that points into
+another plan has no node to point at, so the graph names it below the drawing.
+
+One writer per encounter: a round holds the state in memory, so `next`, `up`,
+`land`, `down`, `set`, `link`, `attach` and `clear` take the encounter's lock
+first. A second run refuses at once and names the run that holds it. Reading
+never waits.
+
 The fleet scans the checkouts the session's panes work in, which is the rule
 `dm plan fleet --all` uses. One scan answers every reader for two seconds, so
 four open tabs cost one worktrunk call.

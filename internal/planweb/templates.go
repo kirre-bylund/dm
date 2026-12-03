@@ -169,8 +169,19 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 <h1>{{.Key.Encounter}}</h1>
 <p class="meta">{{with .Plan.Repo}}{{.}}{{else}}no repo named{{end}}{{with .Plan.Base}} &middot; base {{.}}{{end}} &middot; concurrency {{.Plan.Concurrency}}</p>
 <p class="meta">{{.Enc.Path}}</p>
+<p class="views">{{if eq .View "graph"}}list &middot; graph{{else}}<a href="{{.Key.String}}/?view=graph">graph</a> &middot; list{{end}}</p>
 </header>
 <main>
+{{- if eq .View "graph"}}
+{{- if .Snapshot.Units}}
+<div class="graph">{{.Graph}}</div>
+{{- else}}
+<p class="empty">This plan lists no unit.</p>
+{{- end}}
+{{- if .Foreign}}
+<p class="meta">waits on another plan: {{join .Foreign " "}}</p>
+{{- end}}
+{{- else}}
 {{- range .Sections}}
 <section>
 <h2>{{.Label}} ({{len .Rows}})</h2>
@@ -238,6 +249,7 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 </tbody>
 </table>
 </section>
+{{- end}}
 {{- end}}
 </main>
 </div>
