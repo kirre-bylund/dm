@@ -114,7 +114,7 @@ a.trow:hover { background: var(--panel); }
 .trow .join { flex: 0 0 2.2em; color: var(--dim); font-size: 11px; }
 .trow .lane { flex: 0 0 auto; min-width: 3.5em; color: var(--dim); white-space: nowrap; }
 .trow .goal { flex: 1 1 auto; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trow .state { flex: 0 0 auto; font-weight: 700; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+.trow .state { flex: 0 0 auto; font-size: 12px; }
 .trow.loop { color: var(--dim); }
 .trow.loop .ident { font-weight: 400; color: var(--dim); }
 @media (max-width: 720px) {
@@ -383,7 +383,7 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 <span class="join">{{if gt .Join 1}}&and;{{.Join}}{{end}}</span>
 <span class="lane">{{.Unit.Minion}}{{if .Unit.Pane}} {{.Unit.Pane}}{{end}}</span>
 <span class="goal">{{.Goal}}</span>
-<span class="state" style="color:{{.Colour}}">{{.State}}</span>
+<span class="state" style="color:{{.Colour}}">{{.Hint}}</span>
 </a>
 {{end}}
 

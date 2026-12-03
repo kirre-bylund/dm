@@ -247,8 +247,13 @@ func (m viewModel) sectionLines(width int) ([]string, int) {
 	return lines, cursorLine
 }
 
-// statusText is the right hand column: what this unit is doing, or waiting for.
-func (m viewModel) statusText(u plan.UnitRow) string {
+// statusText is the row's right hand column for this view's snapshot.
+func (m viewModel) statusText(u plan.UnitRow) string { return StatusText(m.snap, u) }
+
+// StatusText is the right hand column: what this unit is doing, or waiting for.
+// It says more than the status word, because "planned" hides the difference
+// between a unit that wants a person and one that is only waiting.
+func StatusText(s plan.Snapshot, u plan.UnitRow) string {
 	switch u.Status {
 	case "blocked":
 		return "needs you"
@@ -259,7 +264,7 @@ func (m viewModel) statusText(u plan.UnitRow) string {
 		return "working"
 	case "waiting":
 		if len(u.WaitsOn) == 1 {
-			return "waits " + displayUnitID(m.snap, u.WaitsOn[0])
+			return "waits " + displayUnitID(s, u.WaitsOn[0])
 		}
 		if len(u.WaitsOn) > 1 {
 			return fmt.Sprintf("waits %d", len(u.WaitsOn))

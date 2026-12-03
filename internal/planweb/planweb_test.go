@@ -167,7 +167,7 @@ func TestEncounterPageKeepsTheProseOut(t *testing.T) {
 		"first",
 		"/plan/alpha/alpha-run/first/",
 		`<ul class="tree">`,
-		"blocked",
+		"needs you",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("%q missing from the encounter page", want)

@@ -15,7 +15,7 @@ func treeFixture() plan.Snapshot {
 		{ID: "fill", Status: "blocked", Minion: "w1", Inputs: []string{"dig"}, Goal: "Fill it."},
 		{ID: "build", Status: "working", Minion: "w1", Inputs: []string{"fill"}, Goal: "Build."},
 		{ID: "side", Status: "planned", Minion: "w2", Goal: "Side work."},
-		{ID: "join", Status: "planned", Minion: "w2", Inputs: []string{"dig", "build"}, Goal: "Join both."},
+		{ID: "join", Status: "waiting", Minion: "w2", Inputs: []string{"dig", "build"}, WaitsOn: []string{"fill"}, Goal: "Join both."},
 	}}
 }
 
@@ -57,12 +57,21 @@ func TestTreeNestsUnderTheWorkItUnblocks(t *testing.T) {
 		t.Fatalf("a single dep got a join marker: fill %d, build %d", fill.Join, build.Join)
 	}
 	// Every unit row keeps its colour and its link to the unit page.
-	if fill.Href != "/plan/dm/demo/fill/" || fill.Colour == "" || fill.State != "blocked" {
+	if fill.Href != "/plan/dm/demo/fill/" || fill.Colour == "" || fill.Hint != "needs you" {
 		t.Fatalf("fill row is %+v", fill)
 	}
 	// The other root is untouched by the chain.
 	if roots[1].Label != "side" {
 		t.Fatalf("second root is %q", roots[1].Label)
+	}
+	// The right column says what the status word hides: a unit that only waits
+	// names the unit, a unit that wants a person says so.
+	join := build.Children[0]
+	if join.Hint != "waits fill" {
+		t.Fatalf("a waiting unit's hint is %q, want %q", join.Hint, "waits fill")
+	}
+	if dig.Hint != "done" || fill.Hint != "needs you" {
+		t.Fatalf("hints are %q and %q", dig.Hint, fill.Hint)
 	}
 }
 

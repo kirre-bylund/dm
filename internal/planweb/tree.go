@@ -20,15 +20,28 @@ import (
 
 // treeNode is one row and its subtree.
 type treeNode struct {
-	Unit     plan.UnitRow
-	Label    string
-	Loop     bool
-	Href     string
-	Colour   string
-	Join     int    // how many units this one waits on, drawn only above one
-	Goal     string // one line, already flattened
-	State    string // the status word the row shows
+	Unit   plan.UnitRow
+	Label  string
+	Loop   bool
+	Href   string
+	Colour string
+	Join   int    // how many units this one waits on, drawn only above one
+	Goal   string // one line, already flattened
+	// Hint is the right hand column, planview.StatusText's: "needs you" for a
+	// blocked unit, "waits c09-r2-store" for one that only waits, the status
+	// word otherwise.
+	Hint     string
 	Children []treeNode
+}
+
+// hint is the row's right hand column. planview.StatusText is the terminal's
+// sentence, and the pane it appends to "working" is already named by the lane
+// column, so the page drops that one word rather than say it twice.
+func hint(snap plan.Snapshot, u plan.UnitRow) string {
+	if u.Status == "working" {
+		return "working"
+	}
+	return planview.StatusText(snap, u)
 }
 
 // treeOf builds the nested rows, and the note that says how big the plan is.
@@ -53,7 +66,7 @@ func treeOf(snap plan.Snapshot, key routeKey) (roots []treeNode, note string) {
 			node.Href = key.String() + "/" + row.ID + "/"
 			node.Colour = planview.StatusColour(row.Status)
 			node.Goal = strings.Join(strings.Fields(row.Goal), " ")
-			node.State = row.Status
+			node.Hint = hint(snap, row)
 		}
 		if node.Label == "" {
 			node.Label = u.ID
