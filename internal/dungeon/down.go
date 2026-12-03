@@ -35,6 +35,11 @@ func downCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *statePath == "" {
 		*statePath = plan.StatePath(*planPath)
 	}
+	lock, code := lockState(*statePath, "down", stderr)
+	if code != 0 {
+		return code
+	}
+	defer lock.Release()
 	st, err := plan.LoadState(*statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)

@@ -27,6 +27,8 @@ func nextAllCmd(ctx context.Context, o dispatch.DispatchOpts, flags fleetOpts) i
 	if code != 0 {
 		return code
 	}
+	locks := dispatch.LockFleet(&load, "next --all", o.Out)
+	defer dispatch.ReleaseAll(locks)
 	if o.Force {
 		if err := dispatch.RecordPlanHash(load.Targets); err != nil {
 			fmt.Fprintf(flags.stderr, "dungeon: %v\n", err)
@@ -59,6 +61,8 @@ func upAllCmd(ctx context.Context, in upAllInput) int {
 	if code != 0 {
 		return code
 	}
+	locks := dispatch.LockFleet(&load, "up --all", in.opts.Out)
+	defer dispatch.ReleaseAll(locks)
 	h, err := fleet.Open(in.opts.Backend)
 	if err != nil {
 		fmt.Fprintf(in.flags.stderr, "dungeon: %v\n", err)
@@ -127,6 +131,8 @@ func landAllCmd(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if code != 0 {
 		return code
 	}
+	locks := dispatch.LockFleet(&load, "land --all", stdout)
+	defer dispatch.ReleaseAll(locks)
 	if o.Force {
 		if err := dispatch.RecordPlanHash(load.Targets); err != nil {
 			fmt.Fprintf(stderr, "dungeon: %v\n", err)

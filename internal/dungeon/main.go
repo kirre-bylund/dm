@@ -242,6 +242,11 @@ func setCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *statePath == "" {
 		*statePath = plan.StatePath(*planPath)
 	}
+	lock, code := lockState(*statePath, "set", stderr)
+	if code != 0 {
+		return code
+	}
+	defer lock.Release()
 	st, err := plan.LoadState(*statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
@@ -337,6 +342,14 @@ func upCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if code != 0 {
 		return code
 	}
+	if statePath == "" {
+		statePath = plan.StatePath(*planPath)
+	}
+	lock, code := lockState(statePath, "up", stderr)
+	if code != 0 {
+		return code
+	}
+	defer lock.Release()
 	st, resolved, code := upState(p, *planPath, statePath, stderr)
 	if code != 0 {
 		return code
@@ -434,6 +447,8 @@ func nextCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	dryRun := fs.Bool("dry-run", false, "say what would be dispatched")
 	force := fs.Bool("force", false, "accept a plan edited after dispatch")
 	all := fs.Bool("all", false, "sweep every encounter")
+	once := fs.Bool("once", false, "run one round and return: settle, dispatch what is ready, stop")
+	asJSON := fs.Bool("json", false, "print the round's digest as JSON, with --once")
 	only := onlyFlag(fs)
 	rest, err := parseMixed(fs, args)
 	if err != nil {
@@ -444,6 +459,14 @@ func nextCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if code := onlyGuard(only, *all, stderr); code != 0 {
 		return code
+	}
+	if *asJSON && !*once {
+		fmt.Fprintln(stderr, "dungeon: --json prints one round, so it needs --once")
+		return 2
+	}
+	if *once && *all {
+		fmt.Fprintln(stderr, "dungeon: --once runs one encounter's round; pass --plan, not --all")
+		return 2
 	}
 	if len(rest) > 0 {
 		*planPath = rest[0]
@@ -462,6 +485,11 @@ func nextCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if statePath == "" {
 		statePath = plan.StatePath(*planPath)
 	}
+	lock, code := lockState(statePath, "next", stderr)
+	if code != 0 {
+		return code
+	}
+	defer lock.Release()
 	st, err := plan.LoadState(statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
@@ -481,6 +509,26 @@ func nextCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return 2
+	}
+	if *once {
+		// One round: the same step the loop runs, without the wait. A page runs
+		// this, and a request cannot hold for the loop's deadline.
+		var d dispatch.Digest
+		if _, err := dispatch.Step(ctx, h, *o, p, &st, &d); err != nil {
+			fmt.Fprintf(stderr, "dungeon: %v\n", err)
+			return 2
+		}
+		if *asJSON {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(d); err != nil {
+				fmt.Fprintf(stderr, "dungeon: %v\n", err)
+				return 2
+			}
+			return 0
+		}
+		fmt.Fprint(stdout, d)
+		return 0
 	}
 	d, err := dispatch.Next(ctx, h, *o, p, &st)
 	if err != nil {

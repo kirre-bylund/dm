@@ -48,6 +48,11 @@ func landCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if statePath == "" {
 		statePath = plan.StatePath(*lf.planPath)
 	}
+	lock, code := lockState(statePath, "land", stderr)
+	if code != 0 {
+		return code
+	}
+	defer lock.Release()
 	st, err := plan.LoadState(statePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)

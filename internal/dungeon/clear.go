@@ -19,7 +19,7 @@ import (
 
 // runArtifacts is what a run writes beside its plan. The plan is not here:
 // deleting the plan is the command, deleting these is --remove.
-var runArtifacts = []string{"state.json", "state.json.tmp", "briefs", "reports", "sessions"}
+var runArtifacts = []string{"state.json", "state.json.tmp", "state.lock", "briefs", "reports", "sessions"}
 
 // clearOpts is one sweep: how far to go, the root it reads, the fleet it judged
 // against, and where to say what happened.
@@ -198,7 +198,16 @@ func (o *clearOpts) clearPlan(path string, explicit bool) (clearOutcome, int) {
 		fmt.Fprintf(o.out, "skipped %s: %s\n", plan.ShortPath(path), planFindings[0])
 		return clearOutcome{finding: true}, 0
 	}
-	st, err := plan.LoadState(plan.StatePath(path))
+	// A clear deletes the plan and may delete the run, so it takes the write
+	// lock: it must not judge an encounter a round is in the middle of.
+	statePath := plan.StatePath(path)
+	lock, err := plan.Acquire(statePath, "clear")
+	if err != nil {
+		fmt.Fprintf(o.out, "kept %s: %v\n", plan.ShortPath(path), err)
+		return clearOutcome{finding: true}, 0
+	}
+	defer lock.Release()
+	st, err := plan.LoadState(statePath)
 	if err != nil {
 		fmt.Fprintf(o.out, "skipped %s: %v\n", plan.ShortPath(path), err)
 		return clearOutcome{finding: true}, 0

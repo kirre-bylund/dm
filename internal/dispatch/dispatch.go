@@ -63,17 +63,17 @@ func (o DispatchOpts) GuardPlan(st *plan.State, stderr io.Writer) int {
 }
 
 type Digest struct {
-	Dispatched  []string
-	Would       []string // a dry run: what a real pass would have dispatched
-	WouldSettle []string // a dry run: what a real pass would have settled
-	WouldBlock  []string // a dry run: what a real pass would have blocked
-	Done        []string
-	Failed      []string
-	Rejected    []string
-	Unproven    []string
-	Blocked     []string
-	NoLane      []string
-	PlanFix     []string
+	Dispatched  []string `json:"dispatched,omitempty"`
+	Would       []string `json:"would,omitempty"`       // a dry run: what a real pass would have dispatched
+	WouldSettle []string `json:"wouldSettle,omitempty"` // a dry run: what a real pass would have settled
+	WouldBlock  []string `json:"wouldBlock,omitempty"`  // a dry run: what a real pass would have blocked
+	Done        []string `json:"done,omitempty"`
+	Failed      []string `json:"failed,omitempty"`
+	Rejected    []string `json:"rejected,omitempty"`
+	Unproven    []string `json:"unproven,omitempty"`
+	Blocked     []string `json:"blocked,omitempty"`
+	NoLane      []string `json:"noLane,omitempty"`
+	PlanFix     []string `json:"planFix,omitempty"`
 }
 
 // PlanFixes names the plan edit a blocked or unproven unit is waiting on, so

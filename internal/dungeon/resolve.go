@@ -72,6 +72,19 @@ func loadPlanFor(fs *flag.FlagSet, planPath *string, stderr io.Writer) (plan.Pla
 	return loadValidPlan(*planPath, stderr)
 }
 
+// lockState takes the encounter's write lock and turns a refusal into the exit
+// code every verb uses. One writer per encounter: a round holds the state in
+// memory and saves it after each step, so a second writer's save would land on
+// top of it and vanish.
+func lockState(statePath, verb string, stderr io.Writer) (*plan.Lock, int) {
+	lock, err := plan.Acquire(statePath, verb)
+	if err != nil {
+		fmt.Fprintf(stderr, "dungeon: %v\n", err)
+		return nil, 1
+	}
+	return lock, 0
+}
+
 // loadValidPlan refuses to work on a plan that does not validate: a status
 // table over a broken plan is a lie with columns.
 func loadValidPlan(path string, stderr io.Writer) (plan.Plan, int) {

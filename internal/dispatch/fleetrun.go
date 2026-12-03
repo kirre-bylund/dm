@@ -102,6 +102,34 @@ func LoadFleet(force bool, out io.Writer) FleetLoad {
 	return load
 }
 
+// LockFleet takes every target's write lock and drops the encounters another run
+// owns. A sweep never waits: an encounter a round holds is left out with the
+// holder's line, and the summary counts it as skipped.
+func LockFleet(load *FleetLoad, verb string, out io.Writer) []*plan.Lock {
+	var locks []*plan.Lock
+	kept := load.Targets[:0]
+	for _, t := range load.Targets {
+		lock, err := plan.Acquire(t.StatePath, verb)
+		if err != nil {
+			fmt.Fprintf(out, "skipped %s: %v\n", plan.ShortPath(t.PlanPath), err)
+			load.Skipped++
+			load.Left = append(load.Left, FleetLeft{Name: t.Encounter(), Path: t.PlanPath, Reason: err.Error()})
+			continue
+		}
+		locks = append(locks, lock)
+		kept = append(kept, t)
+	}
+	load.Targets = kept
+	return locks
+}
+
+// ReleaseAll drops the locks a sweep took.
+func ReleaseAll(locks []*plan.Lock) {
+	for _, l := range locks {
+		_ = l.Release()
+	}
+}
+
 // LoadFleetTarget loads one encounter. It returns the reason it was left out
 // instead of a target, so every guard fails the same way.
 func LoadFleetTarget(planPath string, force bool) (*FleetTarget, string) {
