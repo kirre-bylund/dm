@@ -88,8 +88,6 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .views { color: var(--dim); font-size: 13px; margin-top: 10px; }
 .views a { color: #7aa2f7; }
 .note { color: var(--dim); font-size: 12px; margin: 18px 0 2px; }
-/* The tree is rows, not a canvas: connectors are characters, so the indentation
-   is exact at any font size and needs no scale, no scroll and no image. */
 /* The tree is nested lists and rules, not a canvas and not glyphs: the rail is a
    border on the child list, the stub is a hairline on the child, and the last
    child masks the rail below it so a branch ends where it ends. */
@@ -128,20 +126,6 @@ tr:target { background: #232323; }
   .tree li::before { left: -13px; width: 13px; }
   .tree li:last-child::after { left: -14px; }
 }
-.views { color: var(--dim); font-size: 13px; margin-top: 10px; }
-.views a { color: #7aa2f7; }
-/* The drawing scales with the page: viewBox and a width, no fixed height, so a
-   wide window draws a bigger graph instead of a small one in a wide margin. */
-.graph { overflow-x: auto; margin-top: 18px; }
-.graph svg { display: block; width: 100%; height: auto; min-width: 480px; margin-inline: auto; }
-.graph .node rect.box { fill: var(--panel); stroke-width: 1.5; }
-.graph .node.dim rect { opacity: .45; }
-.graph .node.dim text { opacity: .6; }
-.graph .wave { stroke: #2a2a2a; stroke-width: 1; stroke-dasharray: 2 6; }
-.graph .edge { fill: none; stroke: #4c4c4c; stroke-width: 1.5; }
-.graph .edge.dim { stroke: #333; }
-.graph a:hover rect.box { stroke-width: 2.5; }
-.graph-note { color: var(--dim); font-size: 12px; margin-top: 6px; }
 #stale-note { display: none; margin: 0 0 12px; color: #f0c674; }
 body.stale #stale-note { display: block; }
 body.stale #live { opacity: .7; }
