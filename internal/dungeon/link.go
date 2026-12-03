@@ -109,7 +109,7 @@ func attachCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "dungeon: %s is not a readable file\n", path)
 		return 2
 	}
-	lock, code := lockState(*statePath, "link", stderr)
+	lock, code := lockState(*statePath, "attach", stderr)
 	if code != 0 {
 		return code
 	}
