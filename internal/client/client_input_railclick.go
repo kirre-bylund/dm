@@ -218,15 +218,19 @@ func (t *tui) railFoldPress(id string) bool {
 
 // railWindowPress runs a press on a window row: it focuses the first available
 // pane in that window, which also makes the window active, and a second press on
-// the same row opens the window's rename prompt. The press arms a possible drag
-// as well: the focus stays, and the drag arms only when the pointer moves to
-// another rail row.
+// the same row opens the window's rename prompt. A first press arms a possible
+// drag: the focus stays, and the drag arms only when the pointer moves to
+// another rail row. A second press renames and arms nothing, so a pointer that
+// wanders while the prompt is open cannot reorder the window it names.
 func (t *tui) railWindowPress(x, y int, id string) bool {
 	if t.isRailDoubleClick(y) {
+		t.cancelWinDrag()
 		if it, ok := rail.RailItemAt(t.snap, x, y, t.railOff); ok {
 			t.openRenamePromptFor("window", it.Window, it.WindowName)
 		}
-	} else if pid := t.firstPaneInWindow(id); pid != "" && t.conn != nil {
+		return true
+	}
+	if pid := t.firstPaneInWindow(id); pid != "" && t.conn != nil {
 		_ = t.conn.Send(wire.Msg{Type: "req", Action: "focus", Target: pid})
 	}
 	if it, ok := rail.RailItemAt(t.snap, x, y, t.railOff); ok {
@@ -237,13 +241,18 @@ func (t *tui) railWindowPress(x, y int, id string) bool {
 
 // railWorkspacePress runs a press on a workspace row: it focuses the first pane
 // in the workspace, a second press on the same row opens the workspace's rename
-// prompt, and the press arms a possible drag the way a window row does.
+// prompt, and a first press arms a possible drag the way a window row does. A
+// second press renames and arms nothing, so a pointer that wanders while the
+// prompt is open cannot reorder the workspace it names.
 func (t *tui) railWorkspacePress(x, y int, ws string) bool {
 	if t.isRailDoubleClick(y) {
+		t.cancelWsDrag()
 		if it, ok := rail.RailItemAt(t.snap, x, y, t.railOff); ok {
 			t.openRenamePromptFor("workspace", it.Workspace, it.Text)
 		}
-	} else if t.conn != nil {
+		return true
+	}
+	if t.conn != nil {
 		for _, p := range t.snap.All {
 			if p.Workspace == ws {
 				_ = t.conn.Send(wire.Msg{Type: "req", Action: "focus", Target: p.ID})
