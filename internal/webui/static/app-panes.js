@@ -1,4 +1,4 @@
-/* global $, closePictures, dirty, dismissSheet, el, fleet, openShells, paneRow, renderBox, renderThumbs, shelfOpen, tab, thumbsOn */
+/* global $, closePictures, dirty, dismissSheet, el, fleet, hidePlan, isPlanPath, openShells, paneRow, planAddress, renderBox, renderThumbs, setTabPlan, shelfOpen, showPlan, tab, thumbsOn */
 /* exported applyReadOnly, NEED_STATES, paneHash, setTab */
 /* eslint-disable no-unused-vars -- exported to the other classic scripts */
 
@@ -34,9 +34,11 @@ function paneHash(id) {
 }
 
 // setTab shows one view. It repaints the view it shows when a newer fleet left
-// it stale, and touches nothing the other view paints.
-function setTab(next) {
-  const want = next === "box" ? "box" : "panes";
+// it stale, and touches nothing the other view paints. The plan is the third
+// view: it fetches its own markup and keeps its own poll, so this only hands it
+// the switch and the address.
+function setTab(next, address) {
+  const want = next === "box" ? "box" : next === "plan" ? "plan" : "panes";
   const on = $("tab-" + want);
   for (const t of document.querySelectorAll("nav.tabs a")) {
     t.setAttribute("aria-selected", t === on ? "true" : "false");
@@ -45,6 +47,16 @@ function setTab(next) {
   tab = want;
   document.body.classList.toggle("tab-panes", tab === "panes");
   document.body.classList.toggle("tab-box", tab === "box");
+  document.body.classList.toggle("tab-plan", tab === "plan");
+  // The address follows the view. The plan is a real path and the other two
+  // are hashes, so a switch across that line is a history entry, not a load.
+  if (tab === "plan") {
+    if (!isPlanPath() && !address) history.pushState({ tab: "plan" }, "", planAddress());
+    showPlan(address);
+  } else {
+    if (isPlanPath()) history.pushState({ tab: tab }, "", "/#" + tab);
+    hidePlan();
+  }
   if (!fleet) return;
   renderSummary(fleet);
   renderVisible();

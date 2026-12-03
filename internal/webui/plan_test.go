@@ -72,7 +72,9 @@ func TestPlanViewerReadsTheSessionRoots(t *testing.T) {
 	srv := httptest.NewServer(handler(Config{Session: "main", Root: rootDir, Token: "tok", PlanRun: noTools}))
 	defer srv.Close()
 
-	for _, path := range []string{"/plan/?t=tok", "/plan/lane/lane-page/?t=tok", "/plan/lane/lane-page/ship-the-page/?t=tok"} {
+	// The page is the app's own document; the plan is its fragment, which is
+	// what the page fetches into its pane.
+	for _, path := range []string{"/plan/?t=tok&frag=1", "/plan/lane/lane-page/?t=tok&frag=1", "/plan/lane/lane-page/ship-the-page/?t=tok&frag=1"} {
 		res := get(t, srv.URL, path)
 		body, _ := io.ReadAll(res.Body)
 		_ = res.Body.Close()
@@ -91,7 +93,7 @@ func TestPlanViewerWithoutTheSessionShowsNoPlan(t *testing.T) {
 	srv := httptest.NewServer(handler(Config{Session: "main", Root: root(t, "main"), Token: "tok", PlanRun: noTools}))
 	defer srv.Close()
 
-	res := get(t, srv.URL, "/plan/?t=tok")
+	res := get(t, srv.URL, "/plan/?t=tok&frag=1")
 	defer func() { _ = res.Body.Close() }()
 	body, _ := io.ReadAll(res.Body)
 	if res.StatusCode != http.StatusOK {
@@ -99,6 +101,45 @@ func TestPlanViewerWithoutTheSessionShowsNoPlan(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "No plan under any root") {
 		t.Fatalf("an unreachable session did not say so:\n%s", body)
+	}
+}
+
+// TestPlanRoutesAnswerTheAppPage proves the plan is a view in the session page
+// and not a page of its own: the route answers the app's document, with the
+// plan pane and the tab that shows it, and the fragment carries the plan.
+func TestPlanRoutesAnswerTheAppPage(t *testing.T) {
+	repo := t.TempDir()
+	dir := filepath.Join(repo, ".dungeon")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plan := strings.ReplaceAll(planFixture, "REPO", repo)
+	if err := os.WriteFile(filepath.Join(dir, "plan.yaml"), []byte(plan), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rootDir := root(t, "main")
+	fakeSession(t, rootDir, "main", wire.Snapshot{
+		Session: "main",
+		All:     []wire.AllPane{{ID: "w4p1", Cwd: repo}},
+	}, nil)
+	srv := httptest.NewServer(handler(Config{Session: "main", Root: rootDir, Token: "tok", PlanRun: noTools}))
+	defer srv.Close()
+
+	for _, path := range []string{"/plan/", "/plan/lane/lane-page/", "/plan/lane/lane-page/ship-the-page/"} {
+		res := get(t, srv.URL, path+"?t=tok")
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s answered %d", path, res.StatusCode)
+		}
+		for _, want := range []string{`id="view-plan"`, `id="tab-plan"`, `href="#plan"`} {
+			if !strings.Contains(string(body), want) {
+				t.Fatalf("%s is not the app page: %q is missing", path, want)
+			}
+		}
+		if strings.Contains(string(body), "ship-the-page") {
+			t.Fatalf("%s carried the plan body, so it is not the app page", path)
+		}
 	}
 }
 

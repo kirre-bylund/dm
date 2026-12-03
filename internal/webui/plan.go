@@ -19,10 +19,16 @@ import (
 // registerPlan mounts the plan routes beside the session page.
 func (h *Handler) registerPlan(mux *http.ServeMux) {
 	planweb.Register(mux, planweb.Config{
-		Session:    h.planSession,
-		Run:        h.cfg.PlanRun,
-		PaneURL:    func(pane string) string { return "/?pane=" + url.QueryEscape(pane) },
-		SessionURL: "/",
+		Session: h.planSession,
+		Run:     h.cfg.PlanRun,
+		// The lane link leaves the plan for the pane's transcript on the panes
+		// tab. A hash on this page's own address keeps the page: the app opens
+		// the pane where the reader already is.
+		PaneURL: func(pane string) string { return "/#panes&pane=" + url.QueryEscape(pane) },
+		// The page the plan is a view in. Every plan route answers it, and the
+		// script puts the fragment in its own pane.
+		Page:       h.index,
+		SessionURL: "#panes",
 	})
 }
 

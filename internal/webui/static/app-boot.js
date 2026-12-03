@@ -1,4 +1,4 @@
-/* global $, activeScroll, attachImage, closePane, closePictures, closeSheet, closeTextStream, composePost, dismissSheet, fleet, jumpLatest, loadFleet, loadNotify, loadOlder, markFollow, notifyOn, openPane, openSheet, paintNotify, pane, refreshPane, renderPaneActions, renderThumbs, repaintThumbs, repaintTimer, route, sendGrow, sendText, setCollapsed, setThumbs, sheetOpen, startTimers, stopPane, stopTimers, storedCollapsed, storedNotify, tab, thumbsOn, toggleNotify */
+/* global $, activeScroll, attachImage, closePane, closePictures, closeSheet, closeTextStream, composePost, dismissSheet, fleet, jumpLatest, loadFleet, loadNotify, loadOlder, markFollow, notifyOn, openPane, openSheet, paintNotify, pane, refreshPane, renderPaneActions, renderThumbs, repaintThumbs, repaintTimer, route, sendGrow, sendText, setCollapsed, setTab, setThumbs, sheetOpen, startTimers, stopPane, stopTimers, storedCollapsed, storedNotify, tab, thumbsOn, toggleNotify */
 
 $("pane-close").addEventListener("click", () => closePane());
 $("pane-stop").addEventListener("click", stopPane);
@@ -63,7 +63,18 @@ $("compose").addEventListener("submit", composePost);
 window.addEventListener("hashchange", route);
 window.addEventListener("popstate", () => {
   if (sheetOpen) closeSheet();
+  route();
 });
+// The tab bar is the view switch. Each tab is still a link, so a middle click
+// or a long press opens its address; the plain click switches in place and
+// leaves the history entry, which is what the back gesture needs.
+for (const t of document.querySelectorAll("nav.tabs a")) {
+  t.addEventListener("click", (e) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    setTab(t.id === "tab-box" ? "box" : t.id === "tab-plan" ? "plan" : "panes");
+  });
+}
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     // A rotation a moment ago may have armed the repaint; it goes with the

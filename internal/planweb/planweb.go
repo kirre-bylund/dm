@@ -1,13 +1,17 @@
-// Package planweb serves the plan as pages: the fleet, one encounter, one unit.
+// Package planweb serves the plan as markup: the fleet, one encounter, one unit.
 //
-// It holds no plan of its own. Every fact on a page comes from plan, the same
-// package dm plan fleet and dm plan status read, so the browser and the terminal
-// cannot disagree about a unit. It writes nothing: a reader may look, and no
-// request changes a plan, a state or a lane.
+// The host page mounts a tab and renders these fragments into it, so the plan is
+// a view of the session page and not a document of its own. A page route answers
+// the host's document through Config.Page, and the view asks again with ?frag=1
+// for the markup it swaps.
+//
+// It holds no plan of its own. Every fact in a fragment comes from plan, the
+// same package dm plan fleet and dm plan status read, so the browser and the
+// terminal cannot disagree about a unit. It writes nothing: a reader may look,
+// and no request changes a plan, a state or a lane.
 package planweb
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log"
@@ -48,6 +52,11 @@ type Config struct {
 	// SessionURL is the page a reader came from, which the plan pages link
 	// back to. Empty serves the plan on its own, with no session page.
 	SessionURL string
+	// Page writes the host's own document, the page the plan is a view in. It
+	// answers every page route; the plan itself arrives as a fragment and the
+	// host's script puts it in its pane. Nil renders nothing but the fragment,
+	// which is what a test with no host page wants.
+	Page http.HandlerFunc
 }
 
 // Register mounts every plan route on mux. The patterns are absolute, so one
@@ -207,47 +216,37 @@ func (s *server) load(ctx context.Context, planPath string) (plan.State, plan.Sn
 
 // render writes one page, or only the part a poll swaps. Every plan route sends
 // no-store: a cached fleet is a stale fleet.
-func (s *server) render(w http.ResponseWriter, r *http.Request, body string, data bodySetter) {
-	name := body
-	if r.URL.Query().Get("frag") == "" {
-		name = "page"
-	}
-	data.setBody(body)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	if name == body {
-		if err := tmpl.ExecuteTemplate(w, name, data); err != nil {
-			log.Printf("planweb: %s: %v", r.URL.Path, err)
-		}
+// render answers one route. A page request is the host's document: the plan is
+// a view in it, and the script it carries fetches the fragment below. Every
+// other request is that fragment and nothing else, so the server stays the one
+// renderer and a swap drags no chrome with it.
+func (s *server) render(w http.ResponseWriter, r *http.Request, body string, data any) {
+	if r.URL.Query().Get("frag") == "" && s.cfg.Page != nil {
+		s.cfg.Page(w, r)
 		return
 	}
-	// The page is three templates, so a page cannot be half written: the head
-	// and the foot are drawn only once both have rendered.
-	var buf bytes.Buffer
-	for _, name := range []string{"head", body, "foot"} {
-		if err := tmpl.ExecuteTemplate(&buf, name, data); err != nil {
-			log.Printf("planweb: %s: %v", r.URL.Path, err)
-			http.Error(w, "planweb: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := tmpl.ExecuteTemplate(w, body, data); err != nil {
+		log.Printf("planweb: %s: %v", r.URL.Path, err)
 	}
-	_, _ = w.Write(buf.Bytes())
 }
 
-// notFound answers a route that names no plan, in the page's own voice.
+// notFound answers a route that names no plan, in the page's own voice. A page
+// request gets the host document, and its fragment fetch gets this same body,
+// so a link to a plan that is gone lands on the reader's own page.
 func (s *server) notFound(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("frag") == "" && s.cfg.Page != nil {
+		s.cfg.Page(w, r)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNotFound)
-	data := missingData{pageData: pageData{Title: "not found", Path: r.URL.Path, Body: "missing"}, Path: r.URL.Path}
-	var buf bytes.Buffer
-	for _, name := range []string{"head", "missing", "foot"} {
-		if err := tmpl.ExecuteTemplate(&buf, name, &data); err != nil {
-			log.Printf("planweb: %s: %v", r.URL.Path, err)
-			return
-		}
+	data := missingData{pageData: pageData{Path: r.URL.Path}, Path: r.URL.Path}
+	if err := tmpl.ExecuteTemplate(w, "missing", &data); err != nil {
+		log.Printf("planweb: %s: %v", r.URL.Path, err)
 	}
-	_, _ = w.Write(buf.Bytes())
 }
 
 // panes returns the lane's link, when the host has a session page to link to.

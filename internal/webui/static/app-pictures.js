@@ -1,4 +1,4 @@
-/* global $, api, applyReply, closePane, decodeColour, DEFAULT_BG, DEFAULT_FG, el, fleet, loadFleet, MARK_MS, openPane, pane, paneHash, pollMarks, pollSession, pollText, queryToken, REFRESH_MS, setTab, setView, stateOf, tab, TEXT_POLL_MS, timers, TOKEN */
+/* global $, api, applyReply, closePane, decodeColour, DEFAULT_BG, DEFAULT_FG, el, fleet, isPlanPath, loadFleet, MARK_MS, openPane, pane, paneHash, pollMarks, pollSession, pollText, queryToken, REFRESH_MS, setTab, setView, showPlan, stateOf, tab, TEXT_POLL_MS, timers, TOKEN */
 /* exported repaintThumbs, route, setThumbs, startTimers, thumbsOn */
 /* eslint-disable no-unused-vars -- exported to the other classic scripts */
 
@@ -252,8 +252,16 @@ function stopTimers() {
 
 // route shows the tab and the view the address bar names, and opens the pane it
 // names. The hash is the whole view: #panes, #box, #panes&pane=w1p1, and
-// #panes&pane=w1p1&view=activity for one of a pane's three views.
+// #panes&pane=w1p1&view=activity for one of a pane's three views. The plan is
+// the one view with a path of its own, so its routes are read first.
 function route() {
+  // A hash that names a tab wins over a plan path: that is the plan's own
+  // "the session" link leaving for the panes without a load.
+  const hashTab = location.hash.slice(1).split("&")[0];
+  if (isPlanPath() && hashTab !== "panes" && hashTab !== "box") {
+    setTab("plan", location.pathname + location.search);
+    return;
+  }
   // A link from before the tabs still names a pane alone, so it opens that pane
   // on the panes tab.
   const parts = location.hash.slice(1).split("&");

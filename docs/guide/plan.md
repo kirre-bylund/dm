@@ -107,8 +107,12 @@ verdict.
 
 ## Reading the plan in a browser
 
-`dm web` serves the plan beside the session page, under the same token. The
-addresses are one per level of the record:
+`dm web` serves the plan as a tab on the session page, under the same token. The
+tab is the viewer: the chrome, the counts and the tab bar are the page's, and
+the plan fills its own pane. It is not a separate page.
+
+Every level still has an address, so a link can be handed over and a reload
+lands where the reader stood:
 
 | route | what it answers |
 | --- | --- |
@@ -116,14 +120,14 @@ addresses are one per level of the record:
 | `/plan/<project>/<encounter>/` | one encounter: its units by status, one line each |
 | `/plan/<project>/<encounter>/<unit>/` | one unit: report, brief, history, files |
 
-`<project>` is the plan's `project`, else the checkout's folder name. The fleet
-and the encounter pages poll, so a status moves as `dm plan next` writes it. A
-unit page is a record: it loads once and holds still, so a reader can select
-the text.
+`<project>` is the plan's `project`, else the checkout's folder name. A link
+inside the plan switches the view in place, so the tab bar never blinks and the
+back gesture walks the plan. The fleet and the encounter views poll, so a status
+moves as `dm plan next` writes it. A unit view is a record: it loads once and
+holds still, so a reader can select the text.
 
-A unit page links its lane's pane, so a page and the transcript behind it are
-one tap apart. That link is why the viewer lives on the session page: it has
-nothing to link to on its own.
+A unit view links its lane's pane, so the plan and the transcript behind it are
+one tap apart. That link opens the panes tab with the lane in it.
 
 An encounter page draws two views, and the header switches between them. They
 are the two `dm plan view` modes. `tree` is the default: one row per unit,

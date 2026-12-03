@@ -106,13 +106,58 @@ func (f fixture) server(t *testing.T) http.Handler {
 			}
 		},
 		PaneURL: func(pane string) string {
-			return "/?pane=" + pane
+			return "/#panes&pane=" + pane
 		},
 		Run: func(context.Context, string, ...string) ([]byte, error) {
 			return nil, os.ErrNotExist
 		},
 	})
 	return mux
+}
+
+// TestPageRouteAnswersTheHostPage proves the plan is a view in the host's
+// document: a page request is the page, with the plan pane in it, and the plan
+// itself arrives only when the view asks for the fragment.
+func TestPageRouteAnswersTheHostPage(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	mux := http.NewServeMux()
+	Register(mux, Config{
+		Session: func(context.Context) Session {
+			return Session{Roots: f.roots}
+		},
+		Page: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!doctype html><div id="view-plan"><div id="live"></div></div>`))
+		},
+		Run: func(context.Context, string, ...string) ([]byte, error) {
+			return nil, os.ErrNotExist
+		},
+	})
+
+	for _, path := range []string{"/plan/", "/plan/alpha/alpha-run/", "/plan/alpha/alpha-run/first/", "/plan/nobody/nothing/"} {
+		code, body := get(t, mux, path)
+		if code != http.StatusOK {
+			t.Fatalf("%s answered %d", path, code)
+		}
+		if !strings.Contains(body, `id="view-plan"`) {
+			t.Fatalf("%s did not answer the host page: %s", path, body)
+		}
+		if strings.Contains(body, "alpha-run") || strings.Contains(body, "not found") {
+			t.Fatalf("%s carried the plan in the page: %s", path, body)
+		}
+	}
+
+	code, frag := get(t, mux, "/plan/alpha/alpha-run/?frag=1")
+	if code != http.StatusOK {
+		t.Fatalf("fragment answered %d", code)
+	}
+	if !strings.Contains(frag, `<ul class="tree">`) {
+		t.Fatalf("the fragment lost the plan:\n%s", frag)
+	}
+	if strings.Contains(frag, "<!doctype html>") {
+		t.Fatal("the fragment carried a document")
+	}
 }
 
 func get(t *testing.T, h http.Handler, path string) (int, string) {
@@ -205,7 +250,7 @@ func TestUnitPageLeadsWithTheReport(t *testing.T) {
 	for _, want := range []string{
 		"<h2>What changed</h2>",
 		"<h2>The unit</h2>",
-		`href="/?pane=w4p2"`,
+		`href="/#panes&amp;pane=w4p2"`,
 		"(blocked)",
 		"go test ./a",
 		"landed as one commit",

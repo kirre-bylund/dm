@@ -58,27 +58,34 @@ A token that rotated locks the page out. The next `GET /` answers with a field
 for the current token, so the phone recovers without the old URL. Every other
 request gets a plain refusal, and the daemon logs it.
 
-## The plan pages
+## The plan tab
 
-The same listener serves the plan as pages, under the same token. The panes
-page carries a `Plan` tab, and every plan page carries a `session` crumb back.
+The plan is the page's third tab, beside Panes and Box: the chrome stays and the
+plan fills its own pane. It is not a page of its own.
 
 | route | what it answers |
 | --- | --- |
 | `/plan/` | the fleet: one row per unit, in the pane's band order |
-| `/plan/<project>/<encounter>/` | one encounter: units by status, one line each |
+| `/plan/<project>/<encounter>/` | one encounter: units by status or as a tree |
 | `/plan/<project>/<encounter>/<unit>/` | one unit: report, brief, history, files |
 
+Those routes are still real addresses. Opening one answers the same page with
+the plan tab already showing, so a handed link and a reload land on the plan
+rather than on the pane list. A link inside the plan switches the view in place
+and pushes its address, so the back gesture walks the plan the reader visited.
+
+The tab asks its route for `?frag=1` and swaps the markup the server renders, so
+the page holds no template of its own and a plan is drawn one way. The fleet and
+an encounter poll every two seconds; a unit is a record and loads once. One scan
+answers every reader for two seconds.
+
 The fleet scans the checkouts the session's panes work in, so a plan in another
-repo appears without a flag. A page polls its own route with `?frag=1` and swaps
-the markup the server renders, so a poll carries no template of its own. One
-scan answers every reader for two seconds.
+repo appears without a flag. A unit page names its lane and links that pane's
+transcript, `/#panes&pane=w1p2`. A pane that is gone by the time the fleet
+answers closes itself.
 
-A unit page names its lane and links that pane's transcript, `/?pane=w1p2`. A
-pane that is gone by the time the fleet answers closes itself.
-
-A link that carries `?t=` pairs the device on any page, not only the index, so a
-plan page can be handed to a phone. The plan routes write nothing.
+A link that carries `?t=` pairs the device on any route, not only the index, so
+a plan link can be handed to a phone. The plan routes write nothing.
 
 ## The page
 

@@ -25,21 +25,15 @@ const maxFile = 2 << 20
 // pageData is what the layout needs from every page. body is set by the
 // renderer, so a handler names the body once and the layout draws it.
 type pageData struct {
-	Title string
-	Path  string
-	Body  string
-	// Live is true on a page that polls: the fleet and one encounter, where a
-	// status changes under the reader. A unit page is a record and loads once.
+	Path string
+	// Live is true on a fragment that polls: the fleet and one encounter,
+	// where a status changes under the reader. A unit page is a record and
+	// loads once.
 	Live bool
 	// Session is the session page a reader came from, empty when the plan is
 	// served on its own.
 	Session string
 }
-
-func (p *pageData) setBody(body string) { p.Body = body }
-
-// bodySetter lets one renderer draw four data shapes.
-type bodySetter interface{ setBody(string) }
 
 // fleetData is the fleet page: every encounter's units, one row each.
 type fleetData struct {
@@ -137,7 +131,7 @@ func (s *server) fleetPage(w http.ResponseWriter, r *http.Request) {
 	model := s.model(ctx)
 	index := s.routeIndex(ctx)
 	data := fleetData{
-		pageData: s.page("plan", "/plan/", true),
+		pageData: s.page("/plan/", true),
 		Model:    model,
 	}
 	byBand := map[string][]plan.FleetRow{}
@@ -198,7 +192,7 @@ func (s *server) encounterPage(w http.ResponseWriter, r *http.Request) {
 		view = "sections"
 	}
 	data := encounterData{
-		pageData: s.page(d.plan.Encounter, d.key.String()+"/", true),
+		pageData: s.page(d.key.String()+"/", true),
 		Key:      d.key,
 		Enc:      d.enc,
 		Plan:     d.plan,
@@ -259,7 +253,7 @@ func (s *server) unitPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data := unitData{
-		pageData: s.page(row.ID, d.key.String()+"/"+row.ID+"/", false),
+		pageData: s.page(d.key.String()+"/"+row.ID+"/", false),
 		Key:      d.key,
 		Enc:      d.enc,
 		Row:      row,
@@ -284,8 +278,8 @@ func (s *server) unitPage(w http.ResponseWriter, r *http.Request) {
 
 // page is the layout's data for one route: the title, the route itself, and
 // whether the page polls.
-func (s *server) page(title, path string, live bool) pageData {
-	return pageData{Title: title, Path: path, Live: live, Session: s.cfg.SessionURL}
+func (s *server) page(path string, live bool) pageData {
+	return pageData{Path: path, Live: live, Session: s.cfg.SessionURL}
 }
 
 // files resolves a unit's record: the report first, then the brief, then what
