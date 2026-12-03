@@ -31,26 +31,29 @@ func nodeAt(t *testing.T, g graphLayout, id string) graphNode {
 	return graphNode{}
 }
 
-// TestGraphColumnsFollowDeps proves the layout is the dependency order: a unit
-// sits one column right of the last unit it waits on, so the shape reads left to
-// right and a reader can see how deep the work goes.
-func TestGraphColumnsFollowDeps(t *testing.T) {
+// TestGraphRowsFollowDeps proves the layout is the dependency order read
+// downwards: a unit sits one wave below the last unit it waits on, so the shape
+// is taller than it is wide and the page scrolls the way the work went.
+func TestGraphRowsFollowDeps(t *testing.T) {
 	t.Parallel()
 	g := graphOf(graphFixture(), routeKey{Project: "dm", Encounter: "demo"})
 
-	if got, want := nodeAt(t, g, "first").X, roomyPad; got != want {
-		t.Fatalf("first sits at x %d, want the first column %d", got, want)
+	if got, want := nodeAt(t, g, "first").Y, roomyPad; got != want {
+		t.Fatalf("first sits at y %d, want the first wave %d", got, want)
 	}
-	second := nodeAt(t, g, "second").X
-	review := nodeAt(t, g, "review").X
-	if second != roomyPad+roomyNodeW+roomyCol {
-		t.Fatalf("second sits at x %d, want the second column", second)
+	second := nodeAt(t, g, "second").Y
+	review := nodeAt(t, g, "review").Y
+	if second != roomyPad+roomyNodeH+roomyGapY {
+		t.Fatalf("second sits at y %d, want the second wave", second)
 	}
-	if review != roomyPad+2*(roomyNodeW+roomyCol) {
-		t.Fatalf("review sits at x %d, want the third column: it waits on two units", review)
+	if review != roomyPad+2*(roomyNodeH+roomyGapY) {
+		t.Fatalf("review sits at y %d, want the third wave: it waits on two units", review)
 	}
-	if g.Width <= review+roomyNodeW {
-		t.Fatalf("the canvas is %d wide and cuts the last column at %d", g.Width, review+roomyNodeW)
+	if g.Height <= review+roomyNodeH {
+		t.Fatalf("the canvas is %d tall and cuts the last wave at %d", g.Height, review+roomyNodeH)
+	}
+	if len(g.Waves) != 3 {
+		t.Fatalf("%d waves drawn, want 3", len(g.Waves))
 	}
 }
 
@@ -147,13 +150,21 @@ func TestDenseAboveTheThreshold(t *testing.T) {
 	if small.Dense {
 		t.Fatal("a four unit plan was drawn dense")
 	}
-	if got := string(small.SVG()); strings.Contains(got, "style=\"width:") {
+	if got := string(small.SVG()); strings.Contains(got, `style="width:`) {
 		t.Fatalf("a roomy drawing pinned its width:\n%.120s", got)
 	}
 
-	units := make([]plan.UnitRow, 0, denseAbove+1)
-	for i := 0; i <= denseAbove; i++ {
-		units = append(units, plan.UnitRow{ID: fmt.Sprintf("u%02d", i), Status: "done", Minion: "w1"})
+	// Twelve waves of five, each unit waiting on the one above it: the shape a
+	// large plan actually has.
+	var units []plan.UnitRow
+	for c := 0; c < 12; c++ {
+		for r := 0; r < 5; r++ {
+			u := plan.UnitRow{ID: fmt.Sprintf("w%02d-r%d", c, r), Status: "done", Minion: "w1"}
+			if c > 0 {
+				u.Inputs = []string{fmt.Sprintf("w%02d-r%d", c-1, r)}
+			}
+			units = append(units, u)
+		}
 	}
 	big := graphOf(plan.Snapshot{Units: units}, routeKey{Project: "dm", Encounter: "big"})
 	if !big.Dense {
@@ -162,12 +173,32 @@ func TestDenseAboveTheThreshold(t *testing.T) {
 	if big.nw != denseNodeW {
 		t.Fatalf("a dense drawing uses %d wide nodes, want %d", big.nw, denseNodeW)
 	}
-	svg := string(big.SVG())
-	if !strings.Contains(svg, `style="width:`) {
-		t.Fatal("a dense drawing does not pin its width, so the page would scale it down")
+	// The point of the rotation, at the size where it matters: twelve waves of
+	// five is taller than it is wide, so the page scrolls the way the work went.
+	// The old sideways drawing of the same plan was 3390 wide and 410 tall.
+	if big.Height <= big.Width {
+		t.Fatalf("a 12 wave, 5 wide plan drew %dx%d: it must be taller than it is wide", big.Width, big.Height)
 	}
-	if strings.Contains(svg, "w1") {
-		t.Fatal("a dense node still draws its lane, which is the detail that costs the room")
+	svg := string(big.SVG())
+	if strings.Contains(svg, `style="width:`) {
+		t.Fatalf("a %d wide drawing was pinned, but it fits a page", big.Width)
+	}
+
+	// A wave wider than a page keeps its own size and scrolls: shrinking it would
+	// take the text with it.
+	var wide []plan.UnitRow
+	for i := 0; i < 40; i++ {
+		wide = append(wide, plan.UnitRow{ID: fmt.Sprintf("u%02d", i), Status: "done", Minion: "w1"})
+	}
+	fan := graphOf(plan.Snapshot{Units: wide}, routeKey{Project: "dm", Encounter: "fan"})
+	if !fan.Scroll {
+		t.Fatalf("a %d wide drawing was not pinned", fan.Width)
+	}
+	if !strings.Contains(string(fan.SVG()), `style="width:`) {
+		t.Fatal("a drawing wider than a page does not pin its width, so the page would scale it down")
+	}
+	if runs := strings.Count(string(fan.SVG()), "<text "); runs != 2*len(wide) {
+		t.Fatalf("%d text runs for %d units: a dense node draws a status and an id, and no lane", runs, len(wide))
 	}
 }
 
@@ -183,8 +214,8 @@ func TestColumnStacksTheWorkThatWantsAPerson(t *testing.T) {
 	}}
 	g := graphOf(snap, routeKey{Project: "dm", Encounter: "demo"})
 	blocked, working, done := nodeAt(t, g, "wants-you"), nodeAt(t, g, "in-flight"), nodeAt(t, g, "settled-first")
-	if !(blocked.Y < working.Y && working.Y < done.Y) {
-		t.Fatalf("rows are %d, %d, %d: blocked, working and done must stack in that order",
-			blocked.Y, working.Y, done.Y)
+	if !(blocked.X < working.X && working.X < done.X) {
+		t.Fatalf("places are %d, %d, %d: blocked, working and done must stand in that order",
+			blocked.X, working.X, done.X)
 	}
 }

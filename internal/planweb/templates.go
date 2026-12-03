@@ -90,10 +90,11 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 /* The drawing scales with the page: viewBox and a width, no fixed height, so a
    wide window draws a bigger graph instead of a small one in a wide margin. */
 .graph { overflow-x: auto; margin-top: 18px; }
-.graph svg { display: block; width: 100%; height: auto; min-width: 480px; }
+.graph svg { display: block; width: 100%; height: auto; min-width: 480px; margin-inline: auto; }
 .graph .node rect.box { fill: var(--panel); stroke-width: 1.5; }
 .graph .node.dim rect { opacity: .45; }
 .graph .node.dim text { opacity: .6; }
+.graph .wave { stroke: #2a2a2a; stroke-width: 1; stroke-dasharray: 2 6; }
 .graph .edge { fill: none; stroke: #4c4c4c; stroke-width: 1.5; }
 .graph .edge.dim { stroke: #333; }
 .graph a:hover rect.box { stroke-width: 2.5; }

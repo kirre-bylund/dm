@@ -1,15 +1,18 @@
 package planweb
 
-// The graph is the plan as arrows: one node per unit, placed by how many deps
-// stand between it and the start, with an edge per dependency. It says what the
-// table cannot, which is the shape of the work, and it stays inside the server:
-// the layout is arithmetic here and the page draws the SVG it is given.
+// The graph is the plan as arrows, laid out the way it is read: a wave of work
+// per row, top to bottom, because a plan moves forward in steps and a page
+// scrolls down. A wave holds every unit whose deps are behind it, and an edge
+// runs from the unit that must finish down to the one that waits.
+//
+// That makes the drawing taller than it is wide, which is what a phone wants and
+// what the terminal's indented rows already say. Width is the busiest wave, not
+// the depth: a sixty unit plan across twelve waves is twelve rows deep and five
+// units wide.
 //
 // Two sizes, because one size does not fit. A small plan is drawn roomy and
-// scaled up to the page. A large one is drawn dense and kept at its own size, so
-// a reader scrolls a readable wall rather than squinting at a stamp: a 60 unit,
-// 12 wave plan is 3390 units wide, and fitting that to a window turns 13px text
-// into 5px.
+// scaled up to the page. A large one is drawn dense, and a drawing wider than a
+// page keeps its own size and scrolls rather than shrinking its text away.
 
 import (
 	"fmt"
@@ -25,23 +28,28 @@ import (
 const (
 	// roomy is a plan with few enough units that every id and lane is worth its
 	// space.
-	roomyNodeW = 208
+	roomyNodeW = 176
 	roomyNodeH = 62
-	roomyCol   = 78
-	roomyRow   = 16
+	roomyGapX  = 24
+	roomyGapY  = 48
 	roomyPad   = 18
 
 	// dense is the same drawing with the detail a large plan can afford: an id,
 	// a status bar and a border, and no lane.
-	denseNodeW = 158
+	denseNodeW = 132
 	denseNodeH = 40
-	denseCol   = 46
-	denseRow   = 12
+	denseGapX  = 16
+	denseGapY  = 30
 	densePad   = 14
 
 	// denseAbove is how many units make a plan dense. Below it the ids and lanes
 	// are worth the space; above it the shape is what a reader sees first.
 	denseAbove = 30
+
+	// scaleBelow is how wide a drawing may be before it stops being scaled to
+	// the page. Past it the page scrolls, because a 2000 unit wide graph fitted
+	// to a window is text nobody can read.
+	scaleBelow = 1100
 )
 
 // graphNode is one unit's box, placed.
@@ -57,8 +65,8 @@ type graphNode struct {
 	Dim    bool
 }
 
-// graphEdge is one dependency, from the unit that must finish to the one that
-// waits. A cross-plan dep has no node in this graph and no edge.
+// graphEdge is one dependency, from the unit that must finish down to the one
+// that waits. A cross-plan dep has no node in this graph and no edge.
 type graphEdge struct {
 	From, To graphNode
 	Foreign  bool
@@ -71,28 +79,33 @@ type graphLayout struct {
 	Edges  []graphEdge
 	Width  int
 	Height int
-	// Dense is true for a plan drawn at its own size. The page then scrolls it
-	// rather than scaling it down to the window.
+	// Dense is true for a plan drawn without the lane, at the size a large plan
+	// can afford.
 	Dense bool
+	// Scroll is true when the drawing is wider than a page's worth, so the page
+	// keeps its size and scrolls instead of scaling it down.
+	Scroll bool
 	// Note is the shape in words: units, deps and waves.
 	Note string
+	// Waves is one row per step, in order: the y of its top edge.
+	Waves []int
 	// Foreign names the deps that point into another plan, which this graph
-	// cannot draw: the left edge of the canvas is not where they are.
+	// cannot draw: the top of the canvas is not where they are.
 	Foreign []string
 
-	nw, nh, cg int
+	nw, nh int
 }
 
-// graphOf lays one snapshot out. Deps decide the columns, declaration order
-// decides the rows inside a column, and one barycentre pass moves a row towards
-// the units it waits on so the edges stay short.
+// graphOf lays one snapshot out. Deps decide the rows, the busiest wave decides
+// the width, and one barycentre pass moves a unit towards the units above it so
+// the edges stay short.
 func graphOf(snap plan.Snapshot, key routeKey) graphLayout {
-	layout := graphLayout{nw: roomyNodeW, nh: roomyNodeH, cg: roomyCol, Foreign: nil}
-	rowGap, pad := roomyRow, roomyPad
+	layout := graphLayout{nw: roomyNodeW, nh: roomyNodeH, Foreign: nil}
+	gapX, gapY, pad := roomyGapX, roomyGapY, roomyPad
 	if len(snap.Units) > denseAbove {
 		layout.Dense = true
-		layout.nw, layout.nh, layout.cg = denseNodeW, denseNodeH, denseCol
-		rowGap, pad = denseRow, densePad
+		layout.nw, layout.nh = denseNodeW, denseNodeH
+		gapX, gapY, pad = denseGapX, denseGapY, densePad
 	}
 
 	byID := map[string]plan.UnitRow{}
@@ -102,7 +115,7 @@ func graphOf(snap plan.Snapshot, key routeKey) graphLayout {
 
 	// Depth is the longest chain of local deps behind a unit. A plan refuses a
 	// cycle, so a depth that never settles means a snapshot built by hand: the
-	// unit then sits in the first column rather than hanging the page.
+	// unit then sits in the first row rather than hanging the page.
 	depth := map[string]int{}
 	visiting := map[string]bool{}
 	var depthOf func(id string) int
@@ -132,70 +145,79 @@ func graphOf(snap plan.Snapshot, key routeKey) graphLayout {
 		return d
 	}
 
-	columns := map[int][]string{}
+	waves := map[int][]string{}
 	maxDepth := 0
 	for _, u := range snap.Units {
 		d := depthOf(u.ID)
-		columns[d] = append(columns[d], u.ID)
+		waves[d] = append(waves[d], u.ID)
 		if d > maxDepth {
 			maxDepth = d
 		}
 	}
 
-	// Rows inside a column: the work that wants a person first, then the order
-	// the units wait on each other, so a blocked unit sits at the top of its
-	// column without breaking the columns the deps decide.
-	band := map[string]int{}
+	// Inside a wave: the work that wants a person first, then the order the units
+	// wait on each other, read as the average place of the units above them.
+	rank := map[string]int{}
 	for _, u := range snap.Units {
-		band[u.ID] = rankOf(u.Status)
+		rank[u.ID] = rankOf(u.Status)
 	}
-	row := map[string]float64{}
+	place := map[string]float64{}
 	for d := 0; d <= maxDepth; d++ {
-		ids := columns[d]
-		rows := make([]float64, len(ids))
+		ids := waves[d]
+		places := make([]float64, len(ids))
 		for i := range ids {
-			rows[i] = float64(i)
+			places[i] = float64(i)
 		}
 		if d > 0 {
 			for i, id := range ids {
 				var sum float64
 				var n int
 				for _, dep := range byID[id].Inputs {
-					if y, ok := row[dep]; ok {
-						sum += y
+					if x, ok := place[dep]; ok {
+						sum += x
 						n++
 					}
 				}
 				if n > 0 {
-					rows[i] = sum / float64(n)
+					places[i] = sum / float64(n)
 				}
 			}
 		}
 		// Stable, so two units on one key keep the order the plan declares.
 		sort.SliceStable(ids, func(a, b int) bool {
-			if band[ids[a]] != band[ids[b]] {
-				return band[ids[a]] < band[ids[b]]
+			if rank[ids[a]] != rank[ids[b]] {
+				return rank[ids[a]] < rank[ids[b]]
 			}
-			return rows[a] < rows[b]
+			return places[a] < places[b]
 		})
+		// Even in a sparse wave, two units never overlap: the barycentre decides
+		// the order and the index decides the place.
 		for i, id := range ids {
-			row[id] = float64(i)
+			place[id] = float64(i)
 		}
 	}
 
-	x := pad
-	height := 0
+	busiest := 0
 	for d := 0; d <= maxDepth; d++ {
-		for i, id := range columns[d] {
+		if len(waves[d]) > busiest {
+			busiest = len(waves[d])
+		}
+	}
+	layout.Width = pad*2 + busiest*layout.nw
+	if busiest > 1 {
+		layout.Width += (busiest - 1) * gapX
+	}
+	layout.Height = pad*2 + (maxDepth+1)*layout.nh + maxDepth*gapY
+
+	for d := 0; d <= maxDepth; d++ {
+		ids := waves[d]
+		y := pad + d*(layout.nh+gapY)
+		layout.Waves = append(layout.Waves, y)
+		rowWidth := len(ids)*layout.nw + max(0, len(ids)-1)*gapX
+		x := pad + (layout.Width-2*pad-rowWidth)/2
+		for _, id := range ids {
 			u := byID[id]
-			y := pad + i*(layout.nh+rowGap)
-			if y+layout.nh+pad > height {
-				height = y + layout.nh + pad
-			}
-			label := u.ID
-			if layout.Dense {
-				label = plan.Truncate(u.ID, (layout.nw-16)/7)
-			}
+			label := plan.Truncate(u.ID, (layout.nw-16)/7)
 			node := graphNode{
 				ID:     u.ID,
 				Label:  label,
@@ -211,13 +233,8 @@ func graphOf(snap plan.Snapshot, key routeKey) graphLayout {
 				node.Lane = laneOf(u)
 			}
 			layout.Nodes = append(layout.Nodes, node)
+			x += layout.nw + gapX
 		}
-		x += layout.nw + layout.cg
-	}
-	layout.Width = x - layout.cg + pad
-	layout.Height = height
-	if layout.Height < pad*2+layout.nh {
-		layout.Height = pad*2 + layout.nh
 	}
 
 	placed := map[string]graphNode{}
@@ -247,6 +264,7 @@ func graphOf(snap plan.Snapshot, key routeKey) graphLayout {
 	}
 	sort.Strings(layout.Foreign)
 
+	layout.Scroll = layout.Width > scaleBelow
 	layout.Note = fmt.Sprintf("%s · %s · %s",
 		plural(len(snap.Units), "1 unit", fmt.Sprintf("%d units", len(snap.Units))),
 		plural(local, "1 dep", fmt.Sprintf("%d deps", local)),
@@ -254,7 +272,7 @@ func graphOf(snap plan.Snapshot, key routeKey) graphLayout {
 	return layout
 }
 
-// rankOf is the order a column stacks in: the work that wants a person first.
+// rankOf is the order a wave stacks in: the work that wants a person first.
 func rankOf(status string) int {
 	switch status {
 	case "blocked":
@@ -286,15 +304,23 @@ func laneOf(u plan.UnitRow) string {
 // function's own output.
 func (g graphLayout) SVG() template.HTML {
 	var b strings.Builder
-	// A dense drawing keeps its own width and scrolls, so the text stays the
-	// size it was drawn; a roomy one fills the page.
-	style := ""
-	if g.Dense {
+	// A drawing wider than a page keeps its own size and scrolls. A smaller one
+	// fills the page, but only so far: scaled to a wide window it becomes a wall
+	// of 40px text, which reads worse than the plan it draws.
+	style := fmt.Sprintf(` style="max-width:%dpx"`, g.Width*8/5)
+	if g.Scroll {
 		style = fmt.Sprintf(` style="width:%dpx;max-width:none"`, g.Width)
 	}
 	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" preserveAspectRatio="xMinYMin meet" role="img" aria-label="plan graph"%s>`,
 		g.Width, g.Height, style)
 	fmt.Fprintf(&b, `<g font-family="ui-monospace, monospace">`)
+
+	// One hairline above each wave after the first: the eye reads the steps
+	// without a label on every row.
+	for _, y := range g.Waves[1:] {
+		fmt.Fprintf(&b, `<line class="wave" x1="0" y1="%d" x2="%d" y2="%d"/>`, y-22, g.Width, y-22)
+	}
+
 	statusSize, idSize, idY, statusY := 10, 13, 37, 17
 	if g.Dense {
 		statusSize, idSize, idY, statusY = 9, 11, 28, 14
@@ -303,15 +329,15 @@ func (g graphLayout) SVG() template.HTML {
 		if e.Foreign {
 			continue
 		}
-		x1, y1 := e.From.X+g.nw, e.From.Y+g.nh/2
-		x2, y2 := e.To.X, e.To.Y+g.nh/2
-		dx := (x2 - x1) / 2
+		x1, y1 := e.From.X+g.nw/2, e.From.Y+g.nh
+		x2, y2 := e.To.X+g.nw/2, e.To.Y
+		dy := (y2 - y1) / 2
 		class := "edge"
 		if e.From.Dim || e.To.Dim {
 			class = "edge dim"
 		}
 		fmt.Fprintf(&b, `<path class="%s" d="M %d %d C %d %d, %d %d, %d %d"/>`,
-			class, x1, y1, x1+dx, y1, x2-dx, y2, x2, y2)
+			class, x1, y1, x1, y1+dy, x2, y2-dy, x2, y2)
 	}
 	for _, n := range g.Nodes {
 		class := "node"
