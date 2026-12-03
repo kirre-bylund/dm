@@ -93,7 +93,8 @@ func (s *server) session(ctx context.Context) Session {
 }
 
 // roots is the scan's roots. Nil means no host named any, so the scan reads this
-// process's working directory, which is the standalone case.
+// process's working directory: `dm web` with no pane cwd, and a test with no
+// session.
 func (s *server) roots(ctx context.Context) []string {
 	if s.cfg.Session == nil {
 		return nil
