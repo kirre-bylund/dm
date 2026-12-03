@@ -91,12 +91,13 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
    wide window draws a bigger graph instead of a small one in a wide margin. */
 .graph { overflow-x: auto; margin-top: 18px; }
 .graph svg { display: block; width: 100%; height: auto; min-width: 480px; }
-.graph .node rect { fill: var(--panel); stroke-width: 1.5; }
+.graph .node rect.box { fill: var(--panel); stroke-width: 1.5; }
 .graph .node.dim rect { opacity: .45; }
 .graph .node.dim text { opacity: .6; }
 .graph .edge { fill: none; stroke: #4c4c4c; stroke-width: 1.5; }
 .graph .edge.dim { stroke: #333; }
-.graph a:hover rect { stroke-width: 2.5; }
+.graph a:hover rect.box { stroke-width: 2.5; }
+.graph-note { color: var(--dim); font-size: 12px; margin-top: 6px; }
 #stale-note { display: none; margin: 0 0 12px; color: #f0c674; }
 body.stale #stale-note { display: block; }
 body.stale #live { opacity: .7; }
@@ -187,6 +188,7 @@ footer { margin-top: 44px; color: var(--dim); border-top: 1px solid var(--rule);
 {{- if eq .View "graph"}}
 {{- if .Snapshot.Units}}
 <div class="graph">{{.Graph}}</div>
+<p class="graph-note">{{.Note}}</p>
 {{- else}}
 <p class="empty">This plan lists no unit.</p>
 {{- end}}

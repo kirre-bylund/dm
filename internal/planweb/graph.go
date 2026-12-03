@@ -4,6 +4,12 @@ package planweb
 // stand between it and the start, with an edge per dependency. It says what the
 // table cannot, which is the shape of the work, and it stays inside the server:
 // the layout is arithmetic here and the page draws the SVG it is given.
+//
+// Two sizes, because one size does not fit. A small plan is drawn roomy and
+// scaled up to the page. A large one is drawn dense and kept at its own size, so
+// a reader scrolls a readable wall rather than squinting at a stamp: a 60 unit,
+// 12 wave plan is 3390 units wide, and fitting that to a window turns 13px text
+// into 5px.
 
 import (
 	"fmt"
@@ -16,14 +22,26 @@ import (
 	"dm/internal/planview"
 )
 
-// The box the graph is drawn in, in SVG units. The page scales it, so these are
-// proportions rather than pixels.
 const (
-	nodeW    = 208
-	nodeH    = 62
-	colGap   = 78
-	rowGap   = 16
-	graphPad = 18
+	// roomy is a plan with few enough units that every id and lane is worth its
+	// space.
+	roomyNodeW = 208
+	roomyNodeH = 62
+	roomyCol   = 78
+	roomyRow   = 16
+	roomyPad   = 18
+
+	// dense is the same drawing with the detail a large plan can afford: an id,
+	// a status bar and a border, and no lane.
+	denseNodeW = 158
+	denseNodeH = 40
+	denseCol   = 46
+	denseRow   = 12
+	densePad   = 14
+
+	// denseAbove is how many units make a plan dense. Below it the ids and lanes
+	// are worth the space; above it the shape is what a reader sees first.
+	denseAbove = 30
 )
 
 // graphNode is one unit's box, placed.
@@ -46,26 +64,40 @@ type graphEdge struct {
 	Foreign  bool
 }
 
-// graphLayout is the drawn plan: the nodes, the edges, and the canvas they need.
+// graphLayout is the drawn plan: the nodes, the edges, the canvas they need, and
+// the measures the drawing was made with.
 type graphLayout struct {
 	Nodes  []graphNode
 	Edges  []graphEdge
 	Width  int
 	Height int
+	// Dense is true for a plan drawn at its own size. The page then scrolls it
+	// rather than scaling it down to the window.
+	Dense bool
+	// Note is the shape in words: units, deps and waves.
+	Note string
 	// Foreign names the deps that point into another plan, which this graph
 	// cannot draw: the left edge of the canvas is not where they are.
 	Foreign []string
+
+	nw, nh, cg int
 }
 
 // graphOf lays one snapshot out. Deps decide the columns, declaration order
 // decides the rows inside a column, and one barycentre pass moves a row towards
 // the units it waits on so the edges stay short.
 func graphOf(snap plan.Snapshot, key routeKey) graphLayout {
+	layout := graphLayout{nw: roomyNodeW, nh: roomyNodeH, cg: roomyCol, Foreign: nil}
+	rowGap, pad := roomyRow, roomyPad
+	if len(snap.Units) > denseAbove {
+		layout.Dense = true
+		layout.nw, layout.nh, layout.cg = denseNodeW, denseNodeH, denseCol
+		rowGap, pad = denseRow, densePad
+	}
+
 	byID := map[string]plan.UnitRow{}
-	order := map[string]int{}
-	for i, u := range snap.Units {
+	for _, u := range snap.Units {
 		byID[u.ID] = u
-		order[u.ID] = i
 	}
 
 	// Depth is the longest chain of local deps behind a unit. A plan refuses a
@@ -110,8 +142,13 @@ func graphOf(snap plan.Snapshot, key routeKey) graphLayout {
 		}
 	}
 
-	// One barycentre pass: a unit in a column sits near the average row of the
-	// units it waits on, and a unit with no local dep keeps its declaration order.
+	// Rows inside a column: the work that wants a person first, then the order
+	// the units wait on each other, so a blocked unit sits at the top of its
+	// column without breaking the columns the deps decide.
+	band := map[string]int{}
+	for _, u := range snap.Units {
+		band[u.ID] = rankOf(u.Status)
+	}
 	row := map[string]float64{}
 	for d := 0; d <= maxDepth; d++ {
 		ids := columns[d]
@@ -133,44 +170,54 @@ func graphOf(snap plan.Snapshot, key routeKey) graphLayout {
 					rows[i] = sum / float64(n)
 				}
 			}
-			// Stable, so two units on one barycentre keep the order the plan
-			// declares them in.
-			sort.SliceStable(ids, func(a, b int) bool { return rows[a] < rows[b] })
 		}
+		// Stable, so two units on one key keep the order the plan declares.
+		sort.SliceStable(ids, func(a, b int) bool {
+			if band[ids[a]] != band[ids[b]] {
+				return band[ids[a]] < band[ids[b]]
+			}
+			return rows[a] < rows[b]
+		})
 		for i, id := range ids {
 			row[id] = float64(i)
 		}
 	}
 
-	layout := graphLayout{}
-	x := graphPad
+	x := pad
 	height := 0
 	for d := 0; d <= maxDepth; d++ {
 		for i, id := range columns[d] {
 			u := byID[id]
-			y := graphPad + i*(nodeH+rowGap)
-			if y+nodeH+graphPad > height {
-				height = y + nodeH + graphPad
+			y := pad + i*(layout.nh+rowGap)
+			if y+layout.nh+pad > height {
+				height = y + layout.nh + pad
 			}
-			layout.Nodes = append(layout.Nodes, graphNode{
+			label := u.ID
+			if layout.Dense {
+				label = plan.Truncate(u.ID, (layout.nw-16)/7)
+			}
+			node := graphNode{
 				ID:     u.ID,
-				Label:  plan.Truncate(u.ID, (nodeW-20)/7),
+				Label:  label,
 				Status: u.Status,
 				Colour: planview.StatusColour(u.Status),
-				Lane:   laneOf(u),
 				Goal:   strings.Join(strings.Fields(u.Goal), " "),
 				X:      x,
 				Y:      y,
 				Href:   key.String() + "/" + u.ID + "/",
 				Dim:    u.Status == "done" || u.Status == "canceled",
-			})
+			}
+			if !layout.Dense {
+				node.Lane = laneOf(u)
+			}
+			layout.Nodes = append(layout.Nodes, node)
 		}
-		x += nodeW + colGap
+		x += layout.nw + layout.cg
 	}
-	layout.Width = x - colGap + graphPad
+	layout.Width = x - layout.cg + pad
 	layout.Height = height
-	if layout.Height < graphPad*2+nodeH {
-		layout.Height = graphPad*2 + nodeH
+	if layout.Height < pad*2+layout.nh {
+		layout.Height = pad*2 + layout.nh
 	}
 
 	placed := map[string]graphNode{}
@@ -178,6 +225,7 @@ func graphOf(snap plan.Snapshot, key routeKey) graphLayout {
 		placed[n.ID] = n
 	}
 	seen := map[string]bool{}
+	local := 0
 	for _, u := range snap.Units {
 		for _, dep := range u.Inputs {
 			to, ok := placed[u.ID]
@@ -186,19 +234,42 @@ func graphOf(snap plan.Snapshot, key routeKey) graphLayout {
 			}
 			from, ok := placed[dep]
 			if !ok {
-				key := dep
-				if !seen[key] {
-					seen[key] = true
+				if !seen[dep] {
+					seen[dep] = true
 					layout.Foreign = append(layout.Foreign, dep)
 				}
 				layout.Edges = append(layout.Edges, graphEdge{To: to, Foreign: true})
 				continue
 			}
+			local++
 			layout.Edges = append(layout.Edges, graphEdge{From: from, To: to})
 		}
 	}
 	sort.Strings(layout.Foreign)
+
+	layout.Note = fmt.Sprintf("%s · %s · %s",
+		plural(len(snap.Units), "1 unit", fmt.Sprintf("%d units", len(snap.Units))),
+		plural(local, "1 dep", fmt.Sprintf("%d deps", local)),
+		plural(maxDepth+1, "1 wave", fmt.Sprintf("%d waves", maxDepth+1)))
 	return layout
+}
+
+// rankOf is the order a column stacks in: the work that wants a person first.
+func rankOf(status string) int {
+	switch status {
+	case "blocked":
+		return 0
+	case "failed":
+		return 1
+	case "working":
+		return 2
+	case "ready", "waiting", "unproven", "rejected", "planned":
+		return 3
+	case "done":
+		return 4
+	default:
+		return 5
+	}
 }
 
 // laneOf is the unit's lane as one short string: the minion, and the pane it is
@@ -215,18 +286,25 @@ func laneOf(u plan.UnitRow) string {
 // function's own output.
 func (g graphLayout) SVG() template.HTML {
 	var b strings.Builder
-	// No width or height attribute: the stylesheet gives the drawing the page's
-	// width and lets the viewBox keep the aspect, so a wide window draws a bigger
-	// graph rather than a small one in a wide margin.
-	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" preserveAspectRatio="xMinYMin meet" role="img" aria-label="plan graph">`,
-		g.Width, g.Height)
+	// A dense drawing keeps its own width and scrolls, so the text stays the
+	// size it was drawn; a roomy one fills the page.
+	style := ""
+	if g.Dense {
+		style = fmt.Sprintf(` style="width:%dpx;max-width:none"`, g.Width)
+	}
+	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %d" preserveAspectRatio="xMinYMin meet" role="img" aria-label="plan graph"%s>`,
+		g.Width, g.Height, style)
 	fmt.Fprintf(&b, `<g font-family="ui-monospace, monospace">`)
+	statusSize, idSize, idY, statusY := 10, 13, 37, 17
+	if g.Dense {
+		statusSize, idSize, idY, statusY = 9, 11, 28, 14
+	}
 	for _, e := range g.Edges {
 		if e.Foreign {
 			continue
 		}
-		x1, y1 := e.From.X+nodeW, e.From.Y+nodeH/2
-		x2, y2 := e.To.X, e.To.Y+nodeH/2
+		x1, y1 := e.From.X+g.nw, e.From.Y+g.nh/2
+		x2, y2 := e.To.X, e.To.Y+g.nh/2
 		dx := (x2 - x1) / 2
 		class := "edge"
 		if e.From.Dim || e.To.Dim {
@@ -242,19 +320,21 @@ func (g graphLayout) SVG() template.HTML {
 		}
 		fmt.Fprintf(&b, `<a href="%s" class="%s">`, html.EscapeString(n.Href), class)
 		fmt.Fprintf(&b, `<title>%s: %s</title>`, html.EscapeString(n.ID), html.EscapeString(n.Goal))
-		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="%d" rx="2" stroke="%s"/>`,
-			n.X, n.Y, nodeW, nodeH, n.Colour)
-		// Every run carries its own fill and size, so the drawing is readable
-		// even where the stylesheet has not loaded, and the stylesheet only dims.
-		fmt.Fprintf(&b, `<text x="%d" y="%d" fill="%s" font-size="10" letter-spacing="1">%s</text>`,
-			n.X+11, n.Y+17, n.Colour, html.EscapeString(strings.ToUpper(n.Status)))
-		fmt.Fprintf(&b, `<text x="%d" y="%d" fill="#e6e6e6" font-size="13" font-weight="700">%s</text>`,
-			n.X+11, n.Y+37, html.EscapeString(n.Label))
+		fmt.Fprintf(&b, `<rect class="box" x="%d" y="%d" width="%d" height="%d" rx="2" stroke="%s"/>`,
+			n.X, n.Y, g.nw, g.nh, n.Colour)
+		// The bar is the status at a glance: it survives the scale where the word
+		// does not, and it is the whole colour story in a dense drawing.
+		fmt.Fprintf(&b, `<rect x="%d" y="%d" width="3" height="%d" fill="%s" stroke="none"/>`,
+			n.X, n.Y, g.nh, n.Colour)
+		fmt.Fprintf(&b, `<text x="%d" y="%d" fill="%s" font-size="%d" letter-spacing="1">%s</text>`,
+			n.X+9, n.Y+statusY, n.Colour, statusSize, html.EscapeString(strings.ToUpper(n.Status)))
+		fmt.Fprintf(&b, `<text x="%d" y="%d" fill="#e6e6e6" font-size="%d" font-weight="700">%s</text>`,
+			n.X+9, n.Y+idY, idSize, html.EscapeString(n.Label))
 		if n.Lane != "" {
 			// The lane gets its own line: an id and a lane on one line collide at
 			// exactly the length where both matter.
 			fmt.Fprintf(&b, `<text x="%d" y="%d" fill="#9a9a9a" font-size="11">%s</text>`,
-				n.X+11, n.Y+52, html.EscapeString(n.Lane))
+				n.X+9, n.Y+52, html.EscapeString(n.Lane))
 		}
 		fmt.Fprintf(&b, `</a>`)
 	}

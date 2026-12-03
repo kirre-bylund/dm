@@ -80,6 +80,8 @@ type encounterData struct {
 	// terminal draws. A page is one or the other, linked from the header.
 	View  string
 	Graph template.HTML
+	// Note is the drawing's shape in words: units, deps and waves.
+	Note string
 	// Foreign names the deps that point into another plan, which the graph
 	// cannot draw and the page names instead.
 	Foreign []string
@@ -209,6 +211,7 @@ func (s *server) encounterPage(w http.ResponseWriter, r *http.Request) {
 	if view == "graph" {
 		layout := graphOf(snap, d.key)
 		data.Graph = layout.SVG()
+		data.Note = layout.Note
 		data.Foreign = layout.Foreign
 	}
 	for _, band := range planview.SectionsOf(snap) {

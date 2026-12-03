@@ -132,6 +132,17 @@ dependency. It is what `dm plan view` shows as indented rows, drawn as a shape,
 and it polls, so a unit changes colour as it moves. A dep that points into
 another plan has no node to point at, so the graph names it below the drawing.
 
+The drawing comes in two sizes, and the size follows the plan. Up to thirty
+units it draws roomy, with the lane in each box, and scales up to the page. Past
+that it draws dense, without the lane, and keeps its own size: the page scrolls.
+That is the difference between reading a graph and looking at a stamp, because a
+sixty unit plan across twelve waves is 2,430 units wide, and fitting it to a
+window would take the text down to five pixels.
+
+Inside a column the work that wants a person sits first: blocked, then failed,
+then working, then ready, then settled. A caption under the drawing says how many
+units, deps and waves it holds.
+
 One writer per encounter: a round holds the state in memory, so `next`, `up`,
 `land`, `down`, `set`, `link`, `attach` and `clear` take the encounter's lock
 first. A second run refuses at once and names the run that holds it. Reading
