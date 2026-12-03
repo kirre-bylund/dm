@@ -48,12 +48,27 @@ type Config struct {
 	// SessionURL is the page a reader came from, which the plan pages link
 	// back to. Empty serves the plan on its own, with no session page.
 	SessionURL string
+	// ReadOnly refuses the round. The viewer then shows no control rather than
+	// a button that answers 403.
+	ReadOnly bool
+	// Step runs one round of the encounter at planPath and returns what it did,
+	// as the JSON the page paints. It blocks for the round, which settles lanes
+	// and runs their accept commands, so the viewer runs it as its own job and
+	// answers the page at once. Nil means the host cannot act, and the page
+	// shows no control either.
+	Step func(ctx context.Context, planPath, statePath string) (any, error)
 }
+
+// StepRefused is a round the host declined before doing any work: a held lock, a
+// plan it will not dispatch. The message is the line the page paints.
+type StepRefused struct{ Reason string }
+
+func (e *StepRefused) Error() string { return e.Reason }
 
 // Register mounts every plan route on mux. The patterns are absolute, so one
 // call serves them on the session page's mux or on a listener of its own.
 func Register(mux *http.ServeMux, cfg Config) {
-	s := &server{cfg: cfg, cache: cfg.Cache}
+	s := &server{cfg: cfg, cache: cfg.Cache, rounds: map[string]*round{}}
 	if s.cache == nil {
 		s.cache = &plan.FleetCache{}
 	}
@@ -63,6 +78,8 @@ func Register(mux *http.ServeMux, cfg Config) {
 	mux.HandleFunc("GET /plan/{project}/{encounter}/{unit}/{$}", s.unitPage)
 	mux.HandleFunc("GET /api/plan", s.fleetJSON)
 	mux.HandleFunc("GET /api/plan/{project}/{encounter}/{$}", s.encounterJSON)
+	mux.HandleFunc("POST /plan/{project}/{encounter}/step", s.startStep)
+	mux.HandleFunc("GET /plan/{project}/{encounter}/step", s.stepState)
 }
 
 // modelTTL is how long one scan answers every client. The page polls at 2 s, so
@@ -70,8 +87,8 @@ func Register(mux *http.ServeMux, cfg Config) {
 // of running the scan each: the scan is the expensive part, not the reply.
 const modelTTL = 2 * time.Second
 
-// server is the viewer's state: the configuration, the worktrunk cache and the
-// last scan.
+// server is the viewer's state: the configuration, the worktrunk cache, the last
+// scan, and the one round each encounter may be running.
 type server struct {
 	cfg   Config
 	cache *plan.FleetCache
@@ -79,6 +96,19 @@ type server struct {
 	mu      sync.Mutex
 	scanned time.Time
 	last    plan.FleetModel
+	rounds  map[string]*round
+}
+
+// round is one encounter's round in flight or the last one that finished. A
+// round is a settle pass plus the dispatches it earns, and a settle pass runs
+// the unit's accept command, so a round can take minutes: the page starts it,
+// then asks about it rather than holding a request open.
+type round struct {
+	running bool
+	started time.Time
+	ended   time.Time
+	digest  any
+	err     string
 }
 
 // session is the host's answer, read once per window. A host that answers an

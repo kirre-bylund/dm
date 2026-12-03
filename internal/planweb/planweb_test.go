@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"dm/internal/plan"
 )
@@ -326,5 +327,106 @@ func TestNoRootsShowsNothing(t *testing.T) {
 	}
 	if !strings.Contains(body, "No plan under any root") {
 		t.Fatalf("an empty root list did not say so:\n%s", body)
+	}
+}
+
+// steppable is a server whose round blocks on a channel, so a test can look at
+// the job while it is running.
+func steppable(t *testing.T, f fixture, readOnly bool) (http.Handler, chan struct{}) {
+	t.Helper()
+	release := make(chan struct{})
+	mux := http.NewServeMux()
+	Register(mux, Config{
+		Session:  func(context.Context) Session { return Session{Roots: f.roots} },
+		ReadOnly: readOnly,
+		Run: func(context.Context, string, ...string) ([]byte, error) {
+			return nil, os.ErrNotExist
+		},
+		Step: func(ctx context.Context, planPath, statePath string) (any, error) {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			return map[string]any{"dispatched": []string{"ship-the-page"}}, nil
+		},
+	})
+	return mux, release
+}
+
+func post(t *testing.T, h http.Handler, path string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec.Code, rec.Body.String()
+}
+
+// TestRoundIsAJob proves a round is started and then asked about, not held open:
+// a settle pass runs the unit's accept command, which is minutes.
+func TestRoundIsAJob(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	h, release := steppable(t, f, false)
+	const route = "/plan/alpha/alpha-run/step"
+
+	if code, body := post(t, h, route); code != http.StatusOK {
+		t.Fatalf("start answered %d: %s", code, body)
+	}
+	code, body := get(t, h, route)
+	if code != http.StatusOK || !strings.Contains(body, `"running":true`) {
+		t.Fatalf("the round is not reported running: %d %s", code, body)
+	}
+	if code, body := post(t, h, route); code != http.StatusConflict {
+		t.Fatalf("a second round was accepted: %d %s", code, body)
+	}
+	close(release)
+
+	// The job finishes on its own goroutine, so the test waits for the answer
+	// rather than assuming a turn of the scheduler.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		_, body = get(t, h, route)
+		if strings.Contains(body, `"running":false`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the round never finished: %s", body)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(body, "ship-the-page") {
+		t.Fatalf("the finished round lost its digest: %s", body)
+	}
+}
+
+// TestReadOnlyViewerCannotAct proves a read-only listener draws no control and
+// refuses the route, rather than showing a button that answers 403.
+func TestReadOnlyViewerCannotAct(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	h, _ := steppable(t, f, true)
+
+	if code, _ := post(t, h, "/plan/alpha/alpha-run/step"); code != http.StatusForbidden {
+		t.Fatalf("a read-only listener ran a round: %d", code)
+	}
+	_, body := get(t, h, "/plan/alpha/alpha-run/")
+	if strings.Contains(body, `id="step"`) {
+		t.Fatal("a read-only page drew the round control")
+	}
+}
+
+// TestWritableViewerDrawsTheControl proves the encounter page is where a round
+// can be started, and that the fleet page offers none.
+func TestWritableViewerDrawsTheControl(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	h, _ := steppable(t, f, false)
+
+	if _, body := get(t, h, "/plan/alpha/alpha-run/"); !strings.Contains(body, `id="step"`) {
+		t.Fatal("the encounter page drew no round control")
+	}
+	if _, body := get(t, h, "/plan/"); strings.Contains(body, `id="step"`) {
+		t.Fatal("the fleet page offered a round: a round is one encounter's")
 	}
 }

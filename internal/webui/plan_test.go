@@ -107,3 +107,24 @@ func TestPlanViewerWithoutTheSessionShowsNoPlan(t *testing.T) {
 func noTools(context.Context, string, ...string) ([]byte, error) {
 	return nil, os.ErrNotExist
 }
+
+// TestReadOnlyRefusesTheRound proves dm web --read-only covers the plan routes
+// too: the page cannot dispatch a lane on a listener that takes no input.
+func TestReadOnlyRefusesTheRound(t *testing.T) {
+	rootDir := root(t, "main")
+	srv := httptest.NewServer(handler(Config{Session: "main", Root: rootDir, Token: "tok", ReadOnly: true, PlanRun: noTools}))
+	defer srv.Close()
+
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/plan/lane/lane-page/step?t=tok", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("a read-only listener answered %d, want 403", res.StatusCode)
+	}
+}
