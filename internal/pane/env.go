@@ -89,6 +89,10 @@ var paneEnvKeep = map[string]struct{}{
 	"WAYLAND_DISPLAY": {},
 	// The X display; with XAUTHORITY, an X client started from a pane.
 	"DISPLAY": {},
+	// The KDE session version. xdg-open picks kde-open by it; without it
+	// xdg-open falls back to kfmclient, which KDE 6 no longer ships, and the
+	// URL opens nothing at all while the command still exits 0.
+	"KDE_SESSION_VERSION": {},
 	// The agent socket path; ssh-agent forwarding.
 	"SSH_AUTH_SOCK": {},
 	// The X cookie path; the other half of the DISPLAY exemption.

@@ -35,6 +35,7 @@ func TestEnvMatrix(t *testing.T) {
 		{"XDG_RUNTIME_DIR", "/run/user/1000", true},
 		{"WAYLAND_DISPLAY", "wayland-1", true},
 		{"DISPLAY", ":0", true},
+		{"KDE_SESSION_VERSION", "6", true},
 		// A dm command run inside the shell needs the state root, which
 		// DM_SESSION does not carry.
 		{"DM_STATE", "/tmp/state", true},
