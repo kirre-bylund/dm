@@ -373,11 +373,12 @@ func dispatchUnit(ctx context.Context, h fleet.Client, job unitJob) error {
 	// instead of a lane that looks busy and never was. A retry keeps the
 	// existing status and its history: only the first dispatch changes it.
 	if st.UnitStatus(u.ID) != "working" {
-		// Record where the lane stood before the brief goes out. The worktree
-		// guard counts this unit's changes from there, so a lane that commits
-		// its own work is still checked. The first head is kept: work a lane did
-		// between two dispatches is still the unit's work.
-		st.RecordLaneHead(u.ID, plan.LaneHead(p, m))
+		// Record where the unit's worktree stood before the brief goes out.
+		// A writer's tree is its lane; a reviewer's is the fixer's, which the
+		// guard counts so a commit made during the review is caught. The first
+		// head is kept: work a lane did between two dispatches is still the
+		// unit's work.
+		st.RecordLaneHead(u.ID, plan.GuardHead(p, m))
 		if err := st.SetUnit(u.ID, "working", "brief "+brief); err != nil {
 			return err
 		}
