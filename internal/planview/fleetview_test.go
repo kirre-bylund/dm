@@ -894,3 +894,36 @@ func TestFleetViewPassesTheRunningFilterToTheModel(t *testing.T) {
 		t.Fatalf("without the filter the plan loads: %+v", all.model.Encounters)
 	}
 }
+
+// A rejected unit ran its gate and the gate said no, so it is over: the fleet
+// must not offer it as work waiting to be dispatched. A status nobody has named
+// is still unknown, and unknown work is ready.
+func TestRejectedIsNotReady(t *testing.T) {
+	now := time.Now()
+	model := plan.FleetModel{
+		Encounters: []plan.FleetEncounter{{Name: "alpha", Path: "/tmp/alpha/plan.yaml", LastTouch: now}},
+		Rows: []plan.FleetRow{
+			{Encounter: "alpha", ID: "gate-1", Status: "rejected", UnitTouch: now},
+			{Encounter: "alpha", ID: "queued-1", Status: "some-status-nobody-named", UnitTouch: now},
+		},
+	}
+	ready := map[string]bool{}
+	settled := map[string]bool{}
+	for _, it := range fleetItems(model, map[string]bool{}) {
+		switch fleetSectionOf(it.status) {
+		case fleetSectionReady:
+			ready[it.label] = true
+		case fleetSectionSettled:
+			settled[it.label] = true
+		}
+	}
+	if ready["gate-1"] {
+		t.Fatalf("a rejected unit is not ready work: %v", ready)
+	}
+	if !settled["alpha"] {
+		t.Fatalf("the rejected unit must fold into SETTLED: %v", settled)
+	}
+	if !ready["queued-1"] {
+		t.Fatalf("an unknown status must still be ready: %v", ready)
+	}
+}

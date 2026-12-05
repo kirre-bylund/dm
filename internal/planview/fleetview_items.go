@@ -73,7 +73,9 @@ func fleetSectionOf(status string) int {
 		return fleetSectionBlocked
 	case "failed":
 		return fleetSectionFailed
-	case "done", "canceled":
+	// rejected is terminal: the unit ran its gate, the gate said no, and there is
+	// nothing left for the operator to run, so it reads as settled.
+	case "done", "canceled", "rejected":
 		return fleetSectionSettled
 	default:
 		return fleetSectionReady
