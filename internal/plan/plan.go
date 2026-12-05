@@ -159,13 +159,19 @@ func (d Dep) String() string {
 
 // Loop is a review and fix cycle between two minions. The scheduler expands it
 // into units; validation only checks that it could be expanded.
+//
+// A loop declares one of the two ways a unit is proved: `pass`, the report line
+// its reviewer writes, or `accept`, the command the sweep runs in the
+// reviewer's worktree. A review proved by `accept` carries no verdict, so it
+// settles on a command the way any other unit does.
 type Loop struct {
 	ID         string   `yaml:"id"`
 	Reviewer   string   `yaml:"reviewer"`
 	Fixer      string   `yaml:"fixer"`
 	Rounds     int      `yaml:"rounds"`
 	Focus      string   `yaml:"focus"`
-	Pass       string   `yaml:"pass"`
+	Pass       string   `yaml:"pass"`   // the report line that proves each review
+	Accept     string   `yaml:"accept"` // the command that proves each review, instead of Pass
 	Paths      []string `yaml:"paths"`
 	Deps       []string `yaml:"deps"` // unit ids the first review waits on
 	ReviewGoal string   `yaml:"review_goal"`

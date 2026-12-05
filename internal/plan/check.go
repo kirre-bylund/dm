@@ -38,8 +38,14 @@ const (
 	ELoopRole         Code = "E_LOOP_ROLE"
 	ELoopRounds       Code = "E_LOOP_ROUNDS"
 	ELoopPass         Code = "E_LOOP_PASS"
+	ELoopPassAccept   Code = "E_LOOP_PASS_ACCEPT"
+	ELoopAcceptTree   Code = "E_LOOP_ACCEPT_TREE"
 	ELoopFocus        Code = "E_LOOP_FOCUS"
 	EOfNotWriter      Code = "E_OF_NOT_WRITER"
+
+	// An A_ code is advice. The plan runs, so no loader refuses on one; a
+	// command prints it where the operator already reads the round.
+	ALoopNoAccept Code = "A_LOOP_NO_ACCEPT"
 )
 
 type Finding struct {
@@ -80,7 +86,7 @@ func Validate(p Plan) []Finding {
 	for i, u := range p.Units {
 		f = append(f, checkUnit(u, fmt.Sprintf("units[%d]", i), mi, ui)...)
 	}
-	f = append(f, checkLoops(p.Loops, mi.roleOf, ui.ids)...)
+	f = append(f, checkLoops(p.Loops, mi, ui.ids)...)
 	f = append(f, duplicatePanes(p.Minions)...)
 	f = append(f, duplicateAgentNames(p.Minions)...)
 	return append(f, cycles(p.Units, ui.first)...)

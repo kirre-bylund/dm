@@ -79,7 +79,8 @@ type Digest struct {
 // PlanFixes names the plan edit a blocked or unproven unit is waiting on, so
 // the parent asks for a plan change instead of narrating a stalled watch. A
 // loop fix settles unproven on purpose: the review after it is the judge, so it
-// never gets a hint.
+// never gets a hint. A loop whose review settled on a report line gets one:
+// its fixes cannot land until the loop declares an accept.
 func PlanFixes(p plan.Plan, st *plan.State, d Digest) []string {
 	var out []string
 	for _, id := range d.Unproven {
@@ -95,6 +96,9 @@ func PlanFixes(p plan.Plan, st *plan.State, d Digest) []string {
 		if strings.Contains(st.Units[id].Note, "changed files outside your paths") {
 			out = append(out, id+": widen the unit's paths in the plan to cover the files it touched")
 		}
+	}
+	for _, f := range plan.LoopAdvisories(p, st) {
+		out = append(out, f.Path+": "+f.Message)
 	}
 	return out
 }

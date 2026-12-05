@@ -337,6 +337,22 @@ func TestLoopFindingsAreAtTheLoop(t *testing.T) {
 	}
 }
 
+// A loop proves each review with one thing: the pass line its reviewer writes,
+// or the accept command the sweep runs. An accept alone is enough, and both is
+// a contradiction, because one of the two would then be a lie.
+func TestLoopProvesItsReviewsOnce(t *testing.T) {
+	withAccept := strings.Replace(aLoop, "pass: all tests pass, ", "accept: go test ./lib/..., ", 1)
+	if f := Validate(withLoop(t, withAccept)); len(f) != 0 {
+		t.Fatalf("an accept alone proves the review, got %v", f)
+	}
+	both := strings.Replace(aLoop, ", paths: [lib/**]", ", accept: go test ./lib/..., paths: [lib/**]", 1)
+	wantCodes(t, Validate(withLoop(t, both)), ELoopPassAccept)
+	// The accept runs where the reviewer reads, so the reviewer must read the
+	// fixer's worktree.
+	pairedElsewhere := strings.Replace(withAccept, "reviewer: r1, fixer: w1", "reviewer: r2, fixer: w1", 1)
+	wantCodes(t, Validate(withLoop(t, pairedElsewhere)), ELoopAcceptTree)
+}
+
 func TestLoopReviewGoalIsOptional(t *testing.T) {
 	p := withLoop(t, strings.Replace(aLoop, "pass: all tests pass",
 		"pass: all tests pass, review_goal: find one real bug, fix_goal: fix it", 1))
