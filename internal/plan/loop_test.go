@@ -50,7 +50,7 @@ func giveAccept(p Plan, id string) {
 // A fix lands only on a command. A review promotes the fix it judged only when
 // that review settled by running its own accept: a verdict line is a sentence,
 // a FAIL proves nothing, and a fix that is already done is left alone.
-func TestPromoteLoopFix(t *testing.T) {
+func TestPromoteLoopFixNeedsAnAccept(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		review   string
