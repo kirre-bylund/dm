@@ -125,27 +125,39 @@ func pairOf(mi minionIndex, id string) (string, bool) {
 // a loop proved by its pass line promotes nothing: the review is done, the fix
 // before it stays unproven, and land has no branch to merge.
 //
+// The condition is the lost fix, not the loop's accept. A review that already
+// settled never promotes again, so adding accept repairs later rounds only and
+// leaves the fix it stranded exactly where it was. The advice outlives the edit
+// and names the stranded fix by id.
+//
 // It is advice, not a finding. The plan runs, and a loop written before accept
 // existed still validates. No loader refuses on an A_ code.
 func LoopAdvisories(p Plan, st *State) []Finding {
 	var f []Finding
 	for i, l := range p.Loops {
-		if strings.TrimSpace(l.Accept) != "" || !lostFix(p, st, l) {
+		fixID, lost := lostFix(p, st, l)
+		if !lost {
 			continue
 		}
+		var msg string
+		if strings.TrimSpace(l.Accept) == "" {
+			msg = fmt.Sprintf("loop %q declares no accept, so the review that judged its fix settled on a report line and the fix cannot land: add accept: <command> to the loop; fix %s is already stranded, so verify it and set it done by hand", l.ID, fixID)
+		} else {
+			msg = fmt.Sprintf("loop %q still has an unproven fix: %s cannot land, because accept covers later rounds only and a review that already settled never promotes again; verify the fix and set %s done by hand", l.ID, fixID, fixID)
+		}
 		f = append(f, Finding{
-			ALoopNoAccept, fmt.Sprintf("loops[%d].accept", i),
-			fmt.Sprintf("loop %q declares no accept, so the review that judged its fix settled on a report line and the fix cannot land: add accept: <command> to the loop", l.ID),
+			ALoopNoAccept, fmt.Sprintf("loops[%d].accept", i), msg,
 		})
 	}
 	return f
 }
 
-// lostFix reports whether this loop has already proved a review that should
-// have promoted a fix and left the fix unproven instead.
-func lostFix(p Plan, st *State, l Loop) bool {
+// lostFix returns the fix this loop stranded: a done review whose fix is still
+// unproven. That condition does not depend on the loop's accept, because a
+// review that already settled never promotes again.
+func lostFix(p Plan, st *State, l Loop) (string, bool) {
 	if st == nil {
-		return false
+		return "", false
 	}
 	for _, u := range p.Units {
 		if u.Loop != l.ID || u.Kind != "review" || u.Round < 2 {
@@ -154,11 +166,12 @@ func lostFix(p Plan, st *State, l Loop) bool {
 		if st.UnitStatus(u.ID) != "done" {
 			continue
 		}
-		if st.UnitStatus(fmt.Sprintf("%s-fix-%d", l.ID, u.Round-1)) == "unproven" {
-			return true
+		fixID := fmt.Sprintf("%s-fix-%d", l.ID, u.Round-1)
+		if st.UnitStatus(fixID) == "unproven" {
+			return fixID, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // cycles reports one finding per distinct loop, in unit declaration order.
