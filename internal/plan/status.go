@@ -261,6 +261,25 @@ func buildLoopRows(planPath string, p Plan, st *State) []LoopRow {
 	return rows
 }
 
+// loopTerminal reports whether a unit's outcome for its loop is in: the round
+// has had its say, so the loop does not wait on it. A rejected review is here
+// with a failed one, because both refuse the round. unproven is not: a
+// provisional fix hands the verdict to the review after it.
+func loopTerminal(status string) bool {
+	switch status {
+	case "done", "canceled", "failed", "rejected":
+		return true
+	}
+	return false
+}
+
+// loopFailed reports whether a terminal unit refused its round. A rejected
+// review ran its gate and the gate said no, which is the same news as a failed
+// verdict, so the loop reads both as failed.
+func loopFailed(status string) bool {
+	return status == "failed" || status == "rejected"
+}
+
 // loopRound is the round the loop is on now. The first unsettled unit names
 // it. A finished loop falls back to its last live round, clamped to the cap,
 // because the final review judges the last fix without adding a round.
@@ -268,9 +287,9 @@ func loopRound(p Plan, st *State, units []string, cap int) int {
 	round := 0
 	for _, id := range units {
 		status := st.UnitStatus(id)
-		// A failed review has had its say, and an unproven fix waits for the
+		// A terminal unit has had its say, and an unproven fix waits for the
 		// next review. Both mean the loop has moved on to its round.
-		if status == "done" || status == "canceled" || status == "failed" || status == "unproven" {
+		if loopTerminal(status) || status == "unproven" {
 			continue
 		}
 		if u, ok := FindUnit(p, id); ok {
@@ -298,9 +317,9 @@ func loopRound(p Plan, st *State, units []string, cap int) int {
 }
 
 // loopState is the loop's current action, in precedence order: working,
-// final review done, final review failed, last live unit failed, ready,
-// waiting, done. A failed round that a later round superseded must not
-// dominate the summary.
+// final review done, final review failed or rejected, last live unit failed or
+// rejected, ready, waiting, done. A failed round that a later round superseded
+// must not dominate the summary.
 func loopState(planPath string, p Plan, st *State, units []string) string {
 	if len(units) == 0 {
 		return "waiting"
@@ -311,23 +330,23 @@ func loopState(planPath string, p Plan, st *State, units []string) string {
 		if status == "working" {
 			return "working"
 		}
-		switch status {
-		case "done", "canceled", "failed":
-		case "planned":
+		switch {
+		case loopTerminal(status):
+		case status == "planned":
 			if u, ok := FindUnit(p, id); ok && unitReady(planPath, p, st, u) {
 				ready = true
 			} else {
 				waiting = true
 			}
 		default:
-			// blocked, unproven and rejected are live but unsettled.
+			// blocked and unproven are live but unsettled.
 			waiting = true
 		}
 	}
 	switch finalReviewStatus(p, st, units) {
 	case "done":
 		return "done"
-	case "failed":
+	case "failed", "rejected":
 		return "failed"
 	}
 	if lastLiveFailed(st, units) {
@@ -364,7 +383,7 @@ func lastLiveFailed(st *State, units []string) bool {
 		if status == "planned" || status == "canceled" {
 			continue
 		}
-		return status == "failed"
+		return loopFailed(status)
 	}
 	return false
 }
