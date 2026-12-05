@@ -348,6 +348,101 @@ func TestCommittedThenModifiedFileIsNamedOnce(t *testing.T) {
 	}
 }
 
+// A review unit works in the fixer's worktree, so the guard counts that tree
+// from the head it stood at when the brief went out. A commit the reviewer makes
+// there after dispatch is work outside the unit's paths. It used to go unseen:
+// a minion that does not write recorded no head, changedSince saw only
+// uncommitted files, and land then merged the reviewer's commit with the fix.
+func TestReviewerCommitIsCaught(t *testing.T) {
+	repo := gitRepo(t)
+	enc := t.TempDir()
+	planPath := filepath.Join(enc, ".dungeon", "plan.yaml")
+	if err := os.MkdirAll(filepath.Dir(planPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(planPath, []byte("encounter: enc\nminions: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	p := Plan{Encounter: "enc", Repo: repo}
+	wt := WorktreePath(repo, p.Encounter, "w1")
+	if err := EnsureIntegrationWorktree(repo, "main", wt, "enc/w1"); err != nil {
+		t.Fatal(err)
+	}
+	reviewer := Minion{ID: "r1", Role: RoleReviewer, Of: "w1"}
+	u := Unit{ID: "review", Paths: []string{"src/**"}}
+
+	// The reviewer works in the fixer's tree, and dispatch records the head of
+	// that tree. LaneHead still answers none: a reviewer never looks a writer.
+	if got := MinionDir(p, reviewer); got != wt {
+		t.Fatalf("reviewer works in %q, want the fixer's worktree %q", got, wt)
+	}
+	head, err := GitRun(wt, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := GuardHead(p, reviewer); got != head {
+		t.Fatalf("GuardHead = %q, want the fixer's head %q", got, head)
+	}
+	if got := LaneHead(p, reviewer); got != "" {
+		t.Fatalf("LaneHead = %q, want none: a reviewer is not a writer", got)
+	}
+
+	st, _ := LoadState(filepath.Join(enc, ".dungeon", "state.json"))
+	st.RecordLaneHead(u.ID, GuardHead(p, reviewer))
+	if got := st.Units[u.ID].LaneHead; got != head {
+		t.Fatalf("recorded head %q, want the fixer's head %q", got, head)
+	}
+
+	// The reviewer commits in the fixer's tree during the review.
+	if err := os.WriteFile(filepath.Join(wt, "sneak.go"), []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, wt, "reviewer commits")
+	blocked, _ := BlockedByWorktree(planPath, p, &st, u, reviewer)
+	if !blocked {
+		t.Fatal("a commit in the fixer's tree during the review must block")
+	}
+	note := st.Units[u.ID].Note
+	for _, want := range []string{"changed files outside your paths", "sneak.go"} {
+		if !strings.Contains(note, want) {
+			t.Fatalf("note %q must carry %q", note, want)
+		}
+	}
+
+	// The hole this closes: a state with no recorded head, which is every unit
+	// dispatched before the guard, reads git status alone, and a commit leaves
+	// status empty. The recorded head is the whole fix.
+	legacy, _ := LoadState(filepath.Join(enc, ".dungeon", "state.json"))
+	if blocked, note := BlockedByWorktree(planPath, p, &legacy, u, reviewer); blocked {
+		t.Fatalf("a state with no recorded head blocked: %q", note)
+	}
+
+	// Uncommitted work is still caught the way it is today: git status names it
+	// with or without a recorded head.
+	if err := os.WriteFile(filepath.Join(wt, "other.go"), []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, _ := BlockedByWorktree(planPath, p, &legacy, u, reviewer); !blocked {
+		t.Fatal("an uncommitted file outside the paths must still block")
+	}
+	if note := legacy.Units[u.ID].Note; !strings.Contains(note, "other.go") {
+		t.Fatalf("note %q must name the uncommitted file", note)
+	}
+
+	// A reviewer with no worktree to read records no head, so the guard stays
+	// off for it and a scout is unchanged.
+	for _, m := range []Minion{
+		{ID: "r2", Role: RoleReviewer},
+		{ID: "s1", Role: RoleScout},
+		{ID: "r3", Role: RoleReviewer, Of: "w9"},
+	} {
+		if got := GuardHead(p, m); got != "" {
+			t.Fatalf("%s reads no worktree, so it records no head, got %q", m.ID, got)
+		}
+	}
+}
+
 // A rename is the deletion it is plus the addition it makes. Without
 // --no-renames git reports only the destination, so a file renamed out of the
 // unit's paths would leave its deletion unseen; no pattern can hide a path it

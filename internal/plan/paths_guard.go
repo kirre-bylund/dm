@@ -50,18 +50,42 @@ func ownedBy(patterns []string, file string) bool {
 }
 
 // LaneHead is the lane branch's commit when the unit is dispatched: the base
-// the worktree guard counts the unit's changes from. A minion with no lane of
-// its own has no head, and neither does a worktree that is not a git checkout,
-// so nothing is recorded and the guard stays off for that unit.
+// dungeon commits lane work against. A minion with no lane of its own has no
+// head, and neither does a worktree that is not a git checkout, so nothing is
+// recorded and the guard stays off for that unit. A reviewer never looks like a
+// writer, so it answers none here; the guard asks GuardHead instead.
 func LaneHead(p Plan, m Minion) string {
 	if !Writes(m.Role) {
 		return ""
 	}
-	head, err := GitRun(MinionDir(p, m), "rev-parse", "HEAD")
+	return worktreeHead(MinionDir(p, m))
+}
+
+// worktreeHead is the commit a worktree has checked out now, or none when git
+// cannot read one: a pane with no checkout, a worktree that has moved away.
+func worktreeHead(dir string) string {
+	head, err := GitRun(dir, "rev-parse", "HEAD")
 	if err != nil {
 		return ""
 	}
 	return head
+}
+
+// GuardHead is the commit the paths guard counts a unit's changes from when the
+// unit is dispatched. A writer counts from its own lane, which is what LaneHead
+// answers. A minion that does not write but reads another minion's worktree, a
+// review in an accept loop, counts from the head of that worktree: the reviewer
+// proves the fixer's tree and land merges it, so a commit the reviewer makes
+// there after the brief went out is the unit's work and must be counted, not
+// hidden behind an empty git status.
+//
+// A staff minion with no pair reads the base checkout, which is nobody's work,
+// so it records no head and the guard stays off for it, as it did before.
+func GuardHead(p Plan, m Minion) string {
+	if !Writes(m.Role) && m.Of == "" {
+		return ""
+	}
+	return worktreeHead(MinionDir(p, m))
 }
 
 // outsideNote is the block note for a unit whose tree holds files outside its
@@ -91,6 +115,7 @@ func commitLaneWork(dir, message string, files []string) error {
 // belongs to, the worktree the unit runs in, and the unit and minion under
 // judgement.
 type worktreeJudge struct {
+	plan     Plan
 	planPath string
 	dir      string
 	st       *State
@@ -137,8 +162,8 @@ type worktreeJudge struct {
 // BlockedByWorktree reports whether the lane's worktree holds work outside the
 // unit's declared paths, and the note that says why.
 func BlockedByWorktree(planPath string, p Plan, st *State, u Unit, m Minion) (bool, string) {
-	w := worktreeJudge{planPath: planPath, dir: MinionDir(p, m), st: st, unit: u, minion: m}
-	head := st.Units[u.ID].LaneHead
+	w := worktreeJudge{plan: p, planPath: planPath, dir: MinionDir(p, m), st: st, unit: u, minion: m}
+	head := w.head()
 	if head == "" && !gitCheckout(w.dir) {
 		return false, ""
 	}
@@ -155,6 +180,18 @@ func BlockedByWorktree(planPath string, p Plan, st *State, u Unit, m Minion) (bo
 		return true, ""
 	}
 	return w.judge(changed, uncommitted)
+}
+
+// head is the commit the guard counts this unit's changes from. The dispatch
+// records the head the unit's worktree stood at when the brief went out, so a
+// commit made after it is counted. A unit dispatched before the guard landed
+// carries none and falls back to the head its worktree has now, which is the
+// git status check it always had.
+func (w worktreeJudge) head() string {
+	if head := w.st.Units[w.unit.ID].LaneHead; head != "" {
+		return head
+	}
+	return GuardHead(w.plan, w.minion)
 }
 
 // judge splits the changed files into those outside the unit's paths, those
