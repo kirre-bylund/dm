@@ -7,8 +7,9 @@ import (
 
 // checkLoops validates each loop without expanding it: another unit owns the
 // expansion, so this only proves the loop could be expanded.
-func checkLoops(loops []Loop, roleOf map[string]string, unitIDs map[string]bool) []Finding {
+func checkLoops(loops []Loop, mi minionIndex, unitIDs map[string]bool) []Finding {
 	var f []Finding
+	roleOf := mi.roleOf
 	loopIDs := map[string]bool{}
 	for i, l := range loops {
 		at := fmt.Sprintf("loops[%d]", i)
@@ -66,8 +67,29 @@ func checkLoops(loops []Loop, roleOf map[string]string, unitIDs map[string]bool)
 				fmt.Sprintf("loop rounds is %d: give 1 to 9", l.Rounds),
 			})
 		}
-		if strings.TrimSpace(l.Pass) == "" {
-			f = append(f, Finding{ELoopPass, at + ".pass", "loop needs a pass condition"})
+		// A loop proves each review with one thing: the pass line its reviewer
+		// writes, or the accept command the sweep runs. It cannot set both, for
+		// the reason a unit cannot: two proofs let one of them lie.
+		hasAccept, hasPass := strings.TrimSpace(l.Accept) != "", strings.TrimSpace(l.Pass) != ""
+		switch {
+		case hasAccept && hasPass:
+			f = append(f, Finding{
+				ELoopPassAccept, at + ".pass",
+				fmt.Sprintf("loop %q sets both pass and accept: its reviews settle on the accept command, so drop the pass line", l.ID),
+			})
+		case !hasAccept && !hasPass:
+			f = append(f, Finding{ELoopPass, at + ".pass", "loop needs a pass condition or an accept command"})
+		}
+		// An accept runs in the tree its reviewer reads, which is the minion it
+		// is paired with. A reviewer paired with another writer would gate a
+		// tree this loop never fixes, and the gate would prove nothing.
+		if hasAccept {
+			if of, known := pairOf(mi, l.Reviewer); known && of != l.Fixer {
+				f = append(f, Finding{
+					ELoopAcceptTree, at + ".accept",
+					fmt.Sprintf("loop %q proves its reviews by command, so its reviewer must read the fixer's worktree: give %q of: %s", l.ID, l.Reviewer, l.Fixer),
+				})
+			}
 		}
 		if strings.TrimSpace(l.Focus) == "" {
 			f = append(f, Finding{ELoopFocus, at + ".focus", "loop needs a focus"})
@@ -85,6 +107,58 @@ func checkLoops(loops []Loop, roleOf map[string]string, unitIDs map[string]bool)
 		}
 	}
 	return f
+}
+
+// pairOf is the minion a staff minion reads, so a reviewer's gate can be run in
+// the tree the loop actually fixes.
+func pairOf(mi minionIndex, id string) (string, bool) {
+	for _, m := range mi.minions {
+		if m.ID == id {
+			return m.Of, true
+		}
+	}
+	return "", false
+}
+
+// LoopAdvisories reports the loops whose fixes cannot land. A review promotes
+// the fix it judged only when it settled by running its own accept command, so
+// a loop proved by its pass line promotes nothing: the review is done, the fix
+// before it stays unproven, and land has no branch to merge.
+//
+// It is advice, not a finding. The plan runs, and a loop written before accept
+// existed still validates. No loader refuses on an A_ code.
+func LoopAdvisories(p Plan, st *State) []Finding {
+	var f []Finding
+	for i, l := range p.Loops {
+		if strings.TrimSpace(l.Accept) != "" || !lostFix(p, st, l) {
+			continue
+		}
+		f = append(f, Finding{
+			ALoopNoAccept, fmt.Sprintf("loops[%d].accept", i),
+			fmt.Sprintf("loop %q declares no accept, so the review that judged its fix settled on a report line and the fix cannot land: add accept: <command> to the loop", l.ID),
+		})
+	}
+	return f
+}
+
+// lostFix reports whether this loop has already proved a review that should
+// have promoted a fix and left the fix unproven instead.
+func lostFix(p Plan, st *State, l Loop) bool {
+	if st == nil {
+		return false
+	}
+	for _, u := range p.Units {
+		if u.Loop != l.ID || u.Kind != "review" || u.Round < 2 {
+			continue
+		}
+		if st.UnitStatus(u.ID) != "done" {
+			continue
+		}
+		if st.UnitStatus(fmt.Sprintf("%s-fix-%d", l.ID, u.Round-1)) == "unproven" {
+			return true
+		}
+	}
+	return false
 }
 
 // cycles reports one finding per distinct loop, in unit declaration order.

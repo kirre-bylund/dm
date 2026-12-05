@@ -14,10 +14,14 @@ import (
 // The shape: rounds N produce N fixes and N+1 reviews. Review 1 triages, then
 // each fix is judged by the review after it, so the last fix is judged too.
 //
-// A review unit is proven by its verdict line: the pass line is done, anything
-// else is failed. A failed review advances the loop, because a failed dep
-// satisfies the next unit. A done review stops the loop: StopLoopAfter cancels
-// that round's fix and every later round.
+// A review unit is proved by one of two things, as the loop declares it. With
+// `pass` it is proved by its verdict line: the pass line is done, anything else
+// is failed. With `accept` it carries that command and no verdict, so the sweep
+// runs it and the unit settles done or rejected exactly like any other gated
+// unit. Either way a review that did not pass advances the loop, because a
+// failed dep satisfies the next unit, and so does a rejected review. A done
+// review stops the loop: StopLoopAfter cancels that round's fix and every later
+// round.
 //
 // A fix unit is provisional and carries no accept command. It settles unproven,
 // which proves only that the fixer stopped, and a provisional unproven dep
@@ -67,20 +71,26 @@ func localDeps(ids []string) []Dep {
 	return out
 }
 
-// loopReview is the unit where the reviewer judges one round.
+// loopReview is the unit where the reviewer judges one round. The loop proves
+// it by its accept command when it declares one, and by its pass line
+// otherwise: a unit carries one proof, never both.
 func loopReview(l Loop, round int) Unit {
 	goal := strings.TrimSpace(l.ReviewGoal)
 	if goal == "" {
-		goal = fmt.Sprintf("Adversarial review of round %d of loop %s. Focus: %s. You are a hostile senior reviewer whose goal is to break the change. Assume the happy path works. Hunt edge cases, race conditions, malicious inputs, leaks and silent failures. Ignore style unless it breaks correctness or security. Give every finding a concrete counter-example or a minimal repro the fixer can run. Write the pass line only when the findings list is empty: a pass with findings is a bug.", round, l.ID, strings.TrimSpace(l.Focus))
+		goal = fmt.Sprintf("Adversarial review of round %d of loop %s. Focus: %s. You are a hostile senior reviewer whose goal is to break the change. Assume the happy path works. Hunt edge cases, race conditions, malicious inputs, leaks and silent failures. Ignore style unless it breaks correctness or security. Give every finding a concrete counter-example or a minimal repro the fixer can run. %s", round, l.ID, strings.TrimSpace(l.Focus), loopProof(l))
 	}
 	u := Unit{
-		ID:      fmt.Sprintf("%s-review-%d", l.ID, round),
-		Minion:  l.Reviewer,
-		Goal:    goal,
-		Verdict: l.Pass,
-		Loop:    l.ID,
-		Round:   round,
-		Kind:    "review",
+		ID:     fmt.Sprintf("%s-review-%d", l.ID, round),
+		Minion: l.Reviewer,
+		Goal:   goal,
+		Loop:   l.ID,
+		Round:  round,
+		Kind:   "review",
+	}
+	if accept := strings.TrimSpace(l.Accept); accept != "" {
+		u.Accept = accept
+	} else {
+		u.Verdict = l.Pass
 	}
 	if round == 1 {
 		// The first review may wait on declared work, so the loop does not
@@ -90,6 +100,14 @@ func loopReview(l Loop, round int) Unit {
 		u.Deps = localDeps([]string{fmt.Sprintf("%s-fix-%d", l.ID, round-1)})
 	}
 	return u
+}
+
+// loopProof is the sentence that tells the reviewer what proves its round.
+func loopProof(l Loop) string {
+	if strings.TrimSpace(l.Accept) != "" {
+		return "This review is proved by its accept command, which the sweep runs in this worktree, so a line in the report proves nothing. Write the findings and stop."
+	}
+	return "Write the pass line only when the findings list is empty: a pass with findings is a bug."
 }
 
 // loopFix is the unit where the fixer applies one review's findings. Its goal
@@ -122,7 +140,8 @@ func loopFix(l Loop, round int) Unit {
 // A review promotes only when it settled by running its own accept command: a
 // verdict line is a sentence a lane writes, not proof that anything ran. So the
 // review must be done in the state and carry an accept. A verdict-only review
-// promotes nothing.
+// promotes nothing, which is why a loop that declares no accept hands out
+// reviews whose fixes never land. LoopAdvisories names such a loop.
 func PromoteLoopFix(p Plan, st *State, unitID string) {
 	loopID, round, kind, ok := parseLoopUnit(p, unitID)
 	if !ok || kind != "review" || round < 2 {

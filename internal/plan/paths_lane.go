@@ -50,6 +50,10 @@ func DepLabels(deps []Dep) []string {
 // DepSatisfied answers whether a dep releases its dependants. A provisional
 // unit is unproven on purpose: the review after it is the judge.
 //
+// A loop review that a command rejected releases the next fix, exactly as a
+// failed verdict does: the fixer reads what the review found and runs. An
+// ordinary rejected unit releases nothing, because its gate failed.
+//
 // A cross-plan dep needs the other plan to be done with the unit. A unit that
 // produced a branch must also be landed: done alone means proven, not merged. A
 // staff unit has no branch to merge, so done is the whole proof, which is what
@@ -71,6 +75,12 @@ func DepSatisfied(planPath string, p Plan, st *State, dep Dep) bool {
 	switch st.UnitStatus(dep.Unit) {
 	case "done", "failed":
 		return true
+	case "rejected":
+		for _, u := range p.Units {
+			if u.ID == dep.Unit {
+				return u.Kind == "review"
+			}
+		}
 	case "unproven":
 		for _, u := range p.Units {
 			if u.ID == dep.Unit {
