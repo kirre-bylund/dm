@@ -325,16 +325,22 @@ func TestLandGroupsByFirstDoneUnit(t *testing.T) {
 }
 
 // A passing review proves its fix. The fix was unproven, so land would skip it;
-// the promotion makes it done so land merges the branch and lists it. A failing
-// review promotes nothing.
+// the promotion makes it done so land merges the branch and lists it.
+//
+// A passing review is one that settled by running its own accept command and is
+// done in the state. A verdict line is a sentence, not a command, so a
+// verdict-only review promotes nothing, and a failing accept promotes nothing
+// either.
 func TestPassingReviewPromotesItsFixForLand(t *testing.T) {
 	cases := []struct {
 		name     string
 		report   string
+		accept   string // the review's accept; empty leaves the verdict to settle it
 		promoted bool
 	}{
-		{name: "pass promotes the fix", report: "Merge verdict: PASS\n", promoted: true},
-		{name: "fail promotes nothing", report: "Merge verdict: FAIL\n", promoted: false},
+		{name: "a passing accept promotes the fix", report: "Merge verdict: PASS\n", accept: "true", promoted: true},
+		{name: "a failing accept promotes nothing", report: "Merge verdict: FAIL\n", accept: "false", promoted: false},
+		{name: "a verdict-only review promotes nothing", report: "Merge verdict: PASS\n", promoted: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -343,6 +349,23 @@ func TestPassingReviewPromotesItsFixForLand(t *testing.T) {
 			planPath := filepath.Join(dir, ".dungeon", "plan.yaml")
 			p := expanded(t)
 			p.Repo = dir
+			// The new rule: a review promotes only when it settled by running its
+			// own accept, so a promoting fixture carries an accept command and no
+			// verdict. A unit cannot set both.
+			if tc.accept != "" {
+				for i, u := range p.Units {
+					if u.ID != "polish-review-2" {
+						continue
+					}
+					p.Units[i].Verdict = ""
+					p.Units[i].Accept = tc.accept
+				}
+				// The accept runs in the reviewer's lane, which reads in the
+				// fixer's worktree.
+				if err := os.MkdirAll(plan.WorktreePath(p.Repo, p.Encounter, "w1"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
 			report := dispatch.ReportPath(planPath, "polish-review-2")
 			if err := os.MkdirAll(filepath.Dir(report), 0o755); err != nil {
 				t.Fatal(err)
@@ -363,7 +386,7 @@ func TestPassingReviewPromotesItsFixForLand(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			o := dispatch.DispatchOpts{PlanPath: planPath, StatePath: filepath.Join(dir, "state.json")}
+			o := dispatch.DispatchOpts{PlanPath: planPath, StatePath: filepath.Join(dir, "state.json"), AcceptTimeout: time.Minute}
 			dispatch.Reconcile(t.Context(), fleet.New(), o, p, st, &dispatch.Digest{})
 
 			landed := map[string]bool{}
@@ -382,7 +405,7 @@ func TestPassingReviewPromotesItsFixForLand(t *testing.T) {
 				}
 			} else {
 				if got := st.UnitStatus("polish-fix-1"); got != "unproven" {
-					t.Fatalf("fix-1 is %q, a failing review must not promote it", got)
+					t.Fatalf("fix-1 is %q, a review that did not pass an accept must not promote it", got)
 				}
 				if landed["polish-fix-1"] {
 					t.Fatalf("an unproven fix must not be landable: %v", landed)
