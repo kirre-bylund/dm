@@ -64,6 +64,22 @@ func Settle(ctx context.Context, o DispatchOpts, p plan.Plan, st *plan.State, u 
 	return judge("done", note)
 }
 
+// withoutLaneVars returns env with the lane markers removed and every other
+// variable kept, DM_PANE, DM_SESSION and DM_STATE included: those are dm's own
+// plumbing and a gate may read them. Only the markers go, because their presence
+// is what a guard test inside the repo reads to refuse as a lane.
+func withoutLaneVars(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, e := range env {
+		name, _, _ := strings.Cut(e, "=")
+		if Contains(LaneVars, name) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 // AcceptContext bounds one accept command by its own limit and by the sweep's
 // deadline, whichever comes first, so --timeout covers an accept and not just
 // the sleep between passes.
@@ -80,9 +96,15 @@ func AcceptContext(ctx context.Context, o DispatchOpts) (context.Context, contex
 // with everything it started. Killing only sh leaves a grandchild holding the
 // output pipe, and the caller then waits for that grandchild instead of for the
 // deadline.
+//
+// The command runs with the lane markers stripped: a gate proves the checkout it
+// runs in, not the pane that launched the sweep. Left in place, a guard test
+// inside the repo sees a lane marker and refuses as a lane before it exercises
+// the CLI, so the unit fails for a reason that names nothing about it.
 func AcceptCommand(cmdCtx context.Context, dir, command string) ([]byte, error) {
 	cmd := exec.CommandContext(cmdCtx, "sh", "-c", command)
 	cmd.Dir = dir
+	cmd.Env = withoutLaneVars(os.Environ())
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
