@@ -118,9 +118,18 @@ func loopFix(l Loop, round int) Unit {
 // this promotion the fixer's branch would never land. Review N judges fix N-1,
 // so that is the fix it promotes, and only while that fix is unproven. A FAIL
 // promotes nothing.
+//
+// A review promotes only when it settled by running its own accept command: a
+// verdict line is a sentence a lane writes, not proof that anything ran. So the
+// review must be done in the state and carry an accept. A verdict-only review
+// promotes nothing.
 func PromoteLoopFix(p Plan, st *State, unitID string) {
 	loopID, round, kind, ok := parseLoopUnit(p, unitID)
 	if !ok || kind != "review" || round < 2 {
+		return
+	}
+	review, ok := FindUnit(p, unitID)
+	if !ok || review.Accept == "" || st.UnitStatus(unitID) != "done" {
 		return
 	}
 	fixID := fmt.Sprintf("%s-fix-%d", loopID, round-1)
