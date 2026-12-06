@@ -20,10 +20,22 @@ git rev-parse --show-toplevel        # the dm checkout
 git branch --show-current            # main
 git status --porcelain               # empty
 git fetch --tags --force
+git fetch origin main
 ```
 
 A release ships `main`. A dirty tree means the tag would describe code nobody
 merged.
+
+A release also ships a commit the remote holds. A tag is not a push of the
+branch. Prove `main` is level with `origin/main`:
+
+```sh
+git status -sb                       # no "ahead N"
+git log --oneline origin/main..main  # prints nothing
+```
+
+Either line showing work means the release names a commit `origin/main` does
+not contain. The operator pushes `main` before the tag.
 
 ## Pick the number
 
@@ -85,10 +97,13 @@ The run ends with four tarballs on the run and no release.
 ## Cut the tag
 
 ```sh
+git push origin main
 git tag -a "v<next>" -m "dm v<next>"
 git push origin "v<next>"
 gh run watch
 ```
+
+The branch push comes first, so the tag names a commit the remote already holds.
 
 The tag shape is strict: `v<major>.<minor>.<patch>`, optional prerelease and
 build suffixes, semver identifiers only, no leading zero. A name outside that
