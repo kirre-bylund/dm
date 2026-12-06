@@ -14,9 +14,15 @@ import (
 // that drives production GitRun into a commit. A command-level pin cannot reach
 // a production call, so the package pins the process before any test runs. No
 // test in this package reads the operator's global config.
+//
+// The worktrunk pin is here for the tests that cut a worktree: worktrunk runs
+// the operator's post-start hook, and that hook outlives the wt command dm
+// waits for. It writes .git/wt into the repo the test is about to remove, so
+// the test must not run the operator's hooks at all.
 func TestMain(m *testing.M) {
 	for _, kv := range []string{
 		"GIT_CONFIG_GLOBAL=" + os.DevNull,
+		"WORKTRUNK_CONFIG_PATH=" + os.DevNull,
 		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
 	} {
