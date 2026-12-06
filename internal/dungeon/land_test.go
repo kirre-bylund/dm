@@ -5,6 +5,7 @@ import (
 	"dm/internal/dispatch"
 	"dm/internal/fleet"
 	"dm/internal/plan"
+	"dm/internal/testutil"
 	"errors"
 	"os"
 	"os/exec"
@@ -23,9 +24,7 @@ func commitIn(t *testing.T, dir, file, content, msg string) {
 	}
 	for _, args := range [][]string{{"add", file}, {"commit", "-q", "-m", msg}} {
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		cmd.Env = testutil.GitEnv()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}

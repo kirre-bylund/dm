@@ -101,24 +101,12 @@ func TestParseNumstat(t *testing.T) {
 	}
 }
 
-// gitEnv is the environment the helpers run git with: the operator's own git
-// config stays out of the test.
-func gitEnv() []string {
-	return append(os.Environ(),
-		"GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_CONFIG_SYSTEM=/dev/null",
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_AUTHOR_NAME=dm", "GIT_AUTHOR_EMAIL=dm@example.com",
-		"GIT_COMMITTER_NAME=dm", "GIT_COMMITTER_EMAIL=dm@example.com",
-	)
-}
-
 // gitRun runs one git command in dir, with a repo config isolated from the
 // operator's own.
 func gitRun(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = gitEnv()
+	cmd.Env = testutil.GitEnv()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %s in %s: %v\n%s", strings.Join(args, " "), dir, err, out)
 	}
@@ -129,7 +117,7 @@ func gitRun(t *testing.T, dir string, args ...string) {
 func gitTop(t *testing.T, dir string) string {
 	t.Helper()
 	cmd := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel")
-	cmd.Env = gitEnv()
+	cmd.Env = testutil.GitEnv()
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("git rev-parse --show-toplevel in %s: %v", dir, err)

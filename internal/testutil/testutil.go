@@ -21,6 +21,19 @@ import (
 	"dm/internal/wire"
 )
 
+// GitEnv is the environment a test git command runs with: the operator's own
+// environment, the global git config pinned to the null device, and the test
+// identity. The pin drops a signer the operator configured, so a stalling
+// 1Password cannot fail a commit in a temp repo. Repo-local config is
+// untouched, so a test may still set core.fileMode, filters, skip-worktree or
+// replace refs.
+func GitEnv() []string {
+	return append(os.Environ(),
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+}
+
 // Frame wraps a payload in the wire length prefix.
 func Frame(t *testing.T, payload string) []byte {
 	t.Helper()

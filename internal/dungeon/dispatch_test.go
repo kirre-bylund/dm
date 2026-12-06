@@ -5,6 +5,7 @@ import (
 	"dm/internal/dispatch"
 	"dm/internal/fleet"
 	"dm/internal/plan"
+	"dm/internal/testutil"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,9 +24,7 @@ func gitRepo(t *testing.T) string {
 	dir := t.TempDir()
 	run := func(args ...string) {
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		cmd.Env = testutil.GitEnv()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
@@ -1364,16 +1363,6 @@ func fakeLaneAction(t *testing.T, lane, script string) {
 	t.Setenv("FAKE_WT", lane)
 }
 
-// laneGitIdentity gives the lane's own git commands an author, so a commit it
-// makes in a script needs no -c flags.
-func laneGitIdentity(t *testing.T) {
-	t.Helper()
-	t.Setenv("GIT_AUTHOR_NAME", "test")
-	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
-	t.Setenv("GIT_COMMITTER_NAME", "test")
-	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
-}
-
 // depBranch cuts a landed branch from main with one file on it, the way another
 // unit's landed work arrives, and leaves main where it was.
 func depBranch(t *testing.T, repo, file, content string) {
@@ -1381,9 +1370,7 @@ func depBranch(t *testing.T, repo, file, content string) {
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		cmd.Env = testutil.GitEnv()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
@@ -1404,9 +1391,7 @@ func depBranch(t *testing.T, repo, file, content string) {
 func landDep(t *testing.T, repo string) {
 	t.Helper()
 	cmd := exec.Command("git", "-C", repo, "merge", "--no-ff", "dep/landed", "-m", "merge dep/landed")
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+	cmd.Env = testutil.GitEnv()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git merge dep/landed: %v\n%s", err, out)
 	}
@@ -1420,7 +1405,6 @@ func mergeCase(t *testing.T, paths, script string, dep func(t *testing.T, repo s
 	repo := gitRepo(t)
 	fakeDM(t, "")
 	t.Setenv("FAKE_REPORT", "1")
-	laneGitIdentity(t)
 	p := planFor(repo)
 	if paths != "" {
 		p = strings.Replace(p, "paths: [src/**]", "paths: ["+paths+"]", 1)
