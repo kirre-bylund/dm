@@ -51,6 +51,12 @@ func Settle(ctx context.Context, o DispatchOpts, p plan.Plan, st *plan.State, u 
 			// settles it.
 			return "held"
 		}
+		if AcceptTimedOut(cmdCtx, o) {
+			// The gate ran into its own --accept-timeout. That proves nothing
+			// about the unit, so it is blocked, not rejected, and the note
+			// names the limit and the command.
+			return judge("blocked", fmt.Sprintf("accept timed out after %s: %s", o.AcceptTimeout, u.Accept))
+		}
 		return judge("rejected", fmt.Sprintf("accept failed: %s (%s)", u.Accept, receipt))
 	}
 	note := fmt.Sprintf("accept: %s ok (%s)", u.Accept, receipt)
@@ -130,7 +136,7 @@ func AcceptCommand(cmdCtx context.Context, dir, command string) ([]byte, error) 
 // AcceptCutShort reports whether an accept command was stopped by the caller
 // rather than by failing on its own. An interrupted sweep cancels the context,
 // and a sweep deadline expires it; an accept that runs into its own
-// --accept-timeout is a rejection, not an unfinished sweep.
+// --accept-timeout is a blocked unit, not an unfinished sweep.
 func AcceptCutShort(cmdCtx context.Context, o DispatchOpts) bool {
 	switch {
 	case errors.Is(cmdCtx.Err(), context.Canceled):
@@ -139,6 +145,22 @@ func AcceptCutShort(cmdCtx context.Context, o DispatchOpts) bool {
 		return !o.Deadline.IsZero() && !time.Now().Before(o.Deadline)
 	}
 	return false
+}
+
+// AcceptTimedOut reports whether an accept command was stopped by its own
+// --accept-timeout rather than by the sweep's deadline. The gate was not
+// disproved, so the unit settles blocked and land prints BLOCKED.
+func AcceptTimedOut(cmdCtx context.Context, o DispatchOpts) bool {
+	if !errors.Is(cmdCtx.Err(), context.DeadlineExceeded) {
+		return false
+	}
+	deadline, ok := cmdCtx.Deadline()
+	if !ok {
+		return false
+	}
+	// AcceptContext keeps the earlier of the accept limit and the sweep's
+	// deadline, so an effective deadline before the sweep's is the accept's own.
+	return o.Deadline.IsZero() || deadline.Before(o.Deadline)
 }
 
 // SettleVerdict proves a reviewer unit by its report, not by a shell command.

@@ -29,6 +29,9 @@ type GateResult struct {
 	Command string
 	OK      bool
 	Receipt string
+	// TimedOut is set when the gate ran into its own --accept-timeout. The
+	// unit was not disproved, so the line reads BLOCKED, not FAIL.
+	TimedOut bool
 }
 
 func (r LandResult) String() string {
@@ -46,7 +49,10 @@ func (r LandResult) String() string {
 	fmt.Fprintf(&b, "  %s\n", strings.Join(r.Merged, " "))
 	for _, g := range r.Gate {
 		mark := "ok  "
-		if !g.OK {
+		switch {
+		case g.TimedOut:
+			mark = "BLOCKED"
+		case !g.OK:
 			mark = "FAIL"
 		}
 		fmt.Fprintf(&b, "  %s %s: %s (%s)\n", mark, g.Unit, g.Command, g.Receipt)
@@ -147,6 +153,7 @@ func Land(ctx context.Context, o DispatchOpts, p plan.Plan, st *plan.State) (Lan
 		// The cause must be read before cancel, or every failed gate would look
 		// like an interrupted one.
 		held := err != nil && AcceptCutShort(cmdCtx, o)
+		timedOut := err != nil && AcceptTimedOut(cmdCtx, o)
 		cancel()
 		if held {
 			// The operator interrupted the sweep and the gate was killed with
@@ -155,8 +162,12 @@ func Land(ctx context.Context, o DispatchOpts, p plan.Plan, st *plan.State) (Lan
 			res.Held = true
 			break
 		}
+		receipt := LastLine(string(out))
+		if timedOut {
+			receipt = fmt.Sprintf("timed out after %s", o.AcceptTimeout)
+		}
 		res.Gate = append(res.Gate, GateResult{
-			Unit: u.ID, Command: u.Accept, OK: err == nil, Receipt: LastLine(string(out)),
+			Unit: u.ID, Command: u.Accept, OK: err == nil, Receipt: receipt, TimedOut: timedOut,
 		})
 		if err != nil {
 			break

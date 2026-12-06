@@ -434,8 +434,11 @@ func TestLandGateIsBoundedAndKillsItsChildren(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit %d, want 1: %s\n%s", code, stderr, stdout)
 	}
-	if !strings.Contains(stdout, "FAIL A: sleep 4; true") {
-		t.Fatalf("the gate must fail the unit:\n%s", stdout)
+	if !strings.Contains(stdout, "BLOCKED A: sleep 4; true (timed out after 1s)") {
+		t.Fatalf("a gate over its own limit must read BLOCKED:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "FAIL A") {
+		t.Fatalf("a timed out gate is not a failed one:\n%s", stdout)
 	}
 	if elapsed >= 2500*time.Millisecond {
 		t.Fatalf("the gate ran for %v under a 1s --accept-timeout: its children must die with it", elapsed)

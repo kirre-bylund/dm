@@ -348,7 +348,10 @@ func (r FleetLand) String() string {
 	fmt.Fprintf(&b, "  merged: %s\n", orNone(r.Merged))
 	for _, g := range r.Gate {
 		mark := "ok  "
-		if !g.OK {
+		switch {
+		case g.TimedOut:
+			mark = "BLOCKED"
+		case !g.OK:
 			mark = "FAIL"
 		}
 		fmt.Fprintf(&b, "  %s %s: %s (%s)\n", mark, g.Unit, g.Command, g.Receipt)
@@ -483,6 +486,7 @@ func gateCombined(ctx context.Context, o DispatchOpts, res *FleetLand, sources [
 			// The cause must be read before cancel, or every failed gate
 			// would look like an interrupted one.
 			held := err != nil && AcceptCutShort(cmdCtx, o)
+			timedOut := err != nil && AcceptTimedOut(cmdCtx, o)
 			cancel()
 			if held {
 				// The operator interrupted the sweep and this gate was killed
@@ -491,8 +495,12 @@ func gateCombined(ctx context.Context, o DispatchOpts, res *FleetLand, sources [
 				res.Held = true
 				return
 			}
+			receipt := LastLine(string(out))
+			if timedOut {
+				receipt = fmt.Sprintf("timed out after %s", o.AcceptTimeout)
+			}
 			res.Gate = append(res.Gate, GateResult{
-				Unit: src.Encounter + "/" + id, Command: u.Accept, OK: err == nil, Receipt: LastLine(string(out)),
+				Unit: src.Encounter + "/" + id, Command: u.Accept, OK: err == nil, Receipt: receipt, TimedOut: timedOut,
 			})
 		}
 	}

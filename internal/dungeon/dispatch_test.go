@@ -222,6 +222,42 @@ func TestNextRejectsWhenTheAcceptCommandFails(t *testing.T) {
 	}
 }
 
+// A gate that runs into its own --accept-timeout is blocked, not rejected: it
+// proves nothing about the unit. A gate cut by the sweep's deadline is not
+// judged at all, so the unit stays working for the next sweep.
+func TestAcceptTimeoutSettlesBlocked(t *testing.T) {
+	const limit = 500 * time.Millisecond
+
+	t.Run("own limit", func(t *testing.T) {
+		o, p, st, u, m := verdictCase(t, "", "did it\n")
+		u.Accept = "sleep 4; true"
+		o.AcceptTimeout = limit
+		if got := dispatch.Settle(t.Context(), o, p, st, u, m); got != "blocked" {
+			t.Fatalf("settle %q, want blocked: %s", got, st.Units[u.ID].Note)
+		}
+		note := st.Units[u.ID].Note
+		if want := "accept timed out after " + limit.String() + ": sleep 4; true"; !strings.Contains(note, want) {
+			t.Fatalf("note %q must carry %q", note, want)
+		}
+		if got := st.UnitStatus(u.ID); got != "blocked" {
+			t.Fatalf("unit %q, want blocked", got)
+		}
+	})
+
+	t.Run("sweep deadline", func(t *testing.T) {
+		o, p, st, u, m := verdictCase(t, "", "did it\n")
+		u.Accept = "sleep 4; true"
+		o.AcceptTimeout = time.Minute
+		o.Deadline = time.Now().Add(limit)
+		if got := dispatch.Settle(t.Context(), o, p, st, u, m); got != "held" {
+			t.Fatalf("settle %q, want held: %s", got, st.Units[u.ID].Note)
+		}
+		if note := st.Units[u.ID].Note; note != "" {
+			t.Fatalf("a held gate must not be judged, note %q", note)
+		}
+	})
+}
+
 func TestNextBlocksWhenTheLaneLeavesNoReport(t *testing.T) {
 	repo := gitRepo(t)
 	fakeDM(t, "")
