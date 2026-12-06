@@ -149,8 +149,13 @@ func TestCheckJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
 		t.Fatalf("not JSON: %v in %q", err, stdout)
 	}
-	if len(got) != 0 {
-		t.Fatalf("want no findings, got %v", got)
+	if len(got) == 0 {
+		t.Fatal("the recon and the unproven reviews are advice, so the JSON carries it")
+	}
+	for _, f := range got {
+		if !f.Advice() {
+			t.Fatalf("want advice only, got %v", f)
+		}
 	}
 }
 
