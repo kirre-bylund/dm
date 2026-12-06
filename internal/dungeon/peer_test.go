@@ -14,6 +14,7 @@ import (
 
 	"dm/internal/fleet"
 	"dm/internal/paths"
+	"dm/internal/testutil"
 	"dm/internal/wire"
 )
 
@@ -393,6 +394,7 @@ func (p *peer) prompt(text string) {
 		// fast-forward, cherry-pick. The script runs where the lane is.
 		cmd := exec.Command("sh", script)
 		cmd.Dir = os.Getenv("FAKE_WT")
+		cmd.Env = testutil.GitEnv()
 		_ = cmd.Run()
 	}
 	if commits := os.Getenv("FAKE_COMMITS"); commits != "" {
@@ -428,10 +430,10 @@ func (p *peer) laneCommit(plan, unit string) {
 		return
 	}
 	add := exec.Command("git", "-C", wt, "add", "-A")
+	add.Env = testutil.GitEnv()
 	_ = add.Run()
-	commit := exec.Command("git", "-C", wt,
-		"-c", "user.name=test", "-c", "user.email=test@example.com",
-		"commit", "-q", "-m", message)
+	commit := exec.Command("git", "-C", wt, "commit", "-q", "-m", message)
+	commit.Env = testutil.GitEnv()
 	_ = commit.Run()
 }
 

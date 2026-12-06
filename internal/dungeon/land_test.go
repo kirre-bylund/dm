@@ -5,6 +5,7 @@ import (
 	"dm/internal/dispatch"
 	"dm/internal/fleet"
 	"dm/internal/plan"
+	"dm/internal/testutil"
 	"errors"
 	"os"
 	"os/exec"
@@ -23,9 +24,7 @@ func commitIn(t *testing.T, dir, file, content, msg string) {
 	}
 	for _, args := range [][]string{{"add", file}, {"commit", "-q", "-m", msg}} {
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		cmd.Env = testutil.GitEnv()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
@@ -435,8 +434,11 @@ func TestLandGateIsBoundedAndKillsItsChildren(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit %d, want 1: %s\n%s", code, stderr, stdout)
 	}
-	if !strings.Contains(stdout, "FAIL A: sleep 4; true") {
-		t.Fatalf("the gate must fail the unit:\n%s", stdout)
+	if !strings.Contains(stdout, "BLOCKED A: sleep 4; true (timed out after 1s)") {
+		t.Fatalf("a gate over its own limit must read BLOCKED:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "FAIL A") {
+		t.Fatalf("a timed out gate is not a failed one:\n%s", stdout)
 	}
 	if elapsed >= 2500*time.Millisecond {
 		t.Fatalf("the gate ran for %v under a 1s --accept-timeout: its children must die with it", elapsed)

@@ -326,8 +326,10 @@ Between rounds, watch the box at short intervals. See `## Supervise at short
 intervals` below. A long block is time a looping lane spends burning context.
 
 `next` runs one accept command at a time, inline and silent, up to
-`--accept-timeout` (10m by default). Do not abort it. A killed accept proves
-nothing and the unit stays `working`. Run `next` again instead.
+`--accept-timeout` (10m by default). Do not abort it. A gate that runs into
+that limit settles the unit `blocked`, and `dm plan land` says `BLOCKED`. An
+interrupt or the sweep's own timeout leaves the unit `working`, because neither
+judged the gate.
 
 `up` builds one workspace per encounter, one window per role and one pane per
 minion, so the layout reads like the plan. The workspace lives in the current

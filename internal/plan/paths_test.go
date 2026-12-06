@@ -1,12 +1,33 @@
 package plan
 
 import (
+	"dm/internal/testutil"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// TestMain pins the global git config and the git identity for the guard test
+// that drives production GitRun into a commit. A command-level pin cannot reach
+// a production call, so the package pins the process before any test runs. No
+// test in this package reads the operator's global config.
+func TestMain(m *testing.M) {
+	for _, kv := range []string{
+		"GIT_CONFIG_GLOBAL=" + os.DevNull,
+		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+	} {
+		name, value, _ := strings.Cut(kv, "=")
+		if err := os.Setenv(name, value); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	}
+	os.Exit(m.Run())
+}
 
 func TestDefaultPlanIsSearchedUpwards(t *testing.T) {
 	root := t.TempDir()
@@ -128,9 +149,7 @@ func commitAll(t *testing.T, repo, message string) {
 	t.Helper()
 	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", message}} {
 		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		cmd.Env = append(testutil.GitEnv(),
 			"GIT_AUTHOR_DATE=2000-01-01T00:00:00 +0000",
 			"GIT_COMMITTER_DATE=2000-01-01T00:00:00 +0000")
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -578,19 +597,10 @@ func TestBlindStateAllowsTheDungeonRepo(t *testing.T) {
 // package line.
 func gitRepo(t *testing.T) string {
 	t.Helper()
-	// A CI runner has no user.name or user.email. The engine commits lane work
-	// through GitRun, not through the helper below, so the identity must be in
-	// the test process too.
-	t.Setenv("GIT_AUTHOR_NAME", "test")
-	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
-	t.Setenv("GIT_COMMITTER_NAME", "test")
-	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
 	dir := t.TempDir()
 	run := func(args ...string) {
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		cmd.Env = testutil.GitEnv()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
@@ -616,9 +626,7 @@ func commitIn(t *testing.T, dir, file, content, msg string) {
 	}
 	for _, args := range [][]string{{"add", file}, {"commit", "-q", "-m", msg}} {
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		cmd.Env = testutil.GitEnv()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}

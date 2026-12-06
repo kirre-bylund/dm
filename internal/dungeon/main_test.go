@@ -59,11 +59,15 @@ worktree-path = "{{ repo_path }}/../{{ repo }}.worktrees/{{ branch | sanitize }}
 		mustUnsetenv(name)
 	}
 	// A CI runner has no user.name or user.email, and the land tests make
-	// commits through the engine rather than a helper that sets them.
+	// commits through the engine rather than a helper that sets them. The engine
+	// command takes the process environment, so the package pins the global git
+	// config to the null device here: a signer in the operator's ~/.gitconfig
+	// must not stall a merge in a temp repo.
 	mustSetenv("GIT_AUTHOR_NAME", "test")
 	mustSetenv("GIT_AUTHOR_EMAIL", "test@example.com")
 	mustSetenv("GIT_COMMITTER_NAME", "test")
 	mustSetenv("GIT_COMMITTER_EMAIL", "test@example.com")
+	mustSetenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	code := m.Run()
 	for _, path := range []string{dir, state} {
 		if err := os.RemoveAll(path); err != nil {

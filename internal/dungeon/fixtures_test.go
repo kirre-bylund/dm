@@ -5,11 +5,11 @@ package dungeon
 // may not cross the package line, so this is a copy, not an import.
 
 import (
-	"os"
 	"os/exec"
 	"testing"
 
 	"dm/internal/plan"
+	"dm/internal/testutil"
 )
 
 const goodPlan = `encounter: fix-auth-timeouts
@@ -76,9 +76,7 @@ func commitAll(t *testing.T, repo, message string) {
 	t.Helper()
 	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", message}} {
 		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		cmd.Env = append(testutil.GitEnv(),
 			"GIT_AUTHOR_DATE=2000-01-01T00:00:00 +0000",
 			"GIT_COMMITTER_DATE=2000-01-01T00:00:00 +0000")
 		if out, err := cmd.CombinedOutput(); err != nil {
