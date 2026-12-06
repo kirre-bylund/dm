@@ -159,13 +159,14 @@ func landAllCmd(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		abs, _ := filepath.Abs(res.Worktree)
 		fmt.Fprintf(stdout, "\nthe branch is local. nothing was pushed. inspect it at %s\n", abs)
 	}
-	if !res.Good() && (res.Conflict != "" || len(res.NotLanded) > 0 || len(res.FailedGates()) > 0) {
+	if !res.Good() && (res.Conflict != "" || len(res.NotLanded) > 0 ||
+		len(res.FailedGates()) > 0 || len(res.Unproved()) > 0) {
 		return 1
 	}
 	if !res.Good() {
 		// Nothing combined: the plan gates before it decide.
 		for _, p := range res.Plans {
-			if p.Result.Conflict != "" {
+			if p.Result.Conflict != "" || len(p.Result.Unproved) > 0 {
 				return 1
 			}
 			if !dispatch.GatesPassed(p.Result) {

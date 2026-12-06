@@ -80,7 +80,11 @@ func usage(w io.Writer) {
       plan's integration branch in plan-path order, and runs every merged unit's
       accept against the combined tree. Every plan must share one repo root and
       one base. --only names the encounters it means.
-      A plan edited after dispatch is refused unless --force.
+      A plan edited after dispatch is refused unless --force. A done unit whose
+      done nobody proved is refused too: land names the unit, the command that
+      would prove it and --force, and cuts no branch. --all withholds the
+      combined branch for that plan and keeps sweeping. --force lands the unit
+      unproved.
 
   dm plan down   [--force] [--plan path] [--state path]
       Close the lanes and the encounter tab. A working lane is refused unless

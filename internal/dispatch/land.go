@@ -22,6 +22,9 @@ type LandResult struct {
 	// Held is set when a gate was cut short by an interrupt rather than failing
 	// on its own. Nothing is claimed about that unit, so no gate is recorded.
 	Held bool
+	// Unproved names the done units nothing proved. A land that sets it refused
+	// before it cut a branch: no unit is merged and nothing is recorded.
+	Unproved []Unproved
 }
 
 type GateResult struct {
@@ -34,8 +37,34 @@ type GateResult struct {
 	TimedOut bool
 }
 
+// Unproved is a done unit whose done is a status somebody set. Command is the
+// accept its loop declares, empty when the plan declares none: that command
+// already ran in the fixer's worktree, so land cannot re-run it on the merged
+// tree. A unit carrying its own accept is proved by that accept and never
+// appears here.
+type Unproved struct {
+	Unit    string
+	Command string
+	Loop    string
+}
+
+func (u Unproved) String() string {
+	if u.Command != "" {
+		return fmt.Sprintf("unproved: %s is done with no accept command; loop %s's accept %q already ran in the fixer's worktree, "+
+			"so land cannot re-run it on the merged tree: pass --force to land it unproved", u.Unit, u.Loop, u.Command)
+	}
+	return fmt.Sprintf("unproved: %s is done with no accept command, so land cannot prove it: "+
+		"add accept: <cmd> to the plan, or pass --force to land it unproved", u.Unit)
+}
+
 func (r LandResult) String() string {
 	var b strings.Builder
+	if len(r.Unproved) > 0 {
+		for _, u := range r.Unproved {
+			fmt.Fprintf(&b, "%s\n", u)
+		}
+		return b.String()
+	}
 	if r.Conflict != "" {
 		fmt.Fprintf(&b, "conflict landing %s: %s\n", r.Conflict, r.Reason)
 		fmt.Fprintf(&b, "merged before the conflict: %s\n", orNone(r.Merged))
@@ -84,6 +113,46 @@ func Landable(p plan.Plan, st *plan.State) []plan.Unit {
 	return out
 }
 
+// proved reports whether a done unit carries its own proof. An accept is a
+// command land re-runs. A promoting review writes "proved by <review>" and only
+// promotes when the review carries an accept, so it is proof too. An integrator
+// is exempt: the schema forbids its accept, so refusing it would make --force
+// mandatory for every plan that has one. Everything else is a status somebody
+// set by hand, and u.Accept == "" alone is not the test.
+func proved(p plan.Plan, st *plan.State, u plan.Unit) bool {
+	if u.Accept != "" || strings.HasPrefix(st.Units[u.ID].Note, "proved by ") {
+		return true
+	}
+	m, ok := plan.FindMinion(p, u.Minion)
+	return ok && m.Role == plan.RoleIntegrator
+}
+
+// unprovedFor builds the refusal line for one unit: the accept its loop
+// declares, else the admission that no command exists.
+func unprovedFor(p plan.Plan, u plan.Unit) Unproved {
+	out := Unproved{Unit: u.ID}
+	if u.Loop == "" {
+		return out
+	}
+	for _, l := range p.Loops {
+		if l.ID == u.Loop && l.Accept != "" {
+			out.Command, out.Loop = l.Accept, l.ID
+			return out
+		}
+	}
+	return out
+}
+
+func unprovedUnits(p plan.Plan, st *plan.State, units []plan.Unit) []Unproved {
+	var out []Unproved
+	for _, u := range units {
+		if !proved(p, st, u) {
+			out = append(out, unprovedFor(p, u))
+		}
+	}
+	return out
+}
+
 // landGroup is every done unit a minion produced. One minion is one branch, so
 // it merges once however many units it finished.
 type landGroup struct {
@@ -113,6 +182,15 @@ func Land(ctx context.Context, o DispatchOpts, p plan.Plan, st *plan.State) (Lan
 	units := Landable(p, st)
 	if len(units) == 0 {
 		return res, nil
+	}
+	// A done unit nothing proved is a status, not a result. Refuse before the
+	// branch is cut, so a refusal leaves no branch, no worktree and no
+	// `landed` record, and the next land repeats the same judgment. --force is
+	// the same escape that accepts a plan edited after dispatch.
+	if !o.Force {
+		if res.Unproved = unprovedUnits(p, st, units); len(res.Unproved) > 0 {
+			return res, nil
+		}
 	}
 	res.Branch = p.Encounter + "/integration"
 	res.Worktree = plan.LanePath(p, "integration")

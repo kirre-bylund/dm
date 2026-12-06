@@ -82,7 +82,7 @@ func landCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, dispatch.StopLine(ctx, "dm plan land"))
 		return 2
 	}
-	if res.Conflict != "" {
+	if res.Conflict != "" || len(res.Unproved) > 0 {
 		return 1
 	}
 	for _, g := range res.Gate {
@@ -102,7 +102,7 @@ func landFlagSet(name string, stderr io.Writer) (*flag.FlagSet, *landFlags) {
 	lf := &landFlags{}
 	lf.opts, lf.planPath = dispatchFlags(fs, &lf.statePath)
 	lf.noGate = fs.Bool("no-gate", false, "merge only, do not run the acceptance commands")
-	lf.force = fs.Bool("force", false, "accept a plan edited after dispatch")
+	lf.force = fs.Bool("force", false, "accept a plan edited after dispatch, or land a done unit nothing proved")
 	lf.all = fs.Bool("all", false, "land every encounter")
 	lf.branch = fs.String("branch", dispatch.DefaultFleetBranch, "the branch that combines the plans, with --all")
 	return fs, lf
