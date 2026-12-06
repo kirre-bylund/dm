@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // hideWorktrunk puts only git on PATH, so the fallback is exercised even on a
@@ -237,5 +238,35 @@ func TestIntegrationWorktreeAttachesAnExistingBranch(t *testing.T) {
 	}
 	if got != "enc/int" {
 		t.Fatalf("branch %q, want enc/int", got)
+	}
+}
+
+// TestCutWorktreeSpawnsNoUserHook proves the cut leaves the operator's
+// worktrunk hooks behind. Those hooks are asynchronous: wt returns before its
+// post-start hook finishes, so a hook writes .git/wt into the test repo after
+// dm's command has returned, and t.TempDir removal then fails with ENOTEMPTY.
+// The wait below is the point: an immediate absence proves nothing.
+func TestCutWorktreeSpawnsNoUserHook(t *testing.T) {
+	// Name the pin before the race can hide it: without the TestMain entry the
+	// cut below inherits the operator's user config and runs their hooks.
+	if got := os.Getenv("WORKTRUNK_CONFIG_PATH"); got != os.DevNull {
+		t.Fatalf("TestMain must pin WORKTRUNK_CONFIG_PATH=%q, got %q", os.DevNull, got)
+	}
+
+	repo := gitRepo(t)
+	path := filepath.Join(t.TempDir(), "enc-hook")
+	if err := EnsureIntegrationWorktree(repo, "main", path, "enc/hook"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Not which tool cut the worktree: without wt installed the cut falls back
+	// to plain git, and the assertion still holds.
+	logs := filepath.Join(repo, ".git", "wt")
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(logs); err == nil {
+			t.Fatalf("a worktrunk hook ran in the test repo and wrote %s", logs)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
