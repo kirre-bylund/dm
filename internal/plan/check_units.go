@@ -158,6 +158,7 @@ func Advisories(p Plan) []Finding {
 			continue // a loop fix carries no accept by design: its review judges it
 		}
 		f = append(f, checkNeverSettles(u, "units."+u.ID)...)
+		f = append(f, checkVerdictNoCommand(u, "units."+u.ID)...)
 	}
 	return f
 }
@@ -179,6 +180,26 @@ func checkNeverSettles(u Unit, at string) []Finding {
 	return []Finding{{
 		ANeverSettles, at,
 		fmt.Sprintf("unit %q has no accept command and no verdict, so nothing can prove it: once the parent has read its report, close it with dm plan set unit %s canceled --note ...", u.ID, u.ID),
+	}}
+}
+
+// checkVerdictNoCommand emits A_VERDICT_NO_ACCEPT for a unit a verdict proves:
+// the reviewer's report line settles it and no command runs, so nothing a
+// machine can repeat decides the unit.
+//
+// It is advice, not a violation: a verdict is legal, and a review with nothing
+// to run is the case it exists for. The legal proof where a review does have
+// something to run is an accept: a reviewer that sets one and no verdict
+// validates today, and the sweep runs the command in the fixer's worktree. A
+// unit that sets both is refused by checkVerdict, so the advice never asks for
+// what that check refuses.
+func checkVerdictNoCommand(u Unit, at string) []Finding {
+	if u.Verdict == "" || u.Accept != "" {
+		return nil
+	}
+	return []Finding{{
+		AVerdictNoAccept, at,
+		fmt.Sprintf("unit %q is proved by a report line and no command runs: replace verdict with accept: <cmd> when the review has a command to run, and keep the verdict only when it does not", u.ID),
 	}}
 }
 
