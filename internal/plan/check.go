@@ -46,8 +46,9 @@ const (
 
 	// An A_ code is advice. The plan runs, so no loader refuses on one; a
 	// command prints it where the operator already reads the round.
-	ALoopNoAccept Code = "A_LOOP_NO_ACCEPT"
-	ANeverSettles Code = "A_NEVER_SETTLES"
+	ALoopNoAccept    Code = "A_LOOP_NO_ACCEPT"
+	ANeverSettles    Code = "A_NEVER_SETTLES"
+	AVerdictNoAccept Code = "A_VERDICT_NO_ACCEPT"
 )
 
 type Finding struct {
