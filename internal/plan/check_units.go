@@ -140,6 +140,48 @@ func checkVerdict(u Unit, at, role string) []Finding {
 	return f
 }
 
+// Advisories is what the operator should know about a plan that runs: the
+// advice for each unit, and nothing that refuses one. Validate is the only
+// source of refusal, so a caller prints these and keeps the plan.
+//
+// They are separate from Validate on purpose. Every loader refuses a plan whose
+// findings list is not empty (LoadPlan, loadValidPlan, LoadFleetTarget), so an
+// A_ code returned by Validate would stop the encounter from dispatching
+// instead of advising about it.
+//
+// The path anchors on the unit id, not its index: a caller hands in the plan
+// LoadPlan expanded, where the loop units shift every index after them.
+func Advisories(p Plan) []Finding {
+	var f []Finding
+	for _, u := range p.Units {
+		if u.Loop != "" || u.Provisional {
+			continue // a loop fix carries no accept by design: its review judges it
+		}
+		f = append(f, checkNeverSettles(u, "units."+u.ID)...)
+	}
+	return f
+}
+
+// checkNeverSettles emits A_NEVER_SETTLES for a unit that nothing can ever
+// prove. With no accept command and no verdict line the unit settles unproven,
+// whatever its lane said, and the state never changes after that, so the
+// encounter keeps reading as live work until the parent closes the unit by
+// hand.
+//
+// It is advice, not a violation: the unit is legitimate, and a recon is the
+// common case. A loop's fix unit also has no accept, but that is by design: the
+// review after it judges the fix, so Advisories skips every unit a loop
+// generated.
+func checkNeverSettles(u Unit, at string) []Finding {
+	if u.Accept != "" || u.Verdict != "" {
+		return nil
+	}
+	return []Finding{{
+		ANeverSettles, at,
+		fmt.Sprintf("unit %q has no accept command and no verdict, so nothing can prove it: once the parent has read its report, close it with dm plan set unit %s canceled --note ...", u.ID, u.ID),
+	}}
+}
+
 // checkIntegratorAccept refuses an accept on an integrator: its worktree is cut
 // from base and does not contain the other writers' work.
 func checkIntegratorAccept(u Unit, at, role string) []Finding {

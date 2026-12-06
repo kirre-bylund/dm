@@ -150,6 +150,13 @@ func check(args []string, stdout, stderr io.Writer) int {
 	if findings == nil {
 		findings = []plan.Finding{}
 	}
+	// Advice is not a refusal: check prints it and the plan still runs. A plan
+	// that does not validate gets no advice, because it has a problem to read
+	// first.
+	refuses := plan.Refuses(findings)
+	if !refuses {
+		findings = append(findings, plan.Advisories(p)...)
+	}
 
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
@@ -158,16 +165,21 @@ func check(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "dungeon: %v\n", err)
 			return 2
 		}
-	} else if len(findings) == 0 {
-		fmt.Fprintf(stdout, "ok: %s, %d minions, %d units\n",
-			p.Encounter, len(p.Minions), len(p.Units))
 	} else {
 		for _, f := range findings {
+			if f.Advice() {
+				fmt.Fprintf(stdout, "note: %s\n", f)
+				continue
+			}
 			fmt.Fprintln(stdout, f)
+		}
+		if !refuses {
+			fmt.Fprintf(stdout, "ok: %s, %d minions, %d units\n",
+				p.Encounter, len(p.Minions), len(p.Units))
 		}
 	}
 
-	if len(findings) > 0 {
+	if refuses {
 		return 1
 	}
 	return 0

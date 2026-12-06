@@ -3,6 +3,7 @@ package plan
 import (
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // Codes are stable: a plan's problems are addressed by code, not by prose.
@@ -46,12 +47,29 @@ const (
 	// An A_ code is advice. The plan runs, so no loader refuses on one; a
 	// command prints it where the operator already reads the round.
 	ALoopNoAccept Code = "A_LOOP_NO_ACCEPT"
+	ANeverSettles Code = "A_NEVER_SETTLES"
 )
 
 type Finding struct {
 	Code    Code   `json:"code"`
 	Path    string `json:"path,omitempty"`
 	Message string `json:"message"`
+}
+
+// Advice reports whether a code advises rather than refuses. An A_ code says
+// the plan runs but the operator should know something, so a command prints it
+// and keeps the plan.
+func (f Finding) Advice() bool { return strings.HasPrefix(string(f.Code), "A_") }
+
+// Refuses reports whether any finding refuses the plan. A plan whose findings
+// are all advice still runs.
+func Refuses(findings []Finding) bool {
+	for _, f := range findings {
+		if !f.Advice() {
+			return true
+		}
+	}
+	return false
 }
 
 func (f Finding) String() string {

@@ -210,7 +210,10 @@ Good units, in the order that matters:
 - **A real acceptance command.** It runs in the lane's worktree. Exit 0 makes
   the unit done. A reviewer may give a `verdict` line instead, and that exact
   report line makes its unit done. No accept and no verdict means `unproven`,
-  which blocks every dependent.
+  which blocks every dependent. `dm plan check` names such a unit with the
+  `A_NEVER_SETTLES` advisory: once the parent has read a recon's report, it
+  closes the unit with `dm plan set unit <id> canceled --note ...`, so the
+  encounter reads settled.
 - **An accept at the unit's own indent.** YAML folds a multi-line `goal: >`
   into one string. An `accept:` indented inside that block is goal text, not
   a field, and the unit settles `unproven` with nothing that proves it. Keep
