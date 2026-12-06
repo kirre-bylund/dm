@@ -734,6 +734,45 @@ func TestLandAllLandsEveryPlanWhenOneFails(t *testing.T) {
 	}
 }
 
+// A plan land refuses for an unproved unit must not stop the sweep: the other
+// plan lands, the refused one is named, and the combined branch is withheld.
+func TestLandAllWithholdsAPlanItRefusedAndKeepsSweeping(t *testing.T) {
+	root, repo := fleetRootTwo(t, "a.txt", "", "b.txt", "test -f b.txt")
+	if code, _, stderr := runCLI("up", "--all", "--no-dispatch"); code != 0 {
+		t.Fatalf("up --all: %s", stderr)
+	}
+	commitIn(t, plan.WorktreePath(repo, "a", "w1"), "a.txt", "a\n", "a")
+	commitIn(t, plan.WorktreePath(repo, "b", "w1"), "b.txt", "b\n", "b")
+	for _, name := range []string{"a", "b"} {
+		if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", fleetPlanPath(root, name)); code != 0 {
+			t.Fatalf("set %s: %s", name, stderr)
+		}
+	}
+
+	code, stdout, stderr := runCLI("land", "--all")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1: %s\n%s", code, stderr, stdout)
+	}
+	for _, want := range []string{
+		"a: unproved: A is done with no accept command",
+		"b: merged 1 units on b/integration",
+		"did not land: a",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("output missing %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "fleet branch") {
+		t.Fatalf("a refused plan must withhold the combined branch:\n%s", stdout)
+	}
+	if _, err := plan.GitRun(repo, "rev-parse", "--verify", "refs/heads/a/integration"); err == nil {
+		t.Fatalf("the refused plan must cut no integration branch")
+	}
+	if _, err := plan.GitRun(repo, "rev-parse", "--verify", "refs/heads/b/integration"); err != nil {
+		t.Fatalf("the other plan must still land: %v", err)
+	}
+}
+
 // F6: a gate that fails on the combined tree still leaves the branch on disk,
 // so it is reported as not good, never as a branch to trust.
 func TestLandAllReportsAFailedCombinedGate(t *testing.T) {

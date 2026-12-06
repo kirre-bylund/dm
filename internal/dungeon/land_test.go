@@ -539,3 +539,239 @@ func TestLandRefusesBranchWithoutAll(t *testing.T) {
 		t.Fatalf("the refused branch must not exist")
 	}
 }
+
+// unprovedPlan holds three done units with three different kinds of proof: A
+// has none, B carries its own accept, and C belongs to an integrator, whose
+// accept the schema forbids.
+const unprovedPlan = `encounter: enc
+repo: %REPO%
+base: main
+minions:
+  - {id: w1, role: worker, worktree: w1}
+  - {id: w2, role: worker, worktree: w2}
+  - {id: merger, role: integrator, worktree: int}
+units:
+  - id: A
+    minion: w1
+    paths: [a.txt]
+    goal: First change.
+  - id: B
+    minion: w2
+    paths: [b.txt]
+    goal: Second change.
+    accept: test -f b.txt
+  - id: C
+    minion: merger
+    goal: Merge the writers' branches.
+`
+
+// unprovedSetup cuts the lanes for unprovedPlan and gives each worker a commit,
+// so land has something real to merge and a real accept to run.
+func unprovedSetup(t *testing.T, src string) (planPath, statePath, repo string) {
+	t.Helper()
+	repo = gitRepo(t)
+	fakeDM(t, "")
+	planPath, statePath, _ = encounter(t, repo, strings.Replace(src, "%REPO%", repo, 1))
+	if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
+		t.Fatalf("up: %s", stderr)
+	}
+	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
+	commitIn(t, plan.WorktreePath(repo, "enc", "w2"), "b.txt", "two\n", "B")
+	return planPath, statePath, repo
+}
+
+// A unit whose done is a status somebody set has nothing behind it but that
+// status. Land refuses it before it cuts a branch, names the unit and --force,
+// and leaves no branch, no worktree and no landed record. --force lands it
+// anyway, and the units that do carry proof are never refused.
+func TestLandRefusesAUnitNothingProved(t *testing.T) {
+	t.Run("refuses a unit nothing proved", func(t *testing.T) {
+		planPath, statePath, repo := unprovedSetup(t, unprovedPlan)
+		for _, u := range []string{"A", "B", "C"} {
+			if code, _, stderr := runCLI("set", "unit", u, "done", "--plan", planPath); code != 0 {
+				t.Fatalf("set %s: %s", u, stderr)
+			}
+		}
+
+		code, stdout, stderr := runCLI("land", "--plan", planPath)
+		if code != 1 {
+			t.Fatalf("exit %d, want 1: %s\n%s", code, stderr, stdout)
+		}
+		if !strings.Contains(stdout, "unproved: A is done with no accept command") {
+			t.Fatalf("the refusal must name the unit:\n%s", stdout)
+		}
+		if !strings.Contains(stdout, "--force") {
+			t.Fatalf("the refusal must name the escape:\n%s", stdout)
+		}
+		if strings.Contains(stdout, "unproved: B") || strings.Contains(stdout, "unproved: C") {
+			t.Fatalf("a unit with an accept and an integrator are proved, never refused:\n%s", stdout)
+		}
+		if strings.Contains(stdout, "merged") || strings.Contains(stdout, "nothing was pushed") {
+			t.Fatalf("a refused land must claim no merge:\n%s", stdout)
+		}
+		if _, err := os.Stat(plan.WorktreePath(repo, "enc", "integration")); !os.IsNotExist(err) {
+			t.Fatalf("a refused land must cut no integration worktree: %v", err)
+		}
+		if _, err := plan.GitRun(repo, "rev-parse", "--verify", "refs/heads/enc/integration"); err == nil {
+			t.Fatalf("a refused land must create no integration branch")
+		}
+		st, err := plan.LoadState(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range []string{"A", "B", "C"} {
+			if st.Units[u].Landed != nil {
+				t.Fatalf("%s recorded a landing for a refused land: %+v", u, st.Units[u].Landed)
+			}
+		}
+	})
+
+	t.Run("--force lands it anyway", func(t *testing.T) {
+		planPath, statePath, _ := unprovedSetup(t, unprovedPlan)
+		for _, u := range []string{"A", "B", "C"} {
+			if code, _, stderr := runCLI("set", "unit", u, "done", "--plan", planPath); code != 0 {
+				t.Fatalf("set %s: %s", u, stderr)
+			}
+		}
+
+		// --force skips the refusal only: every accept the plan declares is
+		// still gated on the merged tree.
+		code, stdout, stderr := runCLI("land", "--force", "--plan", planPath)
+		if code != 0 {
+			t.Fatalf("exit %d, want 0: %s\n%s", code, stderr, stdout)
+		}
+		if !strings.Contains(stdout, "merged 3 units on enc/integration") {
+			t.Fatalf("--force lands the refused unit:\n%s", stdout)
+		}
+		if !strings.Contains(stdout, "ok   B: test -f b.txt") {
+			t.Fatalf("--force must still gate the accept:\n%s", stdout)
+		}
+		st, err := plan.LoadState(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range []string{"A", "B", "C"} {
+			if st.Units[u].Landed == nil {
+				t.Fatalf("%s should be landed after --force", u)
+			}
+		}
+	})
+
+	t.Run("an accept is proof", func(t *testing.T) {
+		withAccept := strings.Replace(unprovedPlan, "    goal: First change.\n",
+			"    goal: First change.\n    accept: test -f a.txt\n", 1)
+		planPath, statePath, _ := unprovedSetup(t, withAccept)
+		for _, u := range []string{"A", "B"} {
+			if code, _, stderr := runCLI("set", "unit", u, "done", "--plan", planPath); code != 0 {
+				t.Fatalf("set %s: %s", u, stderr)
+			}
+		}
+
+		code, stdout, stderr := runCLI("land", "--plan", planPath)
+		if code != 0 {
+			t.Fatalf("exit %d, want 0: %s\n%s", code, stderr, stdout)
+		}
+		if strings.Contains(stdout, "unproved") {
+			t.Fatalf("a unit with its own accept is proved:\n%s", stdout)
+		}
+		if !strings.Contains(stdout, "ok   A: test -f a.txt") {
+			t.Fatalf("its accept must be gated on the merged tree:\n%s", stdout)
+		}
+		st, err := plan.LoadState(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Units["A"].Landed == nil {
+			t.Fatalf("A should be landed")
+		}
+	})
+
+	t.Run("an integrator is exempt", func(t *testing.T) {
+		planPath, statePath, _ := unprovedSetup(t, unprovedPlan)
+		for _, u := range []string{"B", "C"} {
+			if code, _, stderr := runCLI("set", "unit", u, "done", "--plan", planPath); code != 0 {
+				t.Fatalf("set %s: %s", u, stderr)
+			}
+		}
+
+		// C is done with no accept, which the schema forbids it to have.
+		code, stdout, stderr := runCLI("land", "--plan", planPath)
+		if code != 0 {
+			t.Fatalf("exit %d, want 0: %s\n%s", code, stderr, stdout)
+		}
+		if strings.Contains(stdout, "unproved") {
+			t.Fatalf("an integrator is exempt from the refusal:\n%s", stdout)
+		}
+		st, err := plan.LoadState(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Units["C"].Landed == nil {
+			t.Fatalf("C should be landed")
+		}
+	})
+
+	t.Run("names the loop's accept", func(t *testing.T) {
+		// A loop fix carries no accept by design: its review judges it. One
+		// marked done by hand is unproved, and the honest command is the one
+		// its loop declares, which already ran in the fixer's worktree.
+		src := `encounter: enc
+repo: %REPO%
+base: main
+minions:
+  - {id: w1, role: worker, worktree: w1}
+  - {id: r1, role: reviewer, of: w1}
+units:
+  - id: A
+    minion: w1
+    paths: [a.txt]
+    goal: First change.
+    accept: test -f a.txt
+loops:
+  - {id: polish, reviewer: r1, fixer: w1, rounds: 1, focus: errors, accept: "true", paths: [a.txt]}
+`
+		repo := gitRepo(t)
+		fakeDM(t, "")
+		planPath, _, _ := encounter(t, repo, strings.Replace(src, "%REPO%", repo, 1))
+		if code, _, stderr := runCLI("up", "--no-dispatch", "--plan", planPath); code != 0 {
+			t.Fatalf("up: %s", stderr)
+		}
+		if code, _, stderr := runCLI("set", "unit", "polish-fix-1", "done", "--plan", planPath); code != 0 {
+			t.Fatalf("set: %s", stderr)
+		}
+
+		code, stdout, stderr := runCLI("land", "--plan", planPath)
+		if code != 1 {
+			t.Fatalf("exit %d, want 1: %s\n%s", code, stderr, stdout)
+		}
+		if !strings.Contains(stdout, `loop polish's accept "true"`) {
+			t.Fatalf("the refusal must name the loop's accept:\n%s", stdout)
+		}
+		if !strings.Contains(stdout, "--force") {
+			t.Fatalf("the refusal must name the escape:\n%s", stdout)
+		}
+	})
+
+	t.Run("a proved by note is proof", func(t *testing.T) {
+		planPath, _, _ := unprovedSetup(t, unprovedPlan)
+		if code, _, stderr := runCLI("set", "unit", "A", "done",
+			"--note", "proved by polish-review-2", "--plan", planPath); code != 0 {
+			t.Fatalf("set A: %s", stderr)
+		}
+		for _, u := range []string{"B", "C"} {
+			if code, _, stderr := runCLI("set", "unit", u, "done", "--plan", planPath); code != 0 {
+				t.Fatalf("set %s: %s", u, stderr)
+			}
+		}
+
+		// PromoteLoopFix writes this note, and it only promotes on a review
+		// that carries an accept, so the note is proof.
+		code, stdout, stderr := runCLI("land", "--plan", planPath)
+		if code != 0 {
+			t.Fatalf("exit %d, want 0: %s\n%s", code, stderr, stdout)
+		}
+		if strings.Contains(stdout, "unproved") {
+			t.Fatalf("a promoted loop fix is proved:\n%s", stdout)
+		}
+	})
+}

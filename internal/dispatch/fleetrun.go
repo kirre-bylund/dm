@@ -315,6 +315,18 @@ func (r FleetLand) Good() bool {
 	return true
 }
 
+// Unproved names the plans land refused because nothing proved their done
+// units. Each plan keeps sweeping, so this is a finding, not a stop.
+func (r FleetLand) Unproved() []string {
+	var out []string
+	for _, p := range r.Plans {
+		if len(p.Result.Unproved) > 0 {
+			out = append(out, p.Encounter)
+		}
+	}
+	return out
+}
+
 // FailedGates names the units whose accept failed on the combined tree.
 func (r FleetLand) FailedGates() []string {
 	var out []string
@@ -428,6 +440,12 @@ func landTargets(ctx context.Context, o DispatchOpts, targets []*FleetTarget) (F
 			return res, nil, false, nil
 		}
 		switch {
+		case len(r.Unproved) > 0:
+			// A plan whose done work nothing proved is refused whole: its
+			// branch stays out of the combined tree, and the sweep keeps going
+			// so a per-plan refusal never stops a fleet.
+			withheld = true
+			res.NotLanded = append(res.NotLanded, t.Encounter())
 		case r.Conflict != "" || !GatesPassed(r):
 			withheld = true
 			if len(r.Merged) > 0 || r.Conflict != "" {

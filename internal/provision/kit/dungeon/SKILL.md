@@ -707,6 +707,14 @@ dm plan clear         # delete the finished plans, keep the runs
 passed. A plan in another repo waits on that record, so a cross-plan dep
 releases only after land runs here. Marking a unit done is not enough.
 
+`land` refuses a done unit whose done is a status nobody proved: no `accept`, no
+`proved by <review>` note, and no integrator role. It names the unit, the
+command that would prove it and `--force`, then exits 1 before it cuts a branch.
+`--force` lands that unit unproved. `land --all` withholds the combined branch
+for that plan and keeps sweeping. A unit with its own `accept`, a fix a passing
+review promoted, and an integrator, whose `accept` the schema forbids, are never
+refused. Every `accept` the plan declares still runs against the merged result.
+
 Report to the operator: what landed, what is blocked and why, and which branch
 holds the result. Name the units, not the files.
 
