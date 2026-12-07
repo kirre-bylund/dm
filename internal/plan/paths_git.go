@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"dm/internal/cells"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -51,7 +52,7 @@ func blindState(dir string) (string, error) {
 		}
 	}
 	if len(marks) > 0 {
-		return "git is blind to part of this worktree: " + Truncate(strings.Join(marks, ", "), 200) +
+		return "git is blind to part of this worktree: " + cells.Truncate(strings.Join(marks, ", "), 200) +
 			" (clear it: git update-index --no-assume-unchanged <file>, --no-skip-worktree <file>)", nil
 	}
 	if mode, err := GitRun(dir, "config", "--bool", "core.fileMode"); err == nil && mode == "false" {
@@ -81,14 +82,14 @@ func forgedState(dir string) (string, error) {
 	}
 	if refs != "" {
 		return "this repo has a replace ref, so git reports a tree it does not hold: " +
-			Truncate(strings.Join(strings.Fields(refs), ", "), 100) + " (clear it: git replace -d <ref>)", nil
+			cells.Truncate(strings.Join(strings.Fields(refs), ", "), 100) + " (clear it: git replace -d <ref>)", nil
 	}
 	applied, err := appliedFilters(dir)
 	if err != nil {
 		return "", err
 	}
 	if len(applied) > 0 {
-		return "a git filter rewrites this tree: " + Truncate(strings.Join(applied, ", "), 150) +
+		return "a git filter rewrites this tree: " + cells.Truncate(strings.Join(applied, ", "), 150) +
 			" (remove the attribute or the filter's clean and smudge commands)", nil
 	}
 	return "", nil

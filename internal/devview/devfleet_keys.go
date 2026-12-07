@@ -10,12 +10,11 @@ import (
 	"fmt"
 	"io"
 
-	"dm/internal/planview"
 	"dm/internal/tui"
 )
 
 // devFleetActions is the action box's rows, in the order it paints them.
-var devFleetActions = []planview.FleetAction{
+var devFleetActions = []tui.FleetAction{
 	{Key: "f", Label: "focus the run's pane"},
 	{Key: "c", Label: "copy the pane id"},
 }
@@ -127,7 +126,7 @@ func (m devFleetModel) focusCmd(row devFleetRow) tui.Cmd {
 			return devFleetNotice{text: "no pane on this run"}
 		}
 		if session == nil {
-			return devFleetNotice{text: "cannot focus " + pane, err: planview.ErrNoSession}
+			return devFleetNotice{text: "cannot focus " + pane, err: tui.ErrNoSession}
 		}
 		if err := session.Focus(pane); err != nil {
 			return devFleetNotice{text: "cannot focus " + pane, err: err}

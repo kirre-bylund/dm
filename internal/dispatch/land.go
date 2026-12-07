@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"dm/internal/cells"
 	"dm/internal/plan"
 	"fmt"
 	"strings"
@@ -275,5 +276,5 @@ func FirstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
-	return plan.Truncate(strings.TrimSpace(s), 80)
+	return cells.Truncate(strings.TrimSpace(s), 80)
 }

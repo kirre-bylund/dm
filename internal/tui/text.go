@@ -97,6 +97,15 @@ func clipVisible(s string, budget int) string {
 	return b.String()
 }
 
+// padVisible pads s to n cells with spaces. A line already at or past n cells is
+// returned as it is.
+func padVisible(s string, n int) string {
+	if w := displayWidth(s); w < n {
+		return s + strings.Repeat(" ", n-w)
+	}
+	return s
+}
+
 // StripStyles is s with every escape sequence taken out: the text a reader
 // sees, and what a pipe gets.
 func StripStyles(s string) string {

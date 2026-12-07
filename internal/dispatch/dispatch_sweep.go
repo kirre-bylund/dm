@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"dm/internal/cells"
 	"dm/internal/fleet"
 	"dm/internal/plan"
 	"errors"
@@ -203,7 +204,7 @@ func LastLine(s string) string {
 	if line == "" {
 		line = "no output"
 	}
-	return plan.Truncate(line, 120)
+	return cells.Truncate(line, 120)
 }
 
 // Reconcile looks at every working unit and settles the ones whose lane has

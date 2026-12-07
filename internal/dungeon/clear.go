@@ -2,6 +2,7 @@ package dungeon
 
 import (
 	"context"
+	"dm/internal/cells"
 	"dm/internal/fleet"
 	"dm/internal/plan"
 	"fmt"
@@ -275,7 +276,7 @@ func finishedPlan(p plan.Plan, st plan.State, agents map[string]plan.Agent) (ok,
 			word = "unit"
 		}
 		return false, false, fmt.Sprintf("%d %s not settled: %s",
-			len(open), word, plan.Truncate(strings.Join(open, ", "), 80))
+			len(open), word, cells.Truncate(strings.Join(open, ", "), 80))
 	}
 	for _, m := range p.Minions {
 		if a, found := agents[st.AgentName(m.ID)]; found {
@@ -436,7 +437,7 @@ func settledRun(dir string, agents map[string]plan.Agent) (ok, live bool, why st
 			word = "unit"
 		}
 		return false, false, fmt.Sprintf("%d %s not settled: %s",
-			len(open), word, plan.Truncate(strings.Join(open, ", "), 80))
+			len(open), word, cells.Truncate(strings.Join(open, ", "), 80))
 	}
 	for id := range st.Minions {
 		if a, found := agents[st.AgentName(id)]; found {

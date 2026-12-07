@@ -3,6 +3,7 @@ package cells
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -136,6 +137,49 @@ func TestTextClipTailKeepsTheEnd(t *testing.T) {
 		if !strings.HasSuffix(c.s, got) {
 			t.Errorf("ClipTail(%q, %d) = %q is not a suffix", c.s, c.budget, got)
 		}
+	}
+}
+
+// Truncate counts runes where Elide counts cells. The family glyph is five runes
+// and two cells, so the two helpers cut it in different places: that is why both
+// live here.
+func TestTextTruncateCountsRunes(t *testing.T) {
+	if got := RuneLen(family); got != 5 {
+		t.Errorf("RuneLen(family) = %d, want 5", got)
+	}
+	if got := Cells(family); got != 2 {
+		t.Errorf("Cells(family) = %d, want 2", got)
+	}
+	// A rune cap of three cuts the glyph: it holds five runes.
+	if got := Truncate(family, 3); got == family || RuneLen(got) != 3 {
+		t.Errorf("Truncate(family, 3) = %q, want three runes", got)
+	}
+	// A cell budget of two holds it whole.
+	if got := Elide(family, 2); got != family {
+		t.Errorf("Elide(family, 2) = %q, want the whole glyph", got)
+	}
+	if got := Truncate("日本語", 2); got != "日…" {
+		t.Errorf("Truncate(%q, 2) = %q, want the first rune and the mark", "日本語", got)
+	}
+	if got := Truncate("abc", 1); got != "a" {
+		t.Errorf("Truncate(%q, 1) = %q, want one rune and no mark", "abc", got)
+	}
+	if got := Truncate("abc", 3); got != "abc" {
+		t.Errorf("Truncate(%q, 3) = %q, want it whole", "abc", got)
+	}
+}
+
+// Age is the short age a row prints. The clock-relative cases are the fleet
+// tests'; this pins the two the parser decides.
+func TestTextAge(t *testing.T) {
+	if got := Age(""); got != "none yet" {
+		t.Errorf("Age(\"\") = %q, want %q", got, "none yet")
+	}
+	if got := Age("yesterday"); got != "unknown" {
+		t.Errorf("Age(%q) = %q, want %q", "yesterday", got, "unknown")
+	}
+	if got := Age(time.Now().UTC().Format(time.RFC3339)); got != "just now" {
+		t.Errorf("Age(now) = %q, want %q", got, "just now")
 	}
 }
 

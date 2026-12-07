@@ -1,6 +1,7 @@
 package planview
 
 import (
+	"dm/internal/cells"
 	"dm/internal/plan"
 	"fmt"
 	"strings"
@@ -98,8 +99,8 @@ func (m viewModel) prefixBox() string {
 	}
 	keyW, labelW := 0, 0
 	for _, a := range prefixMenu {
-		keyW = max(keyW, plan.RuneLen(keyLabel(a.key)))
-		labelW = max(labelW, plan.RuneLen(a.label))
+		keyW = max(keyW, cells.RuneLen(keyLabel(a.key)))
+		labelW = max(labelW, cells.RuneLen(a.label))
 	}
 	var rows []string
 	for i := 0; i < len(prefixMenu); i += 2 {
@@ -169,7 +170,7 @@ func (m viewModel) choose(name string) (viewModel, keyAction) {
 func (m viewModel) choiceView() string {
 	width := 0
 	for _, e := range m.choosing {
-		width = max(width, plan.RuneLen(plan.ShortPath(e.Path)))
+		width = max(width, cells.RuneLen(plan.ShortPath(e.Path)))
 	}
 	var b strings.Builder
 	for i, e := range m.choosing {

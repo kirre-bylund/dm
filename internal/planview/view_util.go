@@ -1,6 +1,7 @@
 package planview
 
 import (
+	"dm/internal/cells"
 	"dm/internal/plan"
 	"strings"
 )
@@ -8,10 +9,10 @@ import (
 func idWidth(s plan.Snapshot) int {
 	w := 4
 	for _, u := range s.Units {
-		w = max(w, plan.RuneLen(displayUnitID(s, u.ID)))
+		w = max(w, cells.RuneLen(displayUnitID(s, u.ID)))
 	}
 	for _, l := range s.Loops {
-		w = max(w, plan.RuneLen(l.ID))
+		w = max(w, cells.RuneLen(l.ID))
 	}
 	return w
 }
@@ -87,13 +88,4 @@ func wrap(s string, width int) string {
 		out = append(out, line)
 	}
 	return strings.Join(out, "\n")
-}
-
-// OrDash is s, or a dash when s is empty: an absent field still reads as a
-// column.
-func OrDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
 }

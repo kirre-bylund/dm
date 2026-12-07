@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"dm/internal/cells"
 	"fmt"
 	"strings"
 	"testing"
@@ -104,7 +105,7 @@ func TestForestCapsTheIndent(t *testing.T) {
 		t.Fatalf("got %d lines, want 20", len(lines))
 	}
 	for _, l := range lines {
-		if RuneLen(l.Prefix) > maxIndent+2 {
+		if cells.RuneLen(l.Prefix) > maxIndent+2 {
 			t.Fatalf("prefix %q is deeper than the cap", l.Prefix)
 		}
 	}

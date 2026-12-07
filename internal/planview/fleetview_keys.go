@@ -66,18 +66,11 @@ func (m *fleetViewModel) key(k tui.Key) []fleetCmd {
 	return nil
 }
 
-// FleetAction is one row of a fleet's action box: the key that runs it and the
-// label the box paints. Both fleet views offer a box of these.
-type FleetAction struct {
-	Key   string
-	Label string
-}
-
-var fleetActions = []FleetAction{
-	{"f", "jump to the lane"},
-	{"h", "open the hunk session"},
-	{"c", "copy the pane id"},
-	{"e", "expand or fold failed and settled units"},
+var fleetActions = []tui.FleetAction{
+	{Key: "f", Label: "jump to the lane"},
+	{Key: "h", Label: "open the hunk session"},
+	{Key: "c", Label: "copy the pane id"},
+	{Key: "e", Label: "expand or fold failed and settled units"},
 }
 
 func (m *fleetViewModel) actionKey(k tui.Key) []fleetCmd {

@@ -1,6 +1,7 @@
 package planview
 
 import (
+	"dm/internal/cells"
 	"dm/internal/plan"
 	"dm/internal/tui"
 	"fmt"
@@ -437,8 +438,8 @@ func TestFrameNeverExceedsTheTerminal(t *testing.T) {
 			t.Fatalf("%dx%d: frame has %d lines, terminal has %d", m.width, m.height, len(lines), m.height)
 		}
 		for _, line := range lines {
-			if plan.RuneLen(line) > m.width {
-				t.Fatalf("%dx%d: line is %d wide: %q", m.width, m.height, plan.RuneLen(line), line)
+			if cells.RuneLen(line) > m.width {
+				t.Fatalf("%dx%d: line is %d wide: %q", m.width, m.height, cells.RuneLen(line), line)
 			}
 		}
 	}
@@ -529,7 +530,7 @@ func TestRowsFillTheFrameAndPinTheStatus(t *testing.T) {
 				if strings.TrimSpace(line) == "" {
 					continue
 				}
-				if got := plan.RuneLen(strings.TrimRight(line, " ")); got != tc.width-1 {
+				if got := cells.RuneLen(strings.TrimRight(line, " ")); got != tc.width-1 {
 					t.Fatalf("row %d ends at %d, want %d: %q",
 						i, got, tc.width-1, line)
 				}

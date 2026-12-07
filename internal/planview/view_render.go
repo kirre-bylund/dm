@@ -1,7 +1,9 @@
 package planview
 
 import (
+	"dm/internal/cells"
 	"dm/internal/plan"
+	"dm/internal/tui"
 	"fmt"
 	"strings"
 	"time"
@@ -327,10 +329,10 @@ func (m viewModel) unitDetailLines(u plan.UnitRow, inner int) []string {
 			tail += " (" + u.Agent + ")"
 		}
 	}
-	head += dimStyle.Render(plan.Truncate("  "+tail, max(0, inner-plan.RuneLen(u.ID)-plan.RuneLen(u.Status)-4)))
+	head += dimStyle.Render(cells.Truncate("  "+tail, max(0, inner-cells.RuneLen(u.ID)-cells.RuneLen(u.Status)-4)))
 	lines = append(lines, head)
 
-	lines = append(lines, plan.Truncate(collapseSpace(u.Goal), inner))
+	lines = append(lines, cells.Truncate(collapseSpace(u.Goal), inner))
 
 	deps := fmt.Sprintf("deps %d/%d", u.DepsDone, u.DepsTotal)
 	if len(u.WaitsOn) > 0 {
@@ -338,25 +340,25 @@ func (m viewModel) unitDetailLines(u plan.UnitRow, inner int) []string {
 	} else if len(u.Inputs) > 0 {
 		deps += " · all inputs landed"
 	}
-	lines = append(lines, dimStyle.Render(plan.Truncate(deps, inner)))
+	lines = append(lines, dimStyle.Render(cells.Truncate(deps, inner)))
 
 	if u.Note != "" {
-		lines = append(lines, plan.Truncate("note: "+collapseSpace(u.Note), inner))
+		lines = append(lines, cells.Truncate("note: "+collapseSpace(u.Note), inner))
 	} else if us, ok := m.state.Units[u.ID]; ok && len(us.History) > 0 {
 		last := us.History[len(us.History)-1]
 		when := last.At
 		if t, err := time.Parse(time.RFC3339, last.At); err == nil {
 			when = t.Local().Format("15:04")
 		}
-		line := fmt.Sprintf("%s %s → %s", when, OrDash(last.From), last.To)
+		line := fmt.Sprintf("%s %s → %s", when, tui.OrDash(last.From), last.To)
 		if last.Note != "" {
 			line += "  " + collapseSpace(last.Note)
 		}
-		lines = append(lines, dimStyle.Render(plan.Truncate(line, inner)))
+		lines = append(lines, dimStyle.Render(cells.Truncate(line, inner)))
 	}
 
 	if u.Link != "" {
-		lines = append(lines, dimStyle.Render(plan.Truncate("link: "+u.Link, inner)))
+		lines = append(lines, dimStyle.Render(cells.Truncate("link: "+u.Link, inner)))
 	}
 	return lines
 }
@@ -367,20 +369,20 @@ func (m viewModel) unitDetailLines(u plan.UnitRow, inner int) []string {
 func (m viewModel) loopDetailLines(l plan.LoopRow, inner int) []string {
 	head := titleStyle.Render(l.ID) + "  " + statusStyles[l.State].Render(l.State) + dimStyle.Render("  loop")
 	lines := []string{head}
-	lines = append(lines, plan.Truncate("focus: "+collapseSpace(l.Focus), inner))
+	lines = append(lines, cells.Truncate("focus: "+collapseSpace(l.Focus), inner))
 
 	rows := m.loopRounds(l)
 	if len(rows) == 0 {
-		lines = append(lines, dimStyle.Render(plan.Truncate(fmt.Sprintf("cap: %d", l.Rounds), inner)))
+		lines = append(lines, dimStyle.Render(cells.Truncate(fmt.Sprintf("cap: %d", l.Rounds), inner)))
 	} else {
-		lines = append(lines, dimStyle.Render(plan.Truncate(fmt.Sprintf("round %d/%d", l.Round, l.Rounds), inner)))
+		lines = append(lines, dimStyle.Render(cells.Truncate(fmt.Sprintf("round %d/%d", l.Round, l.Rounds), inner)))
 		if u, ok := m.roundPick(rows[m.currentRoundIndex(l)]); ok {
 			kind, round, _ := plan.LoopChildKind(l.ID, u.ID)
 			now := fmt.Sprintf("%s, round %d", kind, round)
-			lines = append(lines, plan.Truncate("now: "+now+" · "+collapseSpace(u.Goal), inner))
+			lines = append(lines, cells.Truncate("now: "+now+" · "+collapseSpace(u.Goal), inner))
 		}
 	}
-	lines = append(lines, dimStyle.Render(plan.Truncate("d opens the round timeline", inner)))
+	lines = append(lines, dimStyle.Render(cells.Truncate("d opens the round timeline", inner)))
 	return lines
 }
 

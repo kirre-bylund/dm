@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"dm/internal/cells"
 	"path/filepath"
 	"strings"
 )
@@ -92,7 +93,7 @@ func GuardHead(p Plan, m Minion) string {
 // paths. It carries the remedy, because a lane that merges a landed branch now
 // hits this the normal way and the fix is a wider path, not a smaller merge.
 func outsideNote(id string, outside []string) string {
-	return "changed files outside your paths: " + Truncate(strings.Join(outside, ", "), 100) +
+	return "changed files outside your paths: " + cells.Truncate(strings.Join(outside, ", "), 100) +
 		" (if you merged a landed branch, widen this unit's paths to cover it: " +
 		"dm plan edit unit " + id + " --paths-add '<glob>')"
 }
@@ -168,7 +169,7 @@ func BlockedByWorktree(planPath string, p Plan, st *State, u Unit, m Minion) (bo
 		return false, ""
 	}
 	if note, err := blindState(w.dir); err != nil {
-		st.recordStatus(u.ID, "blocked", "could not read the unit's worktree: "+Truncate(err.Error(), 200))
+		st.recordStatus(u.ID, "blocked", "could not read the unit's worktree: "+cells.Truncate(err.Error(), 200))
 		return true, ""
 	} else if note != "" {
 		st.recordStatus(u.ID, "blocked", note)
@@ -176,7 +177,7 @@ func BlockedByWorktree(planPath string, p Plan, st *State, u Unit, m Minion) (bo
 	}
 	changed, uncommitted, err := changedSince(w.dir, head)
 	if err != nil {
-		st.recordStatus(u.ID, "blocked", "could not check the unit's changes: "+Truncate(err.Error(), 200))
+		st.recordStatus(u.ID, "blocked", "could not check the unit's changes: "+cells.Truncate(err.Error(), 200))
 		return true, ""
 	}
 	return w.judge(changed, uncommitted)
@@ -225,19 +226,19 @@ func (w worktreeJudge) judge(changed, uncommitted []string) (bool, string) {
 	}
 	note := ""
 	if len(committed) > 0 && Writes(m.Role) {
-		note = "work already committed in your paths: " + Truncate(strings.Join(committed, " "), 100)
+		note = "work already committed in your paths: " + cells.Truncate(strings.Join(committed, " "), 100)
 	}
 	switch {
 	case len(mine) == 0:
 		return false, note
 	case !Writes(m.Role):
-		st.recordStatus(u.ID, "blocked", "uncommitted work in "+Truncate(strings.Join(mine, " "), 100))
+		st.recordStatus(u.ID, "blocked", "uncommitted work in "+cells.Truncate(strings.Join(mine, " "), 100))
 		return true, ""
 	}
 	message := "dungeon: commit lane work for unit " + u.ID
 	if err := commitLaneWork(w.dir, message, mine); err != nil {
 		st.recordStatus(u.ID, "blocked", "could not commit work in "+
-			Truncate(strings.Join(mine, " "), 100)+": "+err.Error())
+			cells.Truncate(strings.Join(mine, " "), 100)+": "+err.Error())
 		return true, ""
 	}
 	return false, note

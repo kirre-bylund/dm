@@ -481,13 +481,13 @@ func TestFleetActionBoxIsDrawnAndFlushRight(t *testing.T) {
 	_, m, _ := fleetViewFixture(t)
 	m.overlay = "actions"
 	out := m.View()
-	for _, want := range []string{FleetTheme.Glyphs.BorderTopLeft, "jump to the lane", "esc closes"} {
+	for _, want := range []string{tui.FleetTheme.Glyphs.BorderTopLeft, "jump to the lane", "esc closes"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
 	}
 	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "jump to the lane") && !strings.HasSuffix(line, FleetTheme.Glyphs.BorderVertical) {
+		if strings.Contains(line, "jump to the lane") && !strings.HasSuffix(line, tui.FleetTheme.Glyphs.BorderVertical) {
 			t.Fatalf("the box must reach the frame edge: %q", line)
 		}
 	}
@@ -585,8 +585,8 @@ func TestFleetPlanPaneKeepsThePlansColours(t *testing.T) {
 	}
 	// The fleet's own rows keep the rail's colours.
 	rail := theme.Style{
-		Fg: toColor(FleetTheme.Palette.RailText),
-		Bg: toColor(FleetTheme.Palette.RailBG),
+		Fg: toColor(tui.FleetTheme.Palette.RailText),
+		Bg: toColor(tui.FleetTheme.Palette.RailBG),
 	}.SGR()
 	if !strings.Contains(fleet, rail) {
 		t.Fatalf("the fleet rows lost the rail colours %q", rail)
