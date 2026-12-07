@@ -49,11 +49,22 @@ registry before you start anything long-lived:
 dm dev ls --json | jq -r '.[] | select(.live) | [.pid, (.ports // [] | join(",")), .worktree, .command] | @tsv'
 ```
 
-A live row names a run you share the machine with. Start your server through
-`dm dev`, so the next agent sees it too:
+A live row names a run you share the machine with. Start anything long-lived
+on the shelf, because a foreground dev server never returns your tool call:
 
 ```sh
-dm dev npm run dev
+dm dev --shelf npm run dev     # prints the pane id, returns at once
+```
+
+Keep the pane id. `dm dev ls --json` carries it as `pane`, so a later turn
+reads the server's output with `dm read <pane>`. The grid stays as it was,
+and the registry keeps the run's repo, worktree and ports.
+
+A command whose result you need runs in the foreground, without `--shelf`: it
+returns the command's own exit code.
+
+```sh
+dm dev go test ./...
 ```
 
 Before you kill a process because a port is taken, ask who holds it:
