@@ -32,8 +32,8 @@ func runDevVerb(root string, args []string) error {
 	if len(args) > 0 && args[0] == devShelfFlag {
 		return devShelf(root, args[1:])
 	}
-	// The fleet view parses its own flags: --interval and --once are the
-	// view's, and the group's table holds no field for either.
+	// The fleet view is a row of its own, so it parses before the group's
+	// table is read: its flags are the view's and the bare group has none.
 	if len(args) > 0 && args[0] == "fleet" {
 		return devFleet(root, args[1:])
 	}
@@ -135,23 +135,19 @@ func devPaneName(cwd string, args []string) string {
 	return strings.TrimRight(name[:cut], ": ")
 }
 
-// devFleet opens the read-only view over the registry: `dm dev fleet`. It
-// parses its own flags, because a duration and a one-shot switch are the view's
-// and the group's parser binds no field for them.
+// devFleet opens the read-only view over the registry: `dm dev fleet`. The
+// row carries its flags, so the parse, the defaults and the session resolution
+// are the ones every other verb takes.
 func devFleet(root string, args []string) error {
 	c := newFlagsAt(root, "dev fleet")
-	c.fs.StringVar(&c.session, "s", c.session, "session name")
-	interval := c.fs.Duration("interval", time.Second, "how often to re-read the registry")
-	once := c.fs.Bool("once", false, "print one frame and exit")
-	if err := c.fs.Parse(args); err != nil {
+	if err := c.parse(args); err != nil {
 		return err
 	}
-	if c.fs.NArg() > 0 {
-		return fmt.Errorf("dev fleet: unexpected argument %q", c.fs.Arg(0))
+	if err := c.extraArg(0); err != nil {
+		return err
 	}
-	c.resolveSession()
 	code := devview.RunDevFleet(context.Background(), devview.DevFleetOptions{
-		Interval: *interval, Once: *once, Root: root,
+		Interval: c.interval, Once: c.once, Root: root,
 		Session: devFleetSession{root: root, session: c.session},
 		Out:     os.Stdout, ErrOut: os.Stderr,
 	})
@@ -237,8 +233,9 @@ type devListing struct {
 }
 
 // devListings reads the registry under root, drops the files it cannot use
-// with a line on stderr, reads each run's live ports, and sorts by repo then
-// start time.
+// with a line on stderr, reads each run's live ports, and sorts live rows
+// before stale ones, then by repo, then by start time. A dead run never sits
+// above a live one.
 func devListings(root string) ([]devListing, error) {
 	entries, err := dev.List(root)
 	if err != nil {
@@ -260,6 +257,9 @@ func devListings(root string) ([]devListing, error) {
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i].entry, out[j].entry
+		if a.Live != b.Live {
+			return a.Live
+		}
 		if a.Repo != b.Repo {
 			return a.Repo < b.Repo
 		}

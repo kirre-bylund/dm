@@ -122,6 +122,35 @@ func TestDevRunReturnsTheExitCode(t *testing.T) {
 	}
 }
 
+// TestDevRunPrunesAStaleRecord proves a start drops the planted record of a run
+// that is gone before it writes its own, and that its own record goes when the
+// command exits.
+func TestDevRunPrunesAStaleRecord(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	dir := dev.DirAt(h.stateDir())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A record written by hand, with no lock held: the run it describes is
+	// gone, so Prune owns it.
+	planted := dev.RecordName(999999)
+	b, err := json.Marshal(dev.Record{PID: 999999, Command: "go run .", Started: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, planted), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := h.run("dev", "sh", "-c", "exit 0")
+	if !strings.Contains(out, "dm: dropped stale record "+planted) {
+		t.Errorf("dm dev did not name the dropped record:\n%s", out)
+	}
+	if files := devRecordFiles(t, h); len(files) != 0 {
+		t.Fatalf("after the run the registry still holds %v, want nothing", files)
+	}
+}
+
 // TestDevStaleRecordShowsAndIsRemoved proves a record with no lock reads as
 // stale, --live hides it, and rm --stale drops it.
 func TestDevStaleRecordShowsAndIsRemoved(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -146,6 +147,85 @@ func TestRunRemovesTheRecordAndReturnsTheChildsExitCode(t *testing.T) {
 	}
 }
 
+// TestRunPrunesAStaleSiblingBeforeItWrites proves a start drops the record of a
+// supervisor that died, names it on stderr, and leaves nothing of its own once
+// the command exits.
+func TestRunPrunesAStaleSiblingBeforeItWrites(t *testing.T) {
+	root := t.TempDir()
+	plantStale(t, root, "999999.json")
+	s := startSupervisor(t, root, "sh", "-c", "exit 0")
+	if code := s.wait(t); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	output, err := os.ReadFile(s.log.Name())
+	if err != nil {
+		t.Fatalf("read the supervisor's output: %v", err)
+	}
+	if !strings.Contains(string(output), "dm: dropped stale record 999999.json") {
+		t.Fatalf("the supervisor did not name the dropped record:\n%s", output)
+	}
+	entries, err := List(root)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("after the run the registry holds %+v, want nothing", entries)
+	}
+}
+
+// TestRunKeepsALiveSibling proves a start never drops a record whose lock is
+// held: the run it describes is alive.
+func TestRunKeepsALiveSibling(t *testing.T) {
+	root := t.TempDir()
+	lk, err := Create(root, "100.json", Record{PID: 100, Repo: "/r", Command: "go run .", Started: time.Now().UTC()})
+	if err != nil {
+		t.Fatalf("create the live sibling: %v", err)
+	}
+	defer func() { _ = lk.Release() }()
+	s := startSupervisor(t, root, "sh", "-c", "exit 0")
+	if code := s.wait(t); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	entries, err := List(root)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name != "100.json" || !entries[0].Live {
+		t.Fatalf("the registry holds %+v, want the live 100.json alone", entries)
+	}
+	output, err := os.ReadFile(s.log.Name())
+	if err != nil {
+		t.Fatalf("read the supervisor's output: %v", err)
+	}
+	if strings.Contains(string(output), "dropped stale record 100.json") {
+		t.Fatalf("a live record was dropped:\n%s", output)
+	}
+}
+
+// TestRunStartFailureDropsTheRecordItWrote proves a command the kernel refuses
+// after LookPath accepted it leaves no pid 0 file behind for Prune to find.
+func TestRunStartFailureDropsTheRecordItWrote(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("DM_STATE", root)
+	prog := filepath.Join(t.TempDir(), "no-interpreter")
+	if err := os.WriteFile(prog, []byte("#!/nonexistent-dm-dev-interpreter\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// LookPath accepts the executable bit; the kernel refuses the missing
+	// interpreter at Start, which is the one failure after Create.
+	code, err := Run([]string{prog}, nil)
+	if err == nil || code != 1 {
+		t.Fatalf("Run(%s) = %d, %v; want 1 and an error", prog, code, err)
+	}
+	entries, listErr := List(root)
+	if listErr != nil {
+		t.Fatalf("list: %v", listErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("a failed Start left %+v, want no record", entries)
+	}
+}
+
 func TestRunRefusesAnUnknownCommand(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("DM_STATE", root)
@@ -168,6 +248,22 @@ func TestRunRefusesAnEmptyArgv(t *testing.T) {
 		if code, err := Run(argv, nil); err == nil || code != 1 {
 			t.Fatalf("Run(%q) = %d, %v; want 1 and an error", argv, code, err)
 		}
+	}
+}
+
+// plantStale writes a record file under name with no lock held, so the run it
+// describes reads stale: the shape a killed supervisor leaves.
+func plantStale(t *testing.T, root, name string) {
+	t.Helper()
+	if err := os.MkdirAll(DirAt(root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(Record{PID: 999999, Repo: "/r", Command: "go run .", Started: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(DirAt(root), name), b, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 

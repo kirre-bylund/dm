@@ -54,6 +54,7 @@ type cmdFlags struct {
 	limit        int
 	after        int
 	timeout      time.Duration
+	interval     time.Duration
 	dry          bool
 	all          bool
 	raw          bool
@@ -62,6 +63,7 @@ type cmdFlags struct {
 	check        bool
 	live         bool
 	stale        bool
+	once         bool
 	print        bool
 	uninstall    bool
 	args         []string
@@ -279,7 +281,7 @@ func reorder(args []string) []string {
 // semantics do not move. A table row with no binding is a mistake in the
 // table, and register reports it rather than panicking mid-parse.
 func (c *cmdFlags) register(name, desc string) error {
-	if c.registerSession(name, desc) || c.registerSecret(name, desc) || c.registerPlugin(name, desc) {
+	if c.registerSession(name, desc) || c.registerSecret(name, desc) || c.registerPlugin(name, desc) || c.registerDev(name, desc) {
 		return nil
 	}
 	return fmt.Errorf("cli: no field binding for flag %s", name)
@@ -408,6 +410,21 @@ func (c *cmdFlags) registerPlugin(name, desc string) bool {
 	return true
 }
 
+// registerDev binds the flags the dev view carries: the interval it re-reads
+// the registry on and the one-frame switch. The view parses them from its own
+// row, so its help and the pages show what it reads.
+func (c *cmdFlags) registerDev(name, desc string) bool {
+	switch name {
+	case "interval":
+		c.fs.DurationVar(&c.interval, "interval", time.Second, desc)
+	case "once":
+		c.fs.BoolVar(&c.once, "once", false, desc)
+	default:
+		return false
+	}
+	return true
+}
+
 // repeatValue is a repeatable flag value: --env KEY=VALUE or --argv WORD.
 // Each occurrence appends one entry, so a flag can take several.
 type repeatValue struct{ p *[]string }
@@ -487,6 +504,7 @@ var withValue = map[string]bool{
 	"-seq": true, "--seq": true, "-from": true, "--from": true,
 	"-prefix": true, "--prefix": true, "-after": true, "--after": true,
 	"-limit": true, "--limit": true, "-timeout": true, "--timeout": true,
+	"-interval": true, "--interval": true,
 	"-tool": true, "--tool": true, "-ref": true, "--ref": true,
 	"-env": true, "--env": true,
 	"-argv": true, "--argv": true,
