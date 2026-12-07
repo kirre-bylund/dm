@@ -24,7 +24,7 @@ func TestRunHelper(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &argv); err != nil {
 		t.Fatalf("DM_DEV_RUN_ARGS: %v", err)
 	}
-	code, err := Run(argv, nil)
+	code, err := Run(argv, "", nil)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestRunStartFailureDropsTheRecordItWrote(t *testing.T) {
 	}
 	// LookPath accepts the executable bit; the kernel refuses the missing
 	// interpreter at Start, which is the one failure after Create.
-	code, err := Run([]string{prog}, nil)
+	code, err := Run([]string{prog}, "", nil)
 	if err == nil || code != 1 {
 		t.Fatalf("Run(%s) = %d, %v; want 1 and an error", prog, code, err)
 	}
@@ -229,7 +229,7 @@ func TestRunStartFailureDropsTheRecordItWrote(t *testing.T) {
 func TestRunRefusesAnUnknownCommand(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("DM_STATE", root)
-	code, err := Run([]string{"/nonexistent-dm-dev-command"}, nil)
+	code, err := Run([]string{"/nonexistent-dm-dev-command"}, "", nil)
 	if err == nil {
 		t.Fatal("Run started a command that does not exist")
 	}
@@ -245,7 +245,7 @@ func TestRunRefusesAnEmptyArgv(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("DM_STATE", root)
 	for _, argv := range [][]string{nil, {""}} {
-		if code, err := Run(argv, nil); err == nil || code != 1 {
+		if code, err := Run(argv, "", nil); err == nil || code != 1 {
 			t.Fatalf("Run(%q) = %d, %v; want 1 and an error", argv, code, err)
 		}
 	}

@@ -25,6 +25,7 @@ import (
 type devListRow struct {
 	Live    bool   `json:"live"`
 	PID     int    `json:"pid"`
+	Task    string `json:"task"`
 	Command string `json:"command"`
 	Ports   []int  `json:"ports"`
 	Pane    string `json:"pane"`
@@ -364,5 +365,113 @@ func TestDevFleetOnceNamesTheRun(t *testing.T) {
 	// The view writes nothing: the record is the file it was handed.
 	if got, err := os.ReadFile(path); err != nil || string(got) != string(b) {
 		t.Errorf("dm dev fleet changed its record: %v, %q", err, got)
+	}
+}
+
+// devDeclRepo writes one .dm/dev.kdl into a temp repo and returns its directory:
+// the declaration `dm dev up` reads from the working directory.
+func devDeclRepo(t *testing.T, src string) string {
+	t.Helper()
+	repo := t.TempDir()
+	dm := filepath.Join(repo, ".dm")
+	if err := os.MkdirAll(dm, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dm, "dev.kdl"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+// devFromRepo runs one dm dev verb from inside repo, in the caller's pane of a
+// real session: the two names the shelf split needs.
+func devFromRepo(t *testing.T, h *harness, repo, session, pane string, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command(h.bin, args...)
+	cmd.Dir = repo
+	cmd.Env = append(append([]string{}, h.env...), "DM_SESSION="+session, "DM_PANE="+pane)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// TestDevUpStartsADeclaredTask proves the declaration end to end: up picks the
+// default task, prints the pane id and what answered, the record the pane writes
+// carries the task, and down stops that run and frees its lock.
+func TestDevUpStartsADeclaredTask(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.run("new", "-s", "devenv")
+	pane := h.focus("devenv")
+
+	repo := devDeclRepo(t, `default-task "tick"
+
+task "tick" {
+    cmd "sleep 2; true"
+    ready { delay "300ms" }
+}
+`)
+	out, err := devFromRepo(t, h, repo, "devenv", pane, "dev", "up")
+	if err != nil {
+		t.Fatalf("dm dev up: %v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	id := strings.TrimSpace(lines[0])
+	if id == "" || id == "ready:" {
+		t.Fatalf("dm dev up printed no pane id: %q", out)
+	}
+	if len(lines) < 2 || !strings.Contains(lines[1], "ready: delay 300ms") {
+		t.Fatalf("dm dev up did not print what answered: %q", out)
+	}
+
+	// The pane's own dm dev writes the record with the task the pane's argv
+	// carried, so the registry matches this run by name.
+	deadline := time.Now().Add(10 * time.Second)
+	var seen devListRow
+	for time.Now().Before(deadline) {
+		for _, row := range devList(t, h) {
+			if row.Live && row.Pane == id {
+				seen = row
+			}
+		}
+		if seen.Pane != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if seen.Pane != id {
+		t.Fatalf("dm dev ls never named the task's pane %s as a live run", id)
+	}
+	if seen.Task != "tick" {
+		t.Fatalf("the record task = %q, want the declared tick", seen.Task)
+	}
+	if seen.Command != "sh -c sleep 2; true" {
+		t.Fatalf("the record command = %q, want the task's shell argv", seen.Command)
+	}
+
+	// A second up for the same task is refused while the first runs.
+	if out, err := devFromRepo(t, h, repo, "devenv", pane, "dev", "up"); err == nil {
+		t.Fatalf("a second dm dev up was accepted:\n%s", out)
+	} else if !strings.Contains(out, "already running") || !strings.Contains(out, id) {
+		t.Fatalf("the second up did not name the live pane:\n%s", out)
+	}
+
+	out, err = devFromRepo(t, h, repo, "devenv", pane, "dev", "down")
+	if err != nil {
+		t.Fatalf("dm dev down: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "stopped tick") {
+		t.Fatalf("dm dev down printed %q, want the stopped task named", out)
+	}
+	// The lock is free, so nothing reads live any more. The file may stay for
+	// the next run to prune, so the live bands are what the test reads.
+	deadline = time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if live := devList(t, h, "--live"); len(live) == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if live := devList(t, h, "--live"); len(live) != 0 {
+		t.Fatalf("dm dev down left %d live record(s): %+v", len(live), live)
 	}
 }

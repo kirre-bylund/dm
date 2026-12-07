@@ -131,7 +131,7 @@ var flagDefaults = map[string]string{
 	"pane": "", "tool-call": "", "spec": "-",
 	"check": "false", "print": "false", "uninstall": "false",
 	"live": "false", "stale": "false", "shelf": "false",
-	"interval": "1s", "once": "false",
+	"interval": "1s", "once": "false", "no-wait": "false", "task": "",
 }
 
 // TestFlagDefaultsSurvivePerVerbRegistration proves the per-verb sets keep
@@ -176,7 +176,7 @@ var fieldFlag = map[string]string{
 	"webRestart": "restart",
 	"check":      "check", "print": "print", "uninstall": "uninstall",
 	"live": "live", "stale": "stale",
-	"interval": "interval", "once": "once",
+	"interval": "interval", "once": "once", "noWait": "no-wait",
 }
 
 // cmdFlagsMethods are the methods the walk recurses into. parse is missing on
@@ -348,7 +348,7 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 					reads := map[string]bool{}
 					walk(cc, reads, map[string]bool{fn.Name.Name: true})
 					declared := declaredOf(prefix + label)
-					if len(declared) == 0 {
+					if !verbRowExists(prefix + label) {
 						t.Errorf("%s case %q maps to no table row", fn.Name.Name, prefix+label)
 						continue
 					}
@@ -589,4 +589,15 @@ func TestBareFlagUsageCarriesTheGroupedSurface(t *testing.T) {
 			t.Errorf("top-level usage does not carry the %q section", want)
 		}
 	}
+}
+
+// verbRowExists reports whether the clidoc table carries a row for label. A row
+// that declares no flags is still a row: its verb reads none.
+func verbRowExists(label string) bool {
+	for _, v := range clidoc.Verbs() {
+		if v == label {
+			return true
+		}
+	}
+	return false
 }

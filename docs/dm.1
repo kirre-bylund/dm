@@ -382,7 +382,30 @@ run a command and register it under its repo, worktree and branch
 .br
 \fB--shelf\fP run the command in its own shelved pane
 .br
+\fB--task name\fP the declared task this run belongs to, ahead of the command
+.br
 Example: \fBdm dev go run .\fP
+.TP
+\fBdm dev up [task] [--no-wait] [--json]\fP
+start a declared task in a shelf pane and wait for it
+.br
+\fB--no-wait\fP return as soon as the pane exists
+.br
+\fB--json\fP print JSON
+.br
+Example: \fBdm dev up\fP
+.TP
+\fBdm dev down [task]\fP
+stop the run this worktree registered for a task
+.br
+Example: \fBdm dev down\fP
+.TP
+\fBdm dev tasks [--json]\fP
+list the tasks .dm/dev.kdl declares and their state
+.br
+\fB--json\fP print JSON
+.br
+Example: \fBdm dev tasks\fP
 .TP
 \fBdm dev ls [--json] [--live]\fP
 list the registered dev runs, live or stale

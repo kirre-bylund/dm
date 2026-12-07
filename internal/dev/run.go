@@ -16,6 +16,9 @@ import (
 // exactly the child's life. The child inherits stdin, stdout, stderr and the
 // environment. stderr is the child's stderr; os.Stderr stands in when it is nil.
 //
+// task is the declared dev task the run belongs to, and reaches the record so
+// `dm dev down` can match this run by name. It is empty for an ad hoc run.
+//
 // Run is a wrapper, never an exec: it stays the parent so it can hold the
 // record's lock, remove the record when the command ends, and return the
 // command's exit code. A signalled child yields 128+signal, like a shell. A
@@ -24,7 +27,7 @@ import (
 //
 // Run refuses before it writes: an empty argv or a command exec.LookPath cannot
 // find leaves the registry untouched, so a typo leaves nothing behind.
-func Run(argv []string, stderr io.Writer) (int, error) {
+func Run(argv []string, task string, stderr io.Writer) (int, error) {
 	if len(argv) == 0 || argv[0] == "" {
 		return 1, errors.New("dev: no command to run")
 	}
@@ -46,6 +49,7 @@ func Run(argv []string, stderr io.Writer) (int, error) {
 		Started:  time.Now().UTC(),
 		Session:  id.Session,
 		Pane:     id.Pane,
+		Task:     task,
 	}
 	root := paths.StateDir()
 	// The prune lines go to the caller's stderr, the stream the command would

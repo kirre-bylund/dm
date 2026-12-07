@@ -26,6 +26,15 @@ import (
 // flag meant for the command never reaches dm's own flag parser: `dm dev go
 // run . -v` must reach go unchanged.
 func runDevVerb(root string, args []string) error {
+	// A declared task's pane runs this same group with the task named ahead of
+	// the command: `dm dev --task <name> <cmd...>`. The word comes before the
+	// subverb check, because the rest of the argv is the command, not dm's.
+	if len(args) > 0 && args[0] == devTaskFlag {
+		if len(args) < 3 {
+			return fmt.Errorf("dev --task needs a task name and a command")
+		}
+		return devRun(args[2:], args[1])
+	}
 	// The shelf flag comes before the subverb check, because it takes the
 	// whole group: `dm dev --shelf <command>` is one split request, not a
 	// command dm runs itself.
@@ -49,10 +58,10 @@ func runDevVerb(root string, args []string) error {
 	// An explicit -- strips the escape and runs the rest as the command, so a
 	// command whose first word is a dm subverb can still be started.
 	if first == "--" {
-		return devRun(args[1:])
+		return devRun(args[1:], "")
 	}
 	if clidoc.VerbFlags("dev "+first) == nil {
-		return devRun(args)
+		return devRun(args, "")
 	}
 	c := newFlagsAt(root, "dev")
 	if err := c.parse(args); err != nil {
@@ -63,6 +72,9 @@ func runDevVerb(root string, args []string) error {
 
 // devShelfFlag is the word that runs the command in its own shelved pane.
 const devShelfFlag = "--shelf"
+
+// devTaskFlag is the word a declared task's pane carries ahead of its command.
+const devTaskFlag = "--task"
 
 // devShelf opens one pane on the shelf and starts the command in it. The
 // request carries the pane to split, the program to run and the name the pane
@@ -125,6 +137,12 @@ func devPaneName(cwd string, args []string) string {
 	if folder := paths.FolderName(cwd); folder != "" {
 		name = folder + ": " + name
 	}
+	return capDevPaneName(name)
+}
+
+// capDevPaneName cuts a pane name to the cap on a rune boundary, so the split is
+// never refused for a name dm built.
+func capDevPaneName(name string) string {
 	if len(name) <= maxDevPaneName {
 		return name
 	}
@@ -199,6 +217,12 @@ func (s devFleetSession) Focus(pane string) error {
 // because the table is the parse-time source of truth.
 func devVerb(c *cmdFlags) error {
 	switch c.args[0] {
+	case "tasks":
+		return devTasks(c)
+	case "up":
+		return devUp(c)
+	case "down":
+		return devDown(c)
 	case "ls":
 		return devLs(c)
 	case "port":
@@ -206,14 +230,14 @@ func devVerb(c *cmdFlags) error {
 	case "rm":
 		return devRm(c)
 	}
-	return fmt.Errorf("dev: unknown verb %q: want ls, port or rm", c.args[0])
+	return fmt.Errorf("dev: unknown verb %q: want tasks, up, down, ls, port or rm", c.args[0])
 }
 
 // devRun runs the command under the registry and returns its exit code through
 // os.Exit, the way dm wait mirrors the command it ran. A run that never
 // started is an error, which main turns into exit 1.
-func devRun(args []string) error {
-	code, err := dev.Run(args, os.Stderr)
+func devRun(args []string, task string) error {
+	code, err := dev.Run(args, task, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -309,6 +333,7 @@ type devListingJSON struct {
 	Started  time.Time `json:"started"`
 	Session  string    `json:"session"`
 	Pane     string    `json:"pane"`
+	Task     string    `json:"task"`
 	Ports    []int     `json:"ports"`
 }
 
@@ -328,6 +353,7 @@ func printDevListingsJSON(listings []devListing) error {
 			Started:  r.Started,
 			Session:  r.Session,
 			Pane:     r.Pane,
+			Task:     r.Task,
 			Ports:    l.ports,
 		})
 	}
@@ -339,19 +365,19 @@ func printDevListingsJSON(listings []devListing) error {
 	return nil
 }
 
-// printDevTable prints the registry as PID LIVE PORTS REPO WORKTREE BRANCH
+// printDevTable prints the registry as PID LIVE TASK PORTS REPO WORKTREE BRANCH
 // COMMAND, the columns a reader scans for "what runs from where".
 func printDevTable(listings []devListing) {
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "PID\tLIVE\tPORTS\tREPO\tWORKTREE\tBRANCH\tCOMMAND")
+	fmt.Fprintln(w, "PID\tLIVE\tTASK\tPORTS\tREPO\tWORKTREE\tBRANCH\tCOMMAND")
 	for _, l := range listings {
 		r := l.entry.Record
 		live := "no"
 		if l.entry.Live {
 			live = "yes"
 		}
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			r.PID, live, devPortsCell(l), devCell(orDash(r.Repo)), devCell(orDash(r.Worktree)), devCell(orDash(r.Branch)), devCell(r.Command))
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			r.PID, live, devCell(orDash(r.Task)), devPortsCell(l), devCell(orDash(r.Repo)), devCell(orDash(r.Worktree)), devCell(orDash(r.Branch)), devCell(r.Command))
 	}
 	_ = w.Flush()
 }

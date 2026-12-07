@@ -95,7 +95,7 @@ func TestCreateWritesEveryFieldAt0600(t *testing.T) {
 	if err := json.Unmarshal(data, &keys); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"pid", "repo", "worktree", "branch", "cwd", "command", "argv", "started", "session", "pane"}
+	want := []string{"pid", "repo", "worktree", "branch", "cwd", "command", "argv", "started", "session", "pane", "task"}
 	if len(keys) != len(want) {
 		t.Fatalf("record has %d keys (%v), want %d", len(keys), keys, len(want))
 	}
