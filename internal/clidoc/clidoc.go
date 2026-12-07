@@ -44,6 +44,7 @@ const (
 	groupPanes    = "panes"
 	groupWindows  = "windows and workspaces"
 	groupObserve  = "observe"
+	groupDev      = "dev"
 	groupBox      = "message box"
 	groupAsk      = "ask"
 	groupForm     = "form"
@@ -63,6 +64,7 @@ var cliGroups = []struct {
 	{groupPanes, "Panes"},
 	{groupWindows, "Windows and workspaces"},
 	{groupObserve, "Observe"},
+	{groupDev, "Dev"},
 	{groupBox, "Message box"},
 	{groupAsk, "Ask"},
 	{groupForm, "Form"},
@@ -78,6 +80,7 @@ var cliCommands = concatCommands(
 	sessionCommands,
 	paneCommands,
 	observeCommands,
+	devCommands,
 	askCommands,
 	opsCommands,
 )

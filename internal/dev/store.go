@@ -1,0 +1,184 @@
+package dev
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// ErrLive reports a record whose lock another process holds. The run is alive,
+// so the file is not stale and must not be deleted.
+var ErrLive = errors.New("dev: record is held by a live run")
+
+// ErrUnsupported reports that this platform cannot lock a record file. Without
+// the lock there is no liveness signal, and the registry refuses to guess.
+var ErrUnsupported = errors.New("dev: record locks are not supported on this platform")
+
+// Entry is one record file as List found it.
+type Entry struct {
+	// Name is the record's file name in the registry directory.
+	Name string
+	// Record is the decoded file. It is the zero Record when Err is set.
+	Record
+	// Live reports that some process holds the file's lock: the run is alive.
+	Live bool
+	// Err names a file the registry could not use. One broken file must not
+	// hide the others, so List reports it and carries on.
+	Err error
+}
+
+// Create opens the record file called name, takes its lock without waiting,
+// writes rec and syncs it. The caller holds the lock until it releases it, so
+// the record reads live for exactly the run's life.
+//
+// A stale file at the same path is reused: its dead holder left no lock, and
+// overwriting it is the point. A held file is a caller bug, because one pid
+// cannot be live twice, so Create reports ErrLive instead of waiting.
+func Create(root, name string, rec Record) (*Lock, error) {
+	if !plainName(name) {
+		return nil, fmt.Errorf("dev: %q is not a record name", name)
+	}
+	dir := DirAt(root)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("dev: create %s: %w", dir, err)
+	}
+	path := filepath.Join(dir, name)
+	// Remove unlinks a free record between our open and our lock, so the lock
+	// we just took may sit on an inode the directory no longer names: a live
+	// record invisible to List. Take the lock again on the file the path names
+	// now. A handful of tries is plenty; a path that keeps moving is a bug.
+	for attempt := 0; attempt < 4; attempt++ {
+		lk, err := claim(path)
+		if err != nil {
+			return nil, err
+		}
+		if !lk.ours() {
+			_ = lk.Release()
+			continue
+		}
+		if err := lk.write(rec); err != nil {
+			_ = lk.Release()
+			return nil, fmt.Errorf("dev: write %s: %w", path, err)
+		}
+		return lk, nil
+	}
+	return nil, fmt.Errorf("dev: %s moved under the lock four times", path)
+}
+
+// List reads every record file in the registry, in file name order. A missing
+// registry directory is an empty registry. A file that cannot be read or
+// decoded is reported as an Entry with Err set and is otherwise not fatal.
+//
+// List never writes: it does not create the directory and it takes no lock it
+// keeps.
+func List(root string) ([]Entry, error) {
+	dir := DirAt(root)
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("dev: list %s: %w", dir, err)
+	}
+	var out []Entry
+	for _, f := range files {
+		if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
+			continue
+		}
+		entry, err := readEntry(dir, f.Name())
+		if errors.Is(err, ErrUnsupported) {
+			return nil, err
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			// A run removed its record between ReadDir and the read. It is
+			// gone, not broken.
+			continue
+		}
+		if err != nil {
+			entry.Err = err
+		}
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+// readEntry reads one record file and asks whether its lock is held. It returns
+// ErrUnsupported alone when the platform cannot answer, so List can refuse the
+// whole registry; every other failure belongs to the one file.
+func readEntry(dir, name string) (Entry, error) {
+	path := filepath.Join(dir, name)
+	entry := Entry{Name: name}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return entry, fmt.Errorf("%s: %w", name, err)
+	}
+	var rec Record
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return entry, fmt.Errorf("%s: %w", name, err)
+	}
+	entry.Record = rec
+	live, err := held(path)
+	if errors.Is(err, ErrUnsupported) {
+		return entry, err
+	}
+	if err != nil {
+		return entry, fmt.Errorf("%s: %w", name, err)
+	}
+	entry.Live = live
+	return entry, nil
+}
+
+// Remove deletes the record file called name, but only when no process holds
+// its lock. A live record is refused with ErrLive: unlinking a held file leaves
+// the holder's lock on an inode no name reaches, and a second run would then
+// take the name while the first still runs. A missing file is already gone.
+func Remove(root, name string) error {
+	if !plainName(name) {
+		return fmt.Errorf("dev: %q is not a record name", name)
+	}
+	path := filepath.Join(DirAt(root), name)
+	live, err := held(path)
+	if err != nil {
+		return fmt.Errorf("dev: remove %s: %w", path, err)
+	}
+	if live {
+		return fmt.Errorf("%w: %s", ErrLive, name)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("dev: remove %s: %w", path, err)
+	}
+	return nil
+}
+
+// Prune removes every record whose lock is free and returns the entries it
+// dropped. A record that goes live between the listing and the removal is kept:
+// ErrLive means the run is alive, not that pruning failed.
+func Prune(root string) ([]Entry, error) {
+	entries, err := List(root)
+	if err != nil {
+		return nil, err
+	}
+	var dropped []Entry
+	for _, entry := range entries {
+		if entry.Live {
+			continue
+		}
+		if err := Remove(root, entry.Name); err != nil {
+			if errors.Is(err, ErrLive) {
+				continue
+			}
+			return dropped, err
+		}
+		dropped = append(dropped, entry)
+	}
+	return dropped, nil
+}
+
+// plainName reports whether name is one path component ending in .json, so a
+// record cannot be written outside the registry directory.
+func plainName(name string) bool {
+	return name != "" && filepath.Base(name) == name && strings.HasSuffix(name, ".json")
+}
