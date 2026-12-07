@@ -63,7 +63,7 @@ func TestDevRowCarriesTheCommandShape(t *testing.T) {
 	want := map[string][]string{
 		"dev":       {"shelf"},
 		"dev ls":    {"json", "live"},
-		"dev fleet": {"s"},
+		"dev fleet": {"s", "interval", "once"},
 		"dev port":  {"json", "check"},
 		"dev rm":    {"stale"},
 	}

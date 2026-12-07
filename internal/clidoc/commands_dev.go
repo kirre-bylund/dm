@@ -33,6 +33,8 @@ var devCommands = []cliCommand{
 		summary: "watch the runs with the selected one's pane beside them",
 		flags: []cliFlag{
 			{"s", "name", "session name"},
+			{"interval", "D", "how often to re-read the registry"},
+			{"once", "", "print one frame and exit"},
 		},
 		example: `dm dev fleet --once`,
 		group:   groupDev,

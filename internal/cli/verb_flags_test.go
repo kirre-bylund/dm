@@ -131,6 +131,7 @@ var flagDefaults = map[string]string{
 	"pane": "", "tool-call": "", "spec": "-",
 	"check": "false", "print": "false", "uninstall": "false",
 	"live": "false", "stale": "false", "shelf": "false",
+	"interval": "1s", "once": "false",
 }
 
 // TestFlagDefaultsSurvivePerVerbRegistration proves the per-verb sets keep
@@ -175,6 +176,7 @@ var fieldFlag = map[string]string{
 	"webRestart": "restart",
 	"check":      "check", "print": "print", "uninstall": "uninstall",
 	"live": "live", "stale": "stale",
+	"interval": "interval", "once": "once",
 }
 
 // cmdFlagsMethods are the methods the walk recurses into. parse is missing on

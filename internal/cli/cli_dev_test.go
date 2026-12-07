@@ -408,6 +408,28 @@ func TestDevFleetOncePrintsTheRegistry(t *testing.T) {
 	}
 }
 
+// TestDevFleetHelpCarriesItsRowFlags proves the fleet row is its help: -h lists
+// the flags the view reads, with the row's summaries.
+func TestDevFleetHelpCarriesItsRowFlags(t *testing.T) {
+	text := usageOf(t, parseVerb(t, "dev fleet"))
+	for _, want := range []string{"--interval D", "how often to re-read the registry", "--once", "print one frame and exit"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("dm dev fleet -h does not carry %q:\n%s", want, text)
+		}
+	}
+}
+
+// TestDevFleetRefusesASurplusArgument proves an argument its row does not take
+// is refused, the way every other verb refuses one.
+func TestDevFleetRefusesASurplusArgument(t *testing.T) {
+	t.Setenv("DM_STATE", t.TempDir())
+	t.Setenv("DM_SESSION", "main")
+	err := Run([]string{"dev", "fleet", "--once", "extra"})
+	if err == nil || !strings.Contains(err.Error(), `unexpected argument "extra"`) {
+		t.Fatalf("dm dev fleet --once extra = %v, want the surplus refusal", err)
+	}
+}
+
 // TestDevFleetWithNoTerminalPrintsOneFrame proves a pipe gets one frame and the
 // verb exits, the way dm plan fleet does: the loop needs a terminal.
 func TestDevFleetWithNoTerminalPrintsOneFrame(t *testing.T) {
