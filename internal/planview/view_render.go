@@ -348,7 +348,7 @@ func (m viewModel) unitDetailLines(u plan.UnitRow, inner int) []string {
 		if t, err := time.Parse(time.RFC3339, last.At); err == nil {
 			when = t.Local().Format("15:04")
 		}
-		line := fmt.Sprintf("%s %s → %s", when, orDash(last.From), last.To)
+		line := fmt.Sprintf("%s %s → %s", when, OrDash(last.From), last.To)
 		if last.Note != "" {
 			line += "  " + collapseSpace(last.Note)
 		}

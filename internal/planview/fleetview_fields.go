@@ -141,7 +141,7 @@ func fleetSourceLine(model plan.FleetModel, at time.Time) string {
 		fleetSourceState("hunk", model.Sources.Hunk, ""),
 	}
 	if !at.IsZero() {
-		parts = append(parts, "snapshot "+fleetAge(at))
+		parts = append(parts, "snapshot "+FleetAge(at))
 	}
 	parts = append(parts, "changed is the uncommitted diff")
 	return "sources  " + strings.Join(parts, " · ")
@@ -188,7 +188,8 @@ func fleetStateMissing(model plan.FleetModel, encounter string) bool {
 	return false
 }
 
-func fleetAge(t time.Time) string {
+// FleetAge is how long ago t was, in the short form the fleet rows print.
+func FleetAge(t time.Time) string {
 	if t.IsZero() {
 		return "-"
 	}
@@ -197,7 +198,7 @@ func fleetAge(t time.Time) string {
 
 func fleetDid(row plan.FleetRow) string {
 	if row.LastReport != nil {
-		return "report " + fleetAge(*row.LastReport)
+		return "report " + FleetAge(*row.LastReport)
 	}
 	if row.Status != "" {
 		return "status " + row.Status

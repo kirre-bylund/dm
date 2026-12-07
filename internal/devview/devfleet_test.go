@@ -1,8 +1,8 @@
-package planview
+package devview
 
 // The dev fleet view's tests: the registry order, the row fields, the preview
 // and its error beside the list, the detail card, and the promise that no key
-// writes anything.
+// writes the registry or the process's stdout.
 
 import (
 	"errors"
@@ -252,7 +252,9 @@ func TestDevFleetKeysWriteNothing(t *testing.T) {
 	before := devTestTree(t, root)
 
 	s := &devTestSession{text: "screen"}
+	var out strings.Builder
 	m := newDevFleetModel(root, s)
+	m.out = &out
 	m.width, m.height = 120, 30
 	m.load()
 	if len(m.rows) != 2 {
@@ -269,7 +271,9 @@ func TestDevFleetKeysWriteNothing(t *testing.T) {
 		{Name: "g"}, {Name: " "}, {Name: "f"}, {Name: "esc"},
 		{Name: " "}, {Name: "c"},
 	}
-	copied := testutil.CaptureStdout(t, func() {
+	// The copy is the one key that writes: it must reach the writer the view
+	// was handed, never the process's stdout a read command does not own.
+	written := testutil.CaptureStdout(t, func() {
 		for _, k := range keys {
 			for _, cmd := range m.key(k) {
 				if cmd.Read != nil {
@@ -292,8 +296,11 @@ func TestDevFleetKeysWriteNothing(t *testing.T) {
 	}
 	// OSC 52, "w1p9" base64: the copy is an ask to the terminal, not a file
 	// the view wrote.
-	if !strings.Contains(copied, "\x1b]52;c;dzFwOQ==") {
-		t.Fatalf("the copy printed %q, want the OSC 52 sequence", copied)
+	if !strings.Contains(out.String(), "\x1b]52;c;dzFwOQ==") {
+		t.Fatalf("the copy wrote %q, want the OSC 52 sequence", out.String())
+	}
+	if written != "" {
+		t.Fatalf("a key wrote the process's stdout: %q", written)
 	}
 }
 

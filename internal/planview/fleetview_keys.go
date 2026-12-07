@@ -66,12 +66,14 @@ func (m *fleetViewModel) key(k tui.Key) []fleetCmd {
 	return nil
 }
 
-type fleetAction struct {
-	key   string
-	label string
+// FleetAction is one row of a fleet's action box: the key that runs it and the
+// label the box paints. Both fleet views offer a box of these.
+type FleetAction struct {
+	Key   string
+	Label string
 }
 
-var fleetActions = []fleetAction{
+var fleetActions = []FleetAction{
 	{"f", "jump to the lane"},
 	{"h", "open the hunk session"},
 	{"c", "copy the pane id"},
@@ -83,7 +85,7 @@ func (m *fleetViewModel) actionKey(k tui.Key) []fleetCmd {
 	// The key printed in the box runs its action. Only j, k and enter move the
 	// cursor, so a named shortcut needs no second keypress.
 	for i, action := range fleetActions {
-		if key == action.key {
+		if key == action.Key {
 			m.action = i
 			key = "enter"
 			break
@@ -111,7 +113,7 @@ func (m *fleetViewModel) actionKey(k tui.Key) []fleetCmd {
 		if !ok {
 			return nil
 		}
-		switch fleetActions[m.action].key {
+		switch fleetActions[m.action].Key {
 		case "f":
 			return []fleetCmd{m.jumpCmd(it)}
 		case "h":

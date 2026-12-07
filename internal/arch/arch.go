@@ -67,6 +67,7 @@ var Layers = []Layer{
 			"dm/internal/boxview",
 			"dm/internal/clidoc",
 			"dm/internal/configdoc",
+			"dm/internal/devview",
 			"dm/internal/esctest",
 			"dm/internal/hintbar",
 			"dm/internal/keymapview",

@@ -82,8 +82,8 @@ func TestFleetActionBoxKeysRunDirectly(t *testing.T) {
 func TestFleetActionKeysDoNotCollideWithMotion(t *testing.T) {
 	taken := map[string]bool{"j": true, "k": true, "enter": true, "esc": true, " ": true}
 	for _, action := range fleetActions {
-		if taken[action.key] {
-			t.Fatalf("action %q shadows a motion or an exit key", action.label)
+		if taken[action.Key] {
+			t.Fatalf("action %q shadows a motion or an exit key", action.Label)
 		}
 	}
 }

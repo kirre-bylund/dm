@@ -1,4 +1,4 @@
-package planview
+package devview
 
 // The dev fleet's front door: one frame, or the loop. A run of `dm dev fleet`
 // on a terminal opens the runtime's loop, and the model above it implements the
@@ -6,10 +6,11 @@ package planview
 
 import (
 	"context"
-	"dm/internal/tui"
 	"fmt"
 	"io"
 	"os"
+
+	"dm/internal/tui"
 )
 
 // RunDevFleet draws the dev registry, once or live. A pipe and --once want the
@@ -17,6 +18,7 @@ import (
 // one plain-text frame, the way `dm plan fleet --once` prints one.
 func RunDevFleet(ctx context.Context, o DevFleetOptions) int {
 	m := newDevFleetModel(o.Root, o.Session)
+	m.out = o.Out
 	if o.Width > 0 {
 		m.width = o.Width
 	}

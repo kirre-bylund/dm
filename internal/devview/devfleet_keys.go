@@ -1,4 +1,4 @@
-package planview
+package devview
 
 // The dev fleet's keys: the ones `dm plan fleet` already taught the operator,
 // so moving, opening a card and running an action need no second vocabulary.
@@ -6,17 +6,18 @@ package planview
 // pane and copy its id, and both are asks the operator makes.
 
 import (
-	"dm/internal/tui"
 	"encoding/base64"
 	"fmt"
-	"os"
+	"io"
+
+	"dm/internal/planview"
+	"dm/internal/tui"
 )
 
-// devFleetAction is one row of the action box: the key printed beside it, and
-// what the key does.
-var devFleetActions = []fleetAction{
-	{"f", "focus the run's pane"},
-	{"c", "copy the pane id"},
+// devFleetActions is the action box's rows, in the order it paints them.
+var devFleetActions = []planview.FleetAction{
+	{Key: "f", Label: "focus the run's pane"},
+	{Key: "c", Label: "copy the pane id"},
 }
 
 // key routes one key and returns the work it asks the loop for.
@@ -75,7 +76,7 @@ func (m *devFleetModel) actionKey(k tui.Key) []tui.Cmd {
 	// The key printed in the box runs its action. Only j, k and enter move the
 	// cursor, so a named shortcut needs no second keypress.
 	for i, action := range devFleetActions {
-		if key == action.key {
+		if key == action.Key {
 			m.action = i
 			key = "enter"
 			break
@@ -103,7 +104,7 @@ func (m *devFleetModel) actionKey(k tui.Key) []tui.Cmd {
 		if !ok {
 			return nil
 		}
-		switch devFleetActions[m.action].key {
+		switch devFleetActions[m.action].Key {
 		case "f":
 			return []tui.Cmd{m.focusCmd(row)}
 		case "c":
@@ -126,7 +127,7 @@ func (m devFleetModel) focusCmd(row devFleetRow) tui.Cmd {
 			return devFleetNotice{text: "no pane on this run"}
 		}
 		if session == nil {
-			return devFleetNotice{text: "cannot focus " + pane, err: ErrNoSession}
+			return devFleetNotice{text: "cannot focus " + pane, err: planview.ErrNoSession}
 		}
 		if err := session.Focus(pane); err != nil {
 			return devFleetNotice{text: "cannot focus " + pane, err: err}
@@ -138,12 +139,15 @@ func (m devFleetModel) focusCmd(row devFleetRow) tui.Cmd {
 // copyCmd asks the terminal to copy the pane id. OSC 52 means no clipboard tool
 // and no second window: the operator stays in the fleet view.
 func (m devFleetModel) copyCmd(row devFleetRow) tui.Cmd {
-	pane := row.entry.Pane
+	pane, out := row.entry.Pane, m.out
 	return tui.Cmd{Read: func() any {
 		if pane == "" {
 			return devFleetNotice{text: "no pane id on this run"}
 		}
-		_, _ = fmt.Fprintf(os.Stdout, "\x1b]52;c;%s\a", base64.StdEncoding.EncodeToString([]byte(pane)))
+		if out == nil {
+			out = io.Discard
+		}
+		_, _ = fmt.Fprintf(out, "\x1b]52;c;%s\a", base64.StdEncoding.EncodeToString([]byte(pane)))
 		return devFleetNotice{text: "asked the terminal to copy " + pane}
 	}}
 }

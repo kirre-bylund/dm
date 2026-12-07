@@ -89,7 +89,9 @@ func wrap(s string, width int) string {
 	return strings.Join(out, "\n")
 }
 
-func orDash(s string) string {
+// OrDash is s, or a dash when s is empty: an absent field still reads as a
+// column.
+func OrDash(s string) string {
 	if s == "" {
 		return "-"
 	}

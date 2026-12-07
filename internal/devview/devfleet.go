@@ -1,4 +1,4 @@
-package planview
+package devview
 
 // The dev fleet view is a renderer over the dev registry: the runs a `dm dev`
 // supervisor registered, live and stale, with the selected run's pane beside
@@ -6,13 +6,15 @@ package planview
 // the only live read is the selected run's screen, which is read on the tick
 // and when the cursor moves to another row.
 //
-// The view writes nothing: it never pops, shelves, kills or renames. The one
-// action that touches the session, the focus, is a key the operator presses.
+// The view writes nothing to the registry or the panes: it never pops, shelves,
+// kills or renames. The one action that touches the session, the focus, is a key
+// the operator presses, and the copy writes its escape to the writer the caller
+// handed in.
 //
-// The frame is the runtime's: the rows are painted into a Screen with the same
-// primitives the plan fleet uses, the keys are the decoded tui.Key events, and the
-// work a key or a tick asks for is a tui.Cmd, so the loop stays the only place
-// that starts a goroutine.
+// The frame is the runtime's: the rows are painted into a Screen with the fleet
+// vocabulary internal/planview exports, the keys are the decoded tui.Key events,
+// and the work a key or a tick asks for is a tui.Cmd, so the loop stays the only
+// place that starts a goroutine.
 
 import (
 	"io"
@@ -202,6 +204,9 @@ type devFleetNotice struct {
 type devFleetModel struct {
 	root    string
 	session DevSession
+	// out is where a copy's OSC 52 goes. The view owns no writer: the caller
+	// hands it in, so a read command never writes the process's stdout.
+	out io.Writer
 
 	rows     []devFleetRow
 	loadErr  string

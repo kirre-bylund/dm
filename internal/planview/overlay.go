@@ -386,7 +386,7 @@ func (m viewModel) detailHistory(u plan.UnitRow, inner int) []string {
 		if t, err := time.Parse(time.RFC3339, c.At); err == nil {
 			when = t.Local().Format("15:04")
 		}
-		line := fmt.Sprintf("%s %s → %s", when, orDash(c.From), c.To)
+		line := fmt.Sprintf("%s %s → %s", when, OrDash(c.From), c.To)
 		if c.Note != "" {
 			line += "  " + c.Note
 		}
