@@ -11,6 +11,7 @@ import (
 	"dm/internal/cells"
 	"dm/internal/plan"
 	"dm/internal/theme"
+	"dm/internal/tui"
 )
 
 // The overlay is the per-unit detail pane: what the unit is, what it waits for,
@@ -323,7 +324,7 @@ func (m viewModel) detailHead(u plan.UnitRow, inner int) []string {
 			deps += " (" + u.Agent + ")"
 		}
 	}
-	lines = append(lines, ovPaint(ovDimStyle, plan.Truncate(deps, inner)))
+	lines = append(lines, ovPaint(ovDimStyle, cells.Truncate(deps, inner)))
 	if u.Note != "" {
 		lines = append(lines, ovWrapLines("note: "+u.Note, inner)...)
 	}
@@ -336,7 +337,7 @@ func (m viewModel) detailFiles(u plan.UnitRow, inner int) []string {
 	var lines []string
 	files := m.artifacts(u)
 	if u.Link != "" {
-		lines = append(lines, "", ovPaint(ovSectionStyle, "LINK"), plan.Truncate(u.Link, inner))
+		lines = append(lines, "", ovPaint(ovSectionStyle, "LINK"), cells.Truncate(u.Link, inner))
 	}
 	lines = append(lines, "", ovPaint(ovSectionStyle, fmt.Sprintf("FILES %d", len(files))))
 	for i, a := range files {
@@ -357,7 +358,7 @@ func (m viewModel) detailFileRow(i int, a File, inner int) string {
 	}
 	meta := a.Err
 	if meta == "" {
-		meta = fmt.Sprintf("%s  %s", humanSize(a.Size), plan.Age(a.Mod.UTC().Format(time.RFC3339)))
+		meta = fmt.Sprintf("%s  %s", humanSize(a.Size), cells.Age(a.Mod.UTC().Format(time.RFC3339)))
 	}
 	label := fmt.Sprintf("%s %s", mark, a.Label)
 	line := label + "  " + meta
@@ -365,11 +366,11 @@ func (m viewModel) detailFileRow(i int, a File, inner int) string {
 	case i == m.artIdx:
 		// The cursor's row is one inverse bar: the metadata loses its own
 		// weight so the ground holds the whole line.
-		return ovPaint(ovSelectedStyle, plan.Truncate(line, inner))
+		return ovPaint(ovSelectedStyle, cells.Truncate(line, inner))
 	case ovCells(line) <= inner:
 		return label + "  " + ovPaint(ovDimStyle, meta)
 	default:
-		return plan.Truncate(line, inner)
+		return cells.Truncate(line, inner)
 	}
 }
 
@@ -386,7 +387,7 @@ func (m viewModel) detailHistory(u plan.UnitRow, inner int) []string {
 		if t, err := time.Parse(time.RFC3339, c.At); err == nil {
 			when = t.Local().Format("15:04")
 		}
-		line := fmt.Sprintf("%s %s → %s", when, orDash(c.From), c.To)
+		line := fmt.Sprintf("%s %s → %s", when, tui.OrDash(c.From), c.To)
 		if c.Note != "" {
 			line += "  " + c.Note
 		}

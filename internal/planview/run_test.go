@@ -5,6 +5,7 @@ package planview
 
 import (
 	"context"
+	"dm/internal/tui"
 	"fmt"
 	"io"
 	"os"
@@ -87,7 +88,7 @@ func TestLoopPaintsQuitsAndRestores(t *testing.T) {
 
 	out := &sink{}
 	done := make(chan int, 1)
-	go func() { done <- runLive(context.Background(), tty, out, io.Discard, time.Hour, &planLive{m: m}) }()
+	go func() { done <- tui.Run(context.Background(), tty, out, io.Discard, time.Hour, &planLive{m: m}) }()
 
 	// The first frame: the alternate screen, the hidden cursor, the frame.
 	out.waitFor(t, "space actions")
@@ -141,146 +142,30 @@ func TestLoopPaintsQuitsAndRestores(t *testing.T) {
 	}
 }
 
-// execOnceView is a view whose first key runs a program: the loop gives the
-// terminal up, the program holds it, and the loop must take the screen back
-// before it paints again.
-type execOnceView struct {
-	planLive
-	ran bool
-}
-
-func (v *execOnceView) key(k Key) []loopCmd {
-	if !v.ran {
-		v.ran = true
-		return []loopCmd{{exec: &fleetProcess{args: []string{"true"}, doneText: "program done"}}}
-	}
-	return v.planLive.key(k)
-}
-
-// TestLoopTakesTheScreenBackAfterAProgram drives the branch where a key asks
-// for a program: the loop leaves the screen, runs it, enters the screen again,
-// and paints the frame the answer belongs to. A loop that kept the closed
-// terminal, or that never re-entered, paints nothing after the program.
-func TestLoopTakesTheScreenBackAfterAProgram(t *testing.T) {
-	ptmx, tty := openPTY(t)
-	v := &execOnceView{planLive: planLive{m: planFixture(t)}}
-
-	out := &sink{}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan int, 1)
-	go func() { done <- runLive(ctx, tty, out, io.Discard, time.Hour, v) }()
-
-	out.waitFor(t, "space actions")
-	if _, err := ptmx.Write([]byte("j")); err != nil {
-		t.Fatal(err)
-	}
-	// The program ran when the loop left the screen and entered it again.
-	deadline := time.Now().Add(3 * time.Second)
-	for strings.Count(out.String(), enterScreen) < 2 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if n := strings.Count(out.String(), enterScreen); n != 2 {
-		t.Fatalf("the loop entered the screen %d times, want 2: %q", n, out.String())
-	}
-	if !v.ran {
-		t.Fatal("the key never asked for the program")
-	}
-	if n := strings.Count(out.String(), leaveScreen); n != 1 {
-		t.Fatalf("the loop left the screen %d times, want 1 before it closes: %q", n, out.String())
-	}
-	// The last frame after the program is a whole frame, not a stray escape.
-	after := out.String()[strings.LastIndex(out.String(), enterScreen):]
-	if !strings.Contains(after, "space actions") {
-		t.Fatalf("no frame after the program: %q", after)
-	}
-
-	cancel()
-	select {
-	case code := <-done:
-		if code != 0 {
-			t.Fatalf("the loop left %d, want 0", code)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("a cancelled context did not end the loop")
-	}
-	// The terminal the loop held last is the one it gives back.
-	if n := strings.Count(out.String(), leaveScreen); n != 2 {
-		t.Fatalf("the loop left the screen %d times, want the program's and the exit's: %q", n, out.String())
-	}
-}
-
-// TestLoopStopsWhenTheContextIsCancelled: a cancelled context ends the loop and
-// leaves the screen the same way a quit does.
-func TestLoopStopsWhenTheContextIsCancelled(t *testing.T) {
-	_, tty := openPTY(t)
-	m := planFixture(t)
-
-	out := &sink{}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan int, 1)
-	go func() { done <- runLive(ctx, tty, out, io.Discard, time.Hour, &planLive{m: m}) }()
-
-	out.waitFor(t, "space actions")
-	cancel()
-	select {
-	case code := <-done:
-		if code != 0 {
-			t.Fatalf("cancel left %d, want 0", code)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("a cancelled context did not end the loop")
-	}
-	if !strings.Contains(out.String(), "\x1b[?1049l") {
-		t.Fatal("the loop did not leave the alternate screen")
-	}
-}
-
-// TestLoopTickRepaints: the ticker re-reads and paints on its own, with no key.
-func TestLoopTickRepaints(t *testing.T) {
-	_, tty := openPTY(t)
-	m := planFixture(t)
-
-	out := &sink{}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan int, 1)
-	go func() {
-		done <- runLive(ctx, tty, out, io.Discard, 20*time.Millisecond, &planLive{m: m})
-	}()
-
-	out.waitFor(t, "space actions")
-	first := strings.Count(out.String(), "dungeon")
-	time.Sleep(80 * time.Millisecond)
-	cancel()
-	<-done
-	if got := strings.Count(out.String(), "dungeon"); got <= first {
-		t.Fatalf("the tick painted no frame: %d frames, want more than %d", got, first)
-	}
-}
-
 // TestLiveCommands: the two models' commands reach the loop in one vocabulary.
 func TestLiveCommands(t *testing.T) {
 	m := planFixture(t)
 
-	cmds := (&planLive{m: m}).key(Key{Name: "ctrl+c"})
-	if len(cmds) != 1 || !cmds[0].quit {
+	cmds := (&planLive{m: m}).Key(tui.Key{Name: "ctrl+c"})
+	if len(cmds) != 1 || !cmds[0].Quit {
 		t.Fatalf("ctrl+c asked for %+v, want one quit", cmds)
 	}
-	if cmds := (&planLive{m: m}).key(Key{Name: " "}); len(cmds) != 0 {
+	if cmds := (&planLive{m: m}).Key(tui.Key{Name: " "}); len(cmds) != 0 {
 		t.Fatalf("the prefix key asked the loop for %+v, want nothing", cmds)
 	}
-	if cmds := (&planLive{m: m}).tick(); len(cmds) != 1 || cmds[0].read == nil {
+	if cmds := (&planLive{m: m}).Tick(); len(cmds) != 1 || cmds[0].Read == nil {
 		t.Fatalf("the plan's tick asked for %+v, want one read", cmds)
 	}
 
 	f := &fleetLive{m: newFleetViewModel(fleetViewSpec{Interval: time.Second})}
-	cmds = f.key(Key{Name: "ctrl+c"})
-	if len(cmds) != 1 || !cmds[0].quit {
+	cmds = f.Key(tui.Key{Name: "ctrl+c"})
+	if len(cmds) != 1 || !cmds[0].Quit {
 		t.Fatalf("the fleet's ctrl+c asked for %+v, want one quit", cmds)
 	}
-	if got := fleetCmds([]fleetCmd{{read: func() fleetEvent { return fleetEvent{} }}}); len(got) != 1 || got[0].read == nil {
+	if got := fleetCmds([]fleetCmd{{read: func() fleetEvent { return fleetEvent{} }}}); len(got) != 1 || got[0].Read == nil {
 		t.Fatalf("a fleet read became %+v", got)
 	}
-	if got := fleetCmds([]fleetCmd{{exec: &fleetProcess{args: []string{"true"}}}}); len(got) != 1 || got[0].exec == nil {
+	if got := fleetCmds([]fleetCmd{{exec: &tui.Exec{Args: []string{"true"}}}}); len(got) != 1 || got[0].Exec == nil {
 		t.Fatalf("a fleet process became %+v", got)
 	}
 }
@@ -295,39 +180,12 @@ func TestLoopFrameIsTheViewFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, _, _ := strings.Cut(m.View(), "\n")
-	if got := stripStyles(out.String()); !strings.Contains(got, strings.TrimRight(first, " ")) {
+	if got := tui.StripStyles(out.String()); !strings.Contains(got, strings.TrimRight(first, " ")) {
 		t.Fatalf("the frame does not carry the view's first line:\n got %q", got)
 	}
 	if n := strings.Count(out.String(), "\x1b[1;1H"); n != 1 {
 		t.Fatalf("the frame addresses its first row %d times, want 1", n)
 	}
-}
-
-// A pty that reports no size is not a terminal size: the loop keeps the model's
-// own geometry instead of drawing a frame one cell wide.
-func TestLoopKeepsItsGeometryOnAZeroSizeTerminal(t *testing.T) {
-	ptmx, tty, err := pty.Open()
-	if err != nil {
-		t.Skipf("no pty: %v", err)
-	}
-	defer func() { _ = ptmx.Close() }()
-	defer func() { _ = tty.Close() }()
-	if err := pty.Setsize(ptmx, &pty.Winsize{Cols: 0, Rows: 0}); err != nil {
-		t.Fatal(err)
-	}
-	m := planFixture(t)
-
-	out := &sink{}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan int, 1)
-	go func() { done <- runLive(ctx, tty, out, io.Discard, time.Hour, &planLive{m: m}) }()
-
-	out.waitFor(t, "space actions")
-	if !strings.Contains(out.String(), strings.Repeat("─", 100)) {
-		t.Fatalf("the frame did not keep the model's width:\n%q", out.String())
-	}
-	cancel()
-	<-done
 }
 
 // frames splits a terminal stream into the frames the loop wrote: every frame
@@ -354,8 +212,29 @@ func (s *sink) waitFrames(t *testing.T, n int) {
 	t.Fatalf("%d frames never reached the terminal (%d did):\n%q", n, len(frames(s.String())), s.String())
 }
 
+// counter is a write sink that counts bytes and calls.
+type counter struct {
+	n      int
+	writes int
+}
+
+func (c *counter) Write(p []byte) (int, error) {
+	c.n += len(p)
+	c.writes++
+	return len(p), nil
+}
+
 // rowAddr is a row address, the loop's cursor move to the first column.
 var rowAddr = regexp.MustCompile(`\x1b\[\d+;1H`)
+
+// rowChunks splits painted frame bytes into the rows they address.
+func rowChunks(frame string) []string {
+	parts := rowAddr.Split(frame, -1)
+	if len(parts) == 0 {
+		return nil
+	}
+	return parts[1:]
+}
 
 // frameRows splits one frame into its rows, in the order they were addressed.
 func frameRows(frame string) []string {
@@ -421,7 +300,7 @@ func TestLoopCollapseAllLeavesNoGhosts(t *testing.T) {
 	out := &sink{}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int, 1)
-	go func() { done <- runLive(ctx, tty, out, io.Discard, time.Hour, &planLive{m: m}) }()
+	go func() { done <- tui.Run(ctx, tty, out, io.Discard, time.Hour, &planLive{m: m}) }()
 	defer func() {
 		cancel()
 		<-done
@@ -431,8 +310,8 @@ func TestLoopCollapseAllLeavesNoGhosts(t *testing.T) {
 	out.waitFrames(t, 1)
 	first := frames(out.String())[0]
 	for _, want := range []string{"└─", "second", "third"} {
-		if !strings.Contains(stripStyles(first), want) {
-			t.Fatalf("the first frame is missing %q:\n%q", want, stripStyles(first))
+		if !strings.Contains(tui.StripStyles(first), want) {
+			t.Fatalf("the first frame is missing %q:\n%q", want, tui.StripStyles(first))
 		}
 	}
 
@@ -447,8 +326,8 @@ func TestLoopCollapseAllLeavesNoGhosts(t *testing.T) {
 	// terminal, so no row can keep a tail from the frame before it.
 	all := frames(out.String())
 	for _, row := range frameRows(all[len(all)-1]) {
-		if got := displayWidth(stripStyles(row)); got != 80 {
-			t.Fatalf("a row ends at %d cells, want 80: %q", got, stripStyles(row))
+		if got := displayWidth(tui.StripStyles(row)); got != 80 {
+			t.Fatalf("a row ends at %d cells, want 80: %q", got, tui.StripStyles(row))
 		}
 	}
 

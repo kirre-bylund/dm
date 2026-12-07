@@ -1,4 +1,4 @@
-package planview
+package tui
 
 // The key decoder the three views bind against. It reads a byte stream, not a
 // terminal: the loop hands it what stdin returned and it names the keys.

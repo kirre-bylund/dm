@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"dm/internal/plan"
+	"dm/internal/tui"
 )
 
 // The fleet view is a renderer over FleetModel. The list reads no plan and no
@@ -14,7 +15,7 @@ import (
 // the split shows the encounter view's own facts and not a copy of them.
 //
 // The frame is the runtime's: the table paints segment runs into a Screen, the
-// columns are measured by cells, and the keys are the runtime's decoded Key
+// columns are measured by cells, and the keys are the runtime's decoded tui.Key
 // events. Deferred work is a fleetCmd, so the loop that runs it is not this
 // file's business. frame.go carries the one bridge still left: the program's
 // tea.Model entry points, which run.go needs and which run-port deletes.
@@ -91,21 +92,12 @@ type fleetNoticeMsg struct {
 // fleet's messages without the loop naming their types.
 type fleetEvent struct{ msg any }
 
-// fleetProcess is a program the loop runs with the terminal in its hands: the
-// hunk session, which no renderer can own. The loop reports the two notices.
-type fleetProcess struct {
-	args       []string
-	dir        string
-	doneText   string // the notice when the program exits clean
-	errorLabel string // the notice's label when it does not
-}
-
 // fleetCmd is what a key or a tick asks the loop to do. Exactly one field is
 // set; the zero value is nothing to do. A read runs off the key path, a process
 // runs on the terminal, and quit ends the view.
 type fleetCmd struct {
 	read func() fleetEvent
-	exec *fleetProcess
+	exec *tui.Exec
 	quit bool
 }
 
@@ -274,7 +266,7 @@ func (m fleetViewModel) update(msg any) (fleetViewModel, []fleetCmd) {
 		}
 		return m, nil
 
-	case Key:
+	case tui.Key:
 		return m, m.key(msg)
 	}
 	return m, nil

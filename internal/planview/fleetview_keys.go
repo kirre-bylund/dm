@@ -8,9 +8,10 @@ import (
 	"time"
 
 	"dm/internal/plan"
+	"dm/internal/tui"
 )
 
-func (m *fleetViewModel) key(k Key) []fleetCmd {
+func (m *fleetViewModel) key(k tui.Key) []fleetCmd {
 	if m.plan != nil && m.focus == "plan" {
 		return m.planKey(k)
 	}
@@ -65,24 +66,19 @@ func (m *fleetViewModel) key(k Key) []fleetCmd {
 	return nil
 }
 
-type fleetAction struct {
-	key   string
-	label string
+var fleetActions = []tui.FleetAction{
+	{Key: "f", Label: "jump to the lane"},
+	{Key: "h", Label: "open the hunk session"},
+	{Key: "c", Label: "copy the pane id"},
+	{Key: "e", Label: "expand or fold failed and settled units"},
 }
 
-var fleetActions = []fleetAction{
-	{"f", "jump to the lane"},
-	{"h", "open the hunk session"},
-	{"c", "copy the pane id"},
-	{"e", "expand or fold failed and settled units"},
-}
-
-func (m *fleetViewModel) actionKey(k Key) []fleetCmd {
+func (m *fleetViewModel) actionKey(k tui.Key) []fleetCmd {
 	key := k.Name
 	// The key printed in the box runs its action. Only j, k and enter move the
 	// cursor, so a named shortcut needs no second keypress.
 	for i, action := range fleetActions {
-		if key == action.key {
+		if key == action.Key {
 			m.action = i
 			key = "enter"
 			break
@@ -110,7 +106,7 @@ func (m *fleetViewModel) actionKey(k Key) []fleetCmd {
 		if !ok {
 			return nil
 		}
-		switch fleetActions[m.action].key {
+		switch fleetActions[m.action].Key {
 		case "f":
 			return []fleetCmd{m.jumpCmd(it)}
 		case "h":
@@ -138,7 +134,7 @@ func (m *fleetViewModel) actionKey(k Key) []fleetCmd {
 // keyboard. The plan pane is a whole view and takes every key it can use except
 // the two that move between the panes. What the plan asks the loop for comes
 // back as the fleet's commands, so the loop has one vocabulary for both panes.
-func (m *fleetViewModel) planKey(k Key) []fleetCmd {
+func (m *fleetViewModel) planKey(k tui.Key) []fleetCmd {
 	p := m.plan
 	switch k.Name {
 	case "tab":
@@ -303,11 +299,11 @@ func (m fleetViewModel) hunkCmd(it fleetItem) fleetCmd {
 			return fleetEvent{msg: fleetNoticeMsg{text: "no worktree for this row"}}
 		}}
 	}
-	return fleetCmd{exec: &fleetProcess{
-		args:       []string{"hunk", "diff"},
-		dir:        dir,
-		doneText:   "closed the hunk session",
-		errorLabel: "hunk",
+	return fleetCmd{exec: &tui.Exec{
+		Args: []string{"hunk", "diff"},
+		Dir:  dir,
+		Done: "closed the hunk session",
+		Fail: "hunk",
 	}}
 }
 

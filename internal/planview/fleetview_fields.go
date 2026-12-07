@@ -6,7 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"dm/internal/cells"
 	"dm/internal/plan"
+	"dm/internal/tui"
 )
 
 // The view draws two different nothings. fleetNone means the row never carried
@@ -141,7 +143,7 @@ func fleetSourceLine(model plan.FleetModel, at time.Time) string {
 		fleetSourceState("hunk", model.Sources.Hunk, ""),
 	}
 	if !at.IsZero() {
-		parts = append(parts, "snapshot "+fleetAge(at))
+		parts = append(parts, "snapshot "+tui.FleetAge(at))
 	}
 	parts = append(parts, "changed is the uncommitted diff")
 	return "sources  " + strings.Join(parts, " · ")
@@ -188,16 +190,9 @@ func fleetStateMissing(model plan.FleetModel, encounter string) bool {
 	return false
 }
 
-func fleetAge(t time.Time) string {
-	if t.IsZero() {
-		return "-"
-	}
-	return plan.Age(t.UTC().Format(time.RFC3339))
-}
-
 func fleetDid(row plan.FleetRow) string {
 	if row.LastReport != nil {
-		return "report " + fleetAge(*row.LastReport)
+		return "report " + tui.FleetAge(*row.LastReport)
 	}
 	if row.Status != "" {
 		return "status " + row.Status
@@ -207,7 +202,7 @@ func fleetDid(row plan.FleetRow) string {
 
 func fleetItemDid(it fleetItem) string {
 	if it.broken {
-		return plan.Truncate(collapseSpace(it.err), 60)
+		return cells.Truncate(collapseSpace(it.err), 60)
 	}
 	if it.summary {
 		if it.live {

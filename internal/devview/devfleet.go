@@ -1,4 +1,4 @@
-package planview
+package devview
 
 // The dev fleet view is a renderer over the dev registry: the runs a `dm dev`
 // supervisor registered, live and stale, with the selected run's pane beside
@@ -6,13 +6,15 @@ package planview
 // the only live read is the selected run's screen, which is read on the tick
 // and when the cursor moves to another row.
 //
-// The view writes nothing: it never pops, shelves, kills or renames. The one
-// action that touches the session, the focus, is a key the operator presses.
+// The view writes nothing to the registry or the panes: it never pops, shelves,
+// kills or renames. The one action that touches the session, the focus, is a key
+// the operator presses, and the copy writes its escape to the writer the caller
+// handed in.
 //
-// The frame is the runtime's: the rows are painted into a Screen with the same
-// primitives the plan fleet uses, the keys are the decoded Key events, and the
-// work a key or a tick asks for is a loopCmd, so the loop stays the only place
-// that starts a goroutine.
+// The frame is the runtime's: the rows are painted into a Screen with the fleet
+// vocabulary internal/planview exports, the keys are the decoded tui.Key events,
+// and the work a key or a tick asks for is a tui.Cmd, so the loop stays the only
+// place that starts a goroutine.
 
 import (
 	"io"
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	"dm/internal/dev"
+	"dm/internal/tui"
 )
 
 // DevSession is what the dev fleet view asks of the session: one pane's text
@@ -201,6 +204,9 @@ type devFleetNotice struct {
 type devFleetModel struct {
 	root    string
 	session DevSession
+	// out is where a copy's OSC 52 goes. The view owns no writer: the caller
+	// hands it in, so a read command never writes the process's stdout.
+	out io.Writer
 
 	rows     []devFleetRow
 	loadErr  string
@@ -226,9 +232,9 @@ func newDevFleetModel(root string, session DevSession) devFleetModel {
 
 // refresh builds the registry read. The loop runs it off the key path and hands
 // the devFleetLoaded back through apply: this file starts no goroutine.
-func (m devFleetModel) refresh() loopCmd {
+func (m devFleetModel) refresh() tui.Cmd {
 	root, keep, session := m.root, m.selectedName(), m.session
-	return loopCmd{read: func() any {
+	return tui.Cmd{Read: func() any {
 		entries, err := dev.List(root)
 		rows := devFleetRows(entries)
 		if keep == "" && len(rows) > 0 {
@@ -243,9 +249,9 @@ func (m devFleetModel) refresh() loopCmd {
 
 // previewCmd re-reads the selected row's pane. A selection change and a tick
 // both issue it, so the frame never reads a pane.
-func (m devFleetModel) previewCmd() loopCmd {
+func (m devFleetModel) previewCmd() tui.Cmd {
 	rows, session, key := m.rows, m.session, m.selectedName()
-	return loopCmd{read: func() any { return devFleetRead(session, rows, key) }}
+	return tui.Cmd{Read: func() any { return devFleetRead(session, rows, key) }}
 }
 
 // devFleetRead reads one row's pane. A missing session and an unreadable pane
@@ -281,8 +287,8 @@ func devFleetRead(session DevSession, rows []devFleetRow, key string) devFleetPr
 // load is the refresh read in place: --once and a pipe have no loop to hand the
 // answer to.
 func (m *devFleetModel) load() {
-	if cmd := m.refresh(); cmd.read != nil {
-		if msg, ok := cmd.read().(devFleetLoaded); ok {
+	if cmd := m.refresh(); cmd.Read != nil {
+		if msg, ok := cmd.Read().(devFleetLoaded); ok {
 			m.applyLoaded(msg)
 		}
 	}
@@ -290,13 +296,13 @@ func (m *devFleetModel) load() {
 
 // start asks for the registry and marks the view loading, so the loop paints
 // the empty frame at once and the answer lands as the next one.
-func (m *devFleetModel) start() []loopCmd {
+func (m *devFleetModel) start() []tui.Cmd {
 	m.loading = true
-	return []loopCmd{m.refresh()}
+	return []tui.Cmd{m.refresh()}
 }
 
 // tick re-reads the registry and the selected pane on the loop's ticker.
-func (m devFleetModel) tick() []loopCmd { return []loopCmd{m.refresh()} }
+func (m devFleetModel) tick() []tui.Cmd { return []tui.Cmd{m.refresh()} }
 
 // apply takes one answer the loop feeds back.
 func (m *devFleetModel) apply(msg any) {

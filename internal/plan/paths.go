@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"dm/internal/cells"
 	"fmt"
 	"io"
 	"os"
@@ -163,7 +164,7 @@ func ShortPath(path string) string {
 func PrintEncounters(w io.Writer, found []Encounter) {
 	width := 0
 	for _, e := range found {
-		width = max(width, RuneLen(ShortPath(e.Path)))
+		width = max(width, cells.RuneLen(ShortPath(e.Path)))
 	}
 	for _, e := range found {
 		name := e.Name

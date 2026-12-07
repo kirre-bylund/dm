@@ -1,8 +1,13 @@
-// Package cells measures and clips text by terminal cell width.
+// Package cells holds the display-text helpers the tables share: how many cells
+// a string paints, how to clip or pad it, the rune cap of a label, and the short
+// age a row prints.
 package cells
 
 import (
+	"fmt"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/clipperhouse/displaywidth"
 	"github.com/clipperhouse/uax29/v2/graphemes"
@@ -87,6 +92,50 @@ func Elide(s string, budget int) string {
 		return ""
 	}
 	return opts.TruncateString(s, budget, Ellipsis)
+}
+
+// Age is a timestamp as a reader says it: "just now", "3m ago", "2h ago". An
+// empty stamp is "none yet", and one the RFC 3339 parser rejects is "unknown".
+func Age(at string) string {
+	if at == "" {
+		return "none yet"
+	}
+	t, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return "unknown"
+	}
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	default:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	}
+}
+
+// RuneLen counts characters, not bytes: the tree connectors and the ellipsis
+// are multi-byte, and a width measured in bytes truncates them mid-glyph.
+func RuneLen(s string) int { return utf8.RuneCountInString(s) }
+
+// Truncate cuts s to n runes and ends a cut string with an ellipsis.
+//
+// Two truncations live side by side because callers hold two kinds of budget.
+// Truncate counts runes: an id, a label or a record field has a cap the caller
+// already knows, and a rune count is what it wrote. Elide counts cells: it is
+// for the text a terminal paints, where a wide rune is two cells and a
+// combining mark costs none. A caller with a cell budget wants Elide; a caller
+// with a rune cap wants Truncate.
+func Truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	if n < 2 {
+		return string(r[:n])
+	}
+	return string(r[:n-1]) + Ellipsis
 }
 
 // ClipTail keeps the last budget cells of s, whole clusters only. It exists for

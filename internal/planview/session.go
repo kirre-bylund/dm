@@ -12,6 +12,7 @@ import (
 	"context"
 
 	"dm/internal/plan"
+	"dm/internal/tui"
 )
 
 // Fleet is the multiplexer as the view sees it: the live agents and one pane's
@@ -36,7 +37,7 @@ type Session struct {
 // open is Open, with the error a call gets when the router handed no session.
 func (s Session) open(backend string) (Fleet, error) {
 	if s.Open == nil {
-		return nil, ErrNoSession
+		return nil, tui.ErrNoSession
 	}
 	return s.Open(backend)
 }
@@ -45,7 +46,7 @@ func (s Session) open(backend string) (Fleet, error) {
 // session.
 func (s Session) focus(ctx context.Context, f Fleet, agent, hint string) error {
 	if s.FocusLane == nil {
-		return ErrNoSession
+		return tui.ErrNoSession
 	}
 	return s.FocusLane(ctx, f, agent, hint)
 }
@@ -63,11 +64,3 @@ func (s Session) agents(ctx context.Context, backend string) map[string]plan.Age
 	}
 	return agents
 }
-
-// ErrNoSession is what the view returns when it was built without a session.
-// The router always hands one; a test that only draws a frame does not need it.
-var ErrNoSession = errNoSession{}
-
-type errNoSession struct{}
-
-func (errNoSession) Error() string { return "planview: no session was handed to the view" }

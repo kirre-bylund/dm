@@ -1,19 +1,18 @@
 package planview
 
 import (
+	"dm/internal/cells"
 	"dm/internal/plan"
-	"io"
-	"os"
 	"strings"
 )
 
 func idWidth(s plan.Snapshot) int {
 	w := 4
 	for _, u := range s.Units {
-		w = max(w, plan.RuneLen(displayUnitID(s, u.ID)))
+		w = max(w, cells.RuneLen(displayUnitID(s, u.ID)))
 	}
 	for _, l := range s.Loops {
-		w = max(w, plan.RuneLen(l.ID))
+		w = max(w, cells.RuneLen(l.ID))
 	}
 	return w
 }
@@ -89,25 +88,4 @@ func wrap(s string, width int) string {
 		out = append(out, line)
 	}
 	return strings.Join(out, "\n")
-}
-
-func orDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
-}
-
-// IsTerminal reports whether w is a terminal, so a piped frame is printed
-// once instead of drawn live.
-func IsTerminal(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	info, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
 }

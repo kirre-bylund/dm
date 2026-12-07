@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
-	"unicode/utf8"
+
+	"dm/internal/cells"
 )
 
 func RenderText(w io.Writer, s Snapshot) {
@@ -71,7 +71,7 @@ func renderUnits(w io.Writer, s Snapshot) {
 			}
 			fmt.Fprintf(w, "  %s  %s  %s  %s  %s\n",
 				Pad(u.ID, idW), where, Pad(u.Pane, paneW), Pad(u.Status, stW),
-				Truncate(detail+": "+collapseLine(u.Goal), 80))
+				cells.Truncate(detail+": "+collapseLine(u.Goal), 80))
 		}
 	}
 }
@@ -125,44 +125,12 @@ func collapseLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func Age(at string) string {
-	if at == "" {
-		return "none yet"
-	}
-	t, err := time.Parse(time.RFC3339, at)
-	if err != nil {
-		return "unknown"
-	}
-	d := time.Since(t)
-	switch {
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
-	default:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
-	}
-}
-
-// RuneLen counts characters, not bytes: the tree connectors and the ellipsis
-// are multi-byte, and a width measured in bytes truncates them mid-glyph.
-func RuneLen(s string) int { return utf8.RuneCountInString(s) }
-
+// Pad pads s with spaces to n runes. Its width is a rune count, so it sits on
+// cells.RuneLen; the cell measure is cells.Pad.
 func Pad(s string, n int) string {
-	if w := RuneLen(s); w >= n {
+	if w := cells.RuneLen(s); w >= n {
 		return s
 	} else {
 		return s + strings.Repeat(" ", n-w)
 	}
-}
-
-func Truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	if n < 2 {
-		return string(r[:n])
-	}
-	return string(r[:n-1]) + "…"
 }

@@ -1,6 +1,7 @@
 package planview
 
 import (
+	"dm/internal/cells"
 	"dm/internal/plan"
 	"fmt"
 )
@@ -197,7 +198,7 @@ func (m viewModel) loopOverlay() string {
 		if r.hasFix {
 			fix = r.Fix.Status
 		}
-		line := plan.Truncate(fmt.Sprintf("%s%s  review %-9s  fix %-9s", mark, plan.Pad(label, 7), review, fix), inner)
+		line := cells.Truncate(fmt.Sprintf("%s%s  review %-9s  fix %-9s", mark, plan.Pad(label, 7), review, fix), inner)
 		if i == m.roundIdx {
 			lines = append(lines, ovPaint(ovSelectedStyle, line))
 		} else {

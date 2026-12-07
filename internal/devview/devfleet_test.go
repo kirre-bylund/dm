@@ -1,8 +1,8 @@
-package planview
+package devview
 
 // The dev fleet view's tests: the registry order, the row fields, the preview
 // and its error beside the list, the detail card, and the promise that no key
-// writes anything.
+// writes the registry or the process's stdout.
 
 import (
 	"errors"
@@ -16,6 +16,7 @@ import (
 
 	"dm/internal/dev"
 	"dm/internal/testutil"
+	"dm/internal/tui"
 )
 
 // devTestSession is the DevSession a test hands the view: one fixed screen, an
@@ -83,7 +84,7 @@ func TestDevFleetLiveBeforeStale(t *testing.T) {
 	m := newDevFleetModel("/state", nil)
 	m.rows = rows
 	m.width, m.height = 120, 30
-	text := stripStyles(m.View())
+	text := tui.StripStyles(m.View())
 	live := strings.Index(text, "LIVE 2")
 	stale := strings.Index(text, "STALE 2")
 	if live < 0 || stale < 0 || live > stale {
@@ -110,7 +111,7 @@ func TestDevFleetRowFields(t *testing.T) {
 	// the elision a narrow terminal would make.
 	m.width, m.height = 240, 30
 
-	text := stripStyles(m.View())
+	text := tui.StripStyles(m.View())
 	for _, want := range []string{
 		"live", "4242", "8080", "go-backend", "go-backend.wt/api",
 		"api-timeout/w1", "go run .", "LIVE 1", "0 stale",
@@ -145,7 +146,7 @@ func TestDevFleetPreviewNamesThePane(t *testing.T) {
 	m.setPreview(devFleetRead(s, m.rows, "7.json"))
 	m.width, m.height = 120, 30
 
-	text := stripStyles(m.View())
+	text := tui.StripStyles(m.View())
 	for _, want := range []string{"pane w1p9 · live", "listening on :8080", "ready", "go run ."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the frame does not carry %q:\n%s", want, text)
@@ -167,7 +168,7 @@ func TestDevFleetPreviewErrorBesideTheList(t *testing.T) {
 	m.setPreview(devFleetRead(s, m.rows, "7.json"))
 	m.width, m.height = 120, 30
 
-	text := stripStyles(m.View())
+	text := tui.StripStyles(m.View())
 	for _, want := range []string{"! pane w1p9 is gone", "go run .", "LIVE 1"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the frame does not carry %q:\n%s", want, text)
@@ -185,7 +186,7 @@ func TestDevFleetWithoutASessionStillPaintsRows(t *testing.T) {
 	m.setPreview(devFleetRead(nil, m.rows, "7.json"))
 	m.width, m.height = 120, 30
 
-	text := stripStyles(m.View())
+	text := tui.StripStyles(m.View())
 	for _, want := range []string{"go run .", "no session: the pane cannot be read", "LIVE 1"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the frame does not carry %q:\n%s", want, text)
@@ -207,11 +208,11 @@ func TestDevFleetDetailCard(t *testing.T) {
 	m.setPreview(devFleetRead(s, m.rows, "42.json"))
 	m.width, m.height = 200, 40
 
-	m.key(Key{Name: "enter"})
+	m.key(tui.Key{Name: "enter"})
 	if m.overlay != "detail" {
 		t.Fatalf("enter left the overlay at %q, want detail", m.overlay)
 	}
-	text := stripStyles(m.View())
+	text := tui.StripStyles(m.View())
 	for _, want := range []string{
 		"42.json", "pid", "42", "repo", "proj.wt", "lane/w1",
 		"go run .", "w1p9", "8080", "PREVIEW", "ready to serve",
@@ -221,11 +222,11 @@ func TestDevFleetDetailCard(t *testing.T) {
 		}
 	}
 
-	m.key(Key{Name: "esc"})
+	m.key(tui.Key{Name: "esc"})
 	if m.overlay != "" {
 		t.Fatalf("esc left the overlay at %q, want it closed", m.overlay)
 	}
-	if len(m.key(Key{Name: "q"})) == 0 || !m.key(Key{Name: "q"})[0].quit {
+	if len(m.key(tui.Key{Name: "q"})) == 0 || !m.key(tui.Key{Name: "q"})[0].Quit {
 		t.Fatal("q does not quit the view")
 	}
 }
@@ -251,14 +252,16 @@ func TestDevFleetKeysWriteNothing(t *testing.T) {
 	before := devTestTree(t, root)
 
 	s := &devTestSession{text: "screen"}
+	var out strings.Builder
 	m := newDevFleetModel(root, s)
+	m.out = &out
 	m.width, m.height = 120, 30
 	m.load()
 	if len(m.rows) != 2 {
 		t.Fatalf("the load read %d rows, want the two files", len(m.rows))
 	}
 
-	keys := []Key{
+	keys := []tui.Key{
 		{Name: "j"}, {Name: "k"}, {Name: "g"}, {Name: "G"}, {Name: "home"},
 		{Name: "end"}, {Name: "enter"}, {Name: "esc"}, {Name: "d"},
 		{Name: "esc"}, {Name: " "}, {Name: "j"}, {Name: " "}, {Name: "c"},
@@ -268,11 +271,13 @@ func TestDevFleetKeysWriteNothing(t *testing.T) {
 		{Name: "g"}, {Name: " "}, {Name: "f"}, {Name: "esc"},
 		{Name: " "}, {Name: "c"},
 	}
-	copied := testutil.CaptureStdout(t, func() {
+	// The copy is the one key that writes: it must reach the writer the view
+	// was handed, never the process's stdout a read command does not own.
+	written := testutil.CaptureStdout(t, func() {
 		for _, k := range keys {
 			for _, cmd := range m.key(k) {
-				if cmd.read != nil {
-					m.apply(cmd.read())
+				if cmd.Read != nil {
+					m.apply(cmd.Read())
 				}
 			}
 		}
@@ -291,8 +296,11 @@ func TestDevFleetKeysWriteNothing(t *testing.T) {
 	}
 	// OSC 52, "w1p9" base64: the copy is an ask to the terminal, not a file
 	// the view wrote.
-	if !strings.Contains(copied, "\x1b]52;c;dzFwOQ==") {
-		t.Fatalf("the copy printed %q, want the OSC 52 sequence", copied)
+	if !strings.Contains(out.String(), "\x1b]52;c;dzFwOQ==") {
+		t.Fatalf("the copy wrote %q, want the OSC 52 sequence", out.String())
+	}
+	if written != "" {
+		t.Fatalf("a key wrote the process's stdout: %q", written)
 	}
 }
 

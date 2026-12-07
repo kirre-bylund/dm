@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"dm/internal/cells"
 	"strconv"
 	"strings"
 )
@@ -133,7 +134,7 @@ func FlattenForest(roots []*forestNode) []TreeLine {
 		branch, childPrefix := "", prefix
 		switch {
 		case isRoot:
-		case RuneLen(prefix) >= maxIndent:
+		case cells.RuneLen(prefix) >= maxIndent:
 			branch, childPrefix = "› ", prefix
 		case last:
 			branch, childPrefix = "└─", prefix+"  "

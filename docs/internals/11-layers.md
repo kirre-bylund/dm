@@ -11,7 +11,7 @@ The model is the layer data in `internal/arch/arch.go#Layers`. Top to bottom:
 that reads the model and the package graph, and no package imports it.
 
 A layer may import itself and the layers below it, never upward. The tree holds
-65 packages, 61 of them under `internal/`, and 208 import edges between them.
+67 packages, 63 of them under `internal/`, and 219 import edges between them.
 
 ```mermaid
 flowchart TD
@@ -31,7 +31,7 @@ no edge, because the model lets a tool read domain types and no tool does.
 | --- | --- | --- |
 | entry | entry, services, presentation, domain, leaf, tooling | `dm`, `cmd/dm-wasm`, `cmd/esctest-harness` |
 | services | services, presentation, domain, leaf | `internal/cli`, `internal/client`, `internal/dispatch`, `internal/dungeon`, `internal/fleet`, `internal/pane`, `internal/planweb`, `internal/proxy`, `internal/server`, `internal/transport`, `internal/viewer`, `internal/websession`, `internal/webui` |
-| presentation | presentation, domain, leaf | `internal/boxview`, `internal/clidoc`, `internal/configdoc`, `internal/esctest`, `internal/hintbar`, `internal/keymapview`, `internal/palette`, `internal/panel`, `internal/planview`, `internal/rail`, `internal/segment`, `internal/shot`, `internal/switcher`, `internal/testutil`, `internal/ui` |
+| presentation | presentation, domain, leaf | `internal/boxview`, `internal/clidoc`, `internal/configdoc`, `internal/devview`, `internal/esctest`, `internal/hintbar`, `internal/keymapview`, `internal/palette`, `internal/panel`, `internal/planview`, `internal/rail`, `internal/segment`, `internal/shot`, `internal/switcher`, `internal/testutil`, `internal/tui`, `internal/ui` |
 | domain | domain, leaf | `internal/ask`, `internal/box`, `internal/dev`, `internal/form`, `internal/keymap`, `internal/layout`, `internal/layoutdoc`, `internal/notify`, `internal/osc`, `internal/plan`, `internal/provision`, `internal/secrets`, `internal/session`, `internal/theme`, `internal/vt`, `internal/wire` |
 | leaf | nothing | `blackbox`, `internal/browser`, `internal/cells`, `internal/configwrite`, `internal/kdl`, `internal/lesson`, `internal/paths`, `internal/prose`, `internal/provision/kit`, `internal/ptyspawn`, `internal/push`, `internal/redact`, `internal/release`, `internal/version`, `internal/webshell`, `internal/wlabel` |
 | tooling | tooling, domain, leaf | `internal/arch`, `internal/archdoc` |
@@ -71,10 +71,16 @@ A service may not import entry either. `main.go#main` and
 that import. The model repeats the ban for a future entry point that is not a
 program.
 
-Presentation turns state into output. Nine packages draw the screen:
+Presentation turns state into output. Eleven packages draw the screen:
 `internal/panel`, `internal/rail`, `internal/switcher`, `internal/boxview`,
 `internal/hintbar`, `internal/keymapview`, `internal/planview`,
-`internal/segment` and `internal/ui`.
+`internal/devview`, `internal/segment`, `internal/tui` and `internal/ui`.
+`internal/tui` is the terminal runtime the plan and dev fleet views share: raw
+mode, the key decoder, the frame loop, the screen, the text helpers and the one
+operation that hands the terminal to a program. It knows no plan and no dev
+fact. `internal/devview` is the dev fleet model, and it paints with the fleet
+row vocabulary `internal/planview` exports, so one clipping and padding rule
+serves both tables.
 The other six do not draw. `internal/clidoc` renders the help, man and llms text,
 and `internal/configdoc` holds the config surface as plain data.
 `internal/esctest` drives the escape harness, `internal/palette` filters the
@@ -85,8 +91,8 @@ No presentation package imports a service. A view that would dial the socket is
 a build failure, not a review comment. `internal/planview` names the
 plan model (`internal/plan`, a domain package), the palette and styles
 (`internal/theme`, also domain), the segment vocabulary (`internal/segment`, a
-presentation package) and the cell measure (`internal/cells`, a leaf), and no
-service: the fleet handle and the focus function arrive as values declared in
+presentation package), the terminal runtime (`internal/tui`, also presentation)
+and the cell measure (`internal/cells`, a leaf), and no service: the fleet handle and the focus function arrive as values declared in
 the view and handed in by the router, so the keys that spawn, stop and focus a
 lane cross the line as calls, not as imports. Services may import presentation,
 because `internal/client` paints the rows that `internal/palette` filters

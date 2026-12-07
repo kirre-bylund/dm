@@ -156,24 +156,28 @@ state. `devPaneName` (`internal/cli/cli_dev.go#devPaneName`) builds it as
 `dm dev fleet` is the read-only view over the registry. `devFleet` parses its
 own flags and hands the frame to `RunDevFleet`
 (`internal/cli/cli_dev.go#devFleet`,
-`internal/planview/devfleet_run.go#RunDevFleet`). The model is `devFleetModel`
-(`internal/planview/devfleet.go#devFleetModel`), and `devFleetLive`
-(`internal/planview/devfleet_run.go#devFleetLive`) implements the package's
-`live` interface, so the loop, the key decoder and the frame are the ones
-`dm plan fleet` already runs. The model reads the registry through `dev.List`
-and `dev.Ports` on the tick, and `devFleetRead`
-(`internal/planview/devfleet.go#devFleetRead`) reads the selected run's pane
-through the `DevSession` the CLI hands in (`internal/planview/devfleet.go#DevSession`,
+`internal/devview/devfleet_run.go#RunDevFleet`). The model is `devFleetModel`
+(`internal/devview/devfleet.go#devFleetModel`), and `devFleetLive`
+(`internal/devview/devfleet_run.go#devFleetLive`) implements `Live`
+(`internal/tui/run.go#Live`), so the loop, the key decoder and the frame are
+the ones `dm plan fleet` already runs, from `internal/tui`. The model reads the
+registry through `dev.List` and `dev.Ports` on the tick, and `devFleetRead`
+(`internal/devview/devfleet.go#devFleetRead`) reads the selected run's pane
+through the `DevSession` the CLI hands in (`internal/devview/devfleet.go#DevSession`,
 `internal/cli/cli_dev.go#devFleetSession`). The frame is painted by
 `devFleetLine` and the card by `detailCard`
-(`internal/planview/devfleet_view.go#devFleetLine`,
-`internal/planview/devfleet_view.go#devFleetModel.detailCard`).
+(`internal/devview/devfleet_view.go#devFleetLine`,
+`internal/devview/devfleet_view.go#devFleetModel.detailCard`). The copy action
+writes its OSC 52 to the writer `DevFleetOptions` carries, never to the
+process's stdout, because a read command does not own it.
 
 The table rows are `devCommands` (`internal/clidoc/commands_dev.go#devCommands`).
 `DevSubcommands` renders the bare verb's help
 (`internal/clidoc/commands_dev.go#DevSubcommands`).
 
-The package sits in the domain layer (`internal/arch/arch.go#Layers`).
+`internal/dev` sits in the domain layer (`internal/arch/arch.go#Layers`); the
+view is `internal/devview`, a presentation package, and the terminal runtime is
+`internal/tui`.
 
 ## Next change
 

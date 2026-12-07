@@ -5,6 +5,7 @@ import (
 	"dm/internal/cells"
 	"dm/internal/plan"
 	"dm/internal/theme"
+	"dm/internal/tui"
 	"fmt"
 	"io"
 	"os"
@@ -480,13 +481,13 @@ func TestFleetActionBoxIsDrawnAndFlushRight(t *testing.T) {
 	_, m, _ := fleetViewFixture(t)
 	m.overlay = "actions"
 	out := m.View()
-	for _, want := range []string{fleetTheme.Glyphs.BorderTopLeft, "jump to the lane", "esc closes"} {
+	for _, want := range []string{tui.FleetTheme.Glyphs.BorderTopLeft, "jump to the lane", "esc closes"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
 	}
 	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "jump to the lane") && !strings.HasSuffix(line, fleetTheme.Glyphs.BorderVertical) {
+		if strings.Contains(line, "jump to the lane") && !strings.HasSuffix(line, tui.FleetTheme.Glyphs.BorderVertical) {
 			t.Fatalf("the box must reach the frame edge: %q", line)
 		}
 	}
@@ -553,7 +554,7 @@ func TestFleetPlanPaneKeepsThePlansColours(t *testing.T) {
 	defer theme.SetDepth(old)
 
 	m := fleetPlanColourFixture(t)
-	f := NewScreen(m.width, m.height)
+	f := tui.NewScreen(m.width, m.height)
 	m.fill(f)
 	frame := string(f.Bytes())
 	rows := rowChunks(frame)
@@ -562,20 +563,20 @@ func TestFleetPlanPaneKeepsThePlansColours(t *testing.T) {
 	// encounter name, which the fleet header never prints.
 	start := -1
 	for i, row := range rows {
-		if strings.HasPrefix(stripStyles(row), "dungeon  st") {
+		if strings.HasPrefix(tui.StripStyles(row), "dungeon  st") {
 			start = i
 			break
 		}
 	}
 	if start < 0 {
-		t.Fatalf("the frame has no plan pane:\n%s", stripStyles(frame))
+		t.Fatalf("the frame has no plan pane:\n%s", tui.StripStyles(frame))
 	}
 	pane, fleet := strings.Join(rows[start:], ""), strings.Join(rows[:start], "")
 
 	// statusStyles paints a done unit with xterm palette 71 at 24-bit colour.
 	const doneGreen = "38;2;95;175;95"
 	if !strings.Contains(pane, doneGreen) {
-		t.Fatalf("the plan pane lost the done status colour %s:\n%s", doneGreen, stripStyles(pane))
+		t.Fatalf("the plan pane lost the done status colour %s:\n%s", doneGreen, tui.StripStyles(pane))
 	}
 	// One flat colour is what the embed did: one run per row, rail text on rail
 	// ground. A pane that keeps the plan's spans paints several.
@@ -584,8 +585,8 @@ func TestFleetPlanPaneKeepsThePlansColours(t *testing.T) {
 	}
 	// The fleet's own rows keep the rail's colours.
 	rail := theme.Style{
-		Fg: toColor(fleetTheme.Palette.RailText),
-		Bg: toColor(fleetTheme.Palette.RailBG),
+		Fg: toColor(tui.FleetTheme.Palette.RailText),
+		Bg: toColor(tui.FleetTheme.Palette.RailBG),
 	}.SGR()
 	if !strings.Contains(fleet, rail) {
 		t.Fatalf("the fleet rows lost the rail colours %q", rail)
@@ -671,7 +672,7 @@ units:
 	out := &sink{}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int, 1)
-	go func() { done <- runLive(ctx, tty, out, io.Discard, time.Hour, &fleetLive{m: m}) }()
+	go func() { done <- tui.Run(ctx, tty, out, io.Discard, time.Hour, &fleetLive{m: m}) }()
 	defer func() {
 		cancel()
 		unblock()
@@ -684,7 +685,7 @@ units:
 	if got := len(frames(out.String())); got != 1 {
 		t.Fatalf("the loop painted %d frames before the scan returned, want 1", got)
 	}
-	first := stripStyles(frames(out.String())[0])
+	first := tui.StripStyles(frames(out.String())[0])
 	if strings.Contains(first, "no encounters") {
 		t.Fatalf("the first frame claims an empty fleet:\n%s", first)
 	}
@@ -695,7 +696,7 @@ units:
 	// The answer is the next frame, and the loading line goes with it.
 	unblock()
 	out.waitFrames(t, 2)
-	second := stripStyles(frames(out.String())[1])
+	second := tui.StripStyles(frames(out.String())[1])
 	if strings.Contains(second, "loading the fleet") {
 		t.Fatalf("the scan landed but the view still says it is loading:\n%s", second)
 	}
@@ -745,7 +746,7 @@ func TestFleetViewPaintsTheRepoColumnAcrossRepos(t *testing.T) {
 	m.model = model
 	m.rebuildOrder(fleetRowKey(model.Rows[0]))
 
-	out := stripStyles(m.View())
+	out := tui.StripStyles(m.View())
 	if !strings.Contains(out, "2 encounters · 2 units · 2 repos") {
 		t.Fatalf("the header must name the repo count:\n%s", out)
 	}
@@ -803,7 +804,7 @@ func TestFleetOneRepoFrameIsUnchanged(t *testing.T) {
 	model, m, _ := fleetViewFixture(t)
 	m.width, m.height = 100, 20
 
-	got := stripStyles(m.View())
+	got := tui.StripStyles(m.View())
 	for i, line := range strings.Split(got, "\n") {
 		if n := displayWidth(line); n != 100 {
 			t.Fatalf("row %d ends at %d cells, want 100: %q", i, n, line)
@@ -824,7 +825,7 @@ func TestFleetOneRepoFrameIsUnchanged(t *testing.T) {
 	}
 	model.Summary = plan.FleetSummary{Plans: 2, Repos: 1, Units: 5}
 	m.model = model
-	if again := stripStyles(m.View()); fleetTrimRight(again) != fleetTrimRight(fleetOneRepoFrame) {
+	if again := tui.StripStyles(m.View()); fleetTrimRight(again) != fleetTrimRight(fleetOneRepoFrame) {
 		t.Fatalf("one named repo must draw the same frame:\n%s", again)
 	}
 }
@@ -848,8 +849,8 @@ func TestFleetViewReadsTheCwdWithNoRoots(t *testing.T) {
 	if len(m.model.Encounters) != 1 || m.model.Encounters[0].Name != "alpha" {
 		t.Fatalf("a nil roots function must read the cwd: %+v", m.model.Encounters)
 	}
-	if !strings.Contains(stripStyles(m.View()), "alpha") {
-		t.Fatalf("the cwd's plan must reach the frame:\n%s", stripStyles(m.View()))
+	if !strings.Contains(tui.StripStyles(m.View()), "alpha") {
+		t.Fatalf("the cwd's plan must reach the frame:\n%s", tui.StripStyles(m.View()))
 	}
 
 	calls := 0

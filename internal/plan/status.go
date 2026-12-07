@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"dm/internal/cells"
 	"sort"
 )
 
@@ -104,7 +105,7 @@ func BuildSnapshot(plan Plan, planPath string, st State, agents map[string]Agent
 	snap := Snapshot{
 		Encounter: plan.Encounter,
 		PlanPath:  planPath,
-		StateAge:  Age(st.UpdatedAt),
+		StateAge:  cells.Age(st.UpdatedAt),
 		Counts:    map[string]int{},
 	}
 	roleOf := s.roles()

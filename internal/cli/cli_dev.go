@@ -14,8 +14,8 @@ import (
 
 	"dm/internal/clidoc"
 	"dm/internal/dev"
+	"dm/internal/devview"
 	"dm/internal/paths"
-	"dm/internal/planview"
 	"dm/internal/transport"
 	"dm/internal/wire"
 )
@@ -150,7 +150,7 @@ func devFleet(root string, args []string) error {
 		return fmt.Errorf("dev fleet: unexpected argument %q", c.fs.Arg(0))
 	}
 	c.resolveSession()
-	code := planview.RunDevFleet(context.Background(), planview.DevFleetOptions{
+	code := devview.RunDevFleet(context.Background(), devview.DevFleetOptions{
 		Interval: *interval, Once: *once, Root: root,
 		Session: devFleetSession{root: root, session: c.session},
 		Out:     os.Stdout, ErrOut: os.Stderr,
@@ -163,7 +163,7 @@ func devFleet(root string, args []string) error {
 	return nil
 }
 
-// devFleetSession is planview.DevSession over the session's own socket: the
+// devFleetSession is devview.DevSession over the session's own socket: the
 // read the preview asks for and the focus the action box runs. The view names
 // no service, so this is the one place that puts the two back together.
 type devFleetSession struct {

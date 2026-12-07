@@ -14,6 +14,7 @@ import (
 	"dm/internal/fleet"
 	"dm/internal/plan"
 	"dm/internal/planview"
+	"dm/internal/tui"
 )
 
 func viewCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -55,7 +56,7 @@ func viewCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "dungeon: mode must be tree or sections, not %q\n", *mode)
 		return 2
 	}
-	if len(found) > 1 && (*once || *detail != "" || !planview.IsTerminal(stdout)) {
+	if len(found) > 1 && (*once || *detail != "" || !tui.IsTerminal(stdout)) {
 		fmt.Fprintf(stderr, "dungeon: %d encounters under %s\n", len(found), plan.ShortPath(plan.EncounterDir(found[0].Path)))
 		plan.PrintEncounters(stderr, found)
 		fmt.Fprintln(stderr, "pass --plan to choose one")
