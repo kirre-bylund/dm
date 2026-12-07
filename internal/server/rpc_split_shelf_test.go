@@ -5,6 +5,7 @@ package server
 // grid.
 
 import (
+	"strings"
 	"testing"
 
 	"dm/internal/layout"
@@ -81,5 +82,88 @@ func TestSplitShelfAction(t *testing.T) {
 	}
 	if snap.Focus != a {
 		t.Fatalf("snapshot focus = %q, want %q", snap.Focus, a)
+	}
+}
+
+// TestSplitShelfCarriesTheName pins the name a shelved dev run carries: the
+// split request names the pane, so it is named from its first state and the
+// snapshot row the shelf chip and the rail read carries the same name.
+func TestSplitShelfCarriesTheName(t *testing.T) {
+	t.Parallel()
+	s, cl, conn, a, _ := rpcServer(t, "rpcsplitname")
+	screenPane(t, s.st, "w1p3")
+
+	const name = "dev-view-w1: go run ."
+	m := rpcCall(t, s, cl, conn, wire.Msg{
+		Type: "req", Action: "split", Target: a, Dir: "right",
+		Shelf: true, NoFocus: true, Name: name, ID: 1,
+	})
+	if got := replyPane(t, "split", m); got != "w1p3" {
+		t.Fatalf("named shelved split reply = %q, want w1p3", got)
+	}
+
+	s.mu.Lock()
+	ps := s.st.Panes["w1p3"]
+	var row *wire.PaneInfo
+	snap := s.snapshotLocked()
+	s.mu.Unlock()
+
+	if ps == nil {
+		t.Fatal("the named shelved pane has no state")
+	}
+	if ps.Name != name {
+		t.Fatalf("pane state name = %q, want %q", ps.Name, name)
+	}
+	for i := range snap.Panes {
+		if snap.Panes[i].ID == "w1p3" {
+			row = &snap.Panes[i]
+		}
+	}
+	if row == nil {
+		t.Fatalf("the snapshot lost the named shelved pane: %+v", snap.Panes)
+	}
+	if row.Name != name {
+		t.Fatalf("snapshot row name = %q, want %q", row.Name, name)
+	}
+}
+
+// TestSplitShelfRefusesALongName proves the name is checked before the lock, so
+// a name over the cap creates no pane, adds nothing to the shelf and leaves the
+// window's tree as it was.
+func TestSplitShelfRefusesALongName(t *testing.T) {
+	t.Parallel()
+	s, cl, conn, a, _ := rpcServer(t, "rpcsplitnamelong")
+
+	s.mu.Lock()
+	before := append([]string(nil), layout.AllPanes(s.st.ActiveWindow().Root)...)
+	shelfBefore := len(s.st.Shelf)
+	panesBefore := len(s.st.Panes)
+	s.mu.Unlock()
+
+	m := rpcCall(t, s, cl, conn, wire.Msg{
+		Type: "req", Action: "split", Target: a, Dir: "right",
+		Shelf: true, NoFocus: true, Name: strings.Repeat("n", maxName+1), ID: 1,
+	})
+	wantErr(t, "split", "cap is 128", m)
+
+	s.mu.Lock()
+	after := append([]string(nil), layout.AllPanes(s.st.ActiveWindow().Root)...)
+	shelfAfter := len(s.st.Shelf)
+	panesAfter := len(s.st.Panes)
+	s.mu.Unlock()
+
+	if len(after) != len(before) {
+		t.Fatalf("tree = %v after a refused name, want %v", after, before)
+	}
+	for i := range before {
+		if after[i] != before[i] {
+			t.Fatalf("tree = %v after a refused name, want %v", after, before)
+		}
+	}
+	if shelfAfter != shelfBefore {
+		t.Fatalf("shelf holds %d panes after a refused name, want %d", shelfAfter, shelfBefore)
+	}
+	if panesAfter != panesBefore {
+		t.Fatalf("state holds %d panes after a refused name, want %d", panesAfter, panesBefore)
 	}
 }

@@ -60,6 +60,11 @@ w1p7
 Read the run with `dm read w1p7`. `dm list` marks the row as shelved, and the
 shelf float shows the pane when you want to watch it.
 
+The pane is named `<folder>: <command>`, so the shelf chip and the rail row say
+which run it is instead of `w1p7`. The folder is the directory's base name. A
+name over 128 bytes is cut on a rune boundary, so the server never refuses a
+command that is legal to run.
+
 The shelf is a session surface. `--shelf` needs `DM_SESSION` and `DM_PANE` and
 refuses outside a pane: there is no session to split in and no pane to split.
 `--shelf` with no command is an error. An explicit `--` after the flag is the
@@ -96,6 +101,43 @@ lock decides.
 `--live` hides the stale rows. `--json` prints one array, with one object per
 record. Its `ports` value is `null` when the platform cannot read sockets, and
 `[]` when the run holds none. A zero is a fact and an unknown is not.
+
+## Watch the runs
+
+```sh
+dm dev fleet
+dm dev fleet --once
+```
+
+`dm dev fleet` opens a read-only view over the registry, the way `dm plan fleet`
+opens one over the encounters. The rows come in two bands, LIVE then STALE,
+each sorted by repo and then by start time. One row shows the state, the pid,
+the ports the run holds now, the repo, the worktree, the branch and the command.
+A record the registry cannot read prints as `broken` with its error on the row.
+
+The selected run's pane sits under the rows, headed by the pane id and whether
+the run is live. A pane that cannot be read prints its error under that header,
+and the rows stay where they are: a dead run must never read as no run. Without
+a session the rows still paint and the preview says the session is missing.
+
+The view never writes: it does not pop, shelve, kill or rename anything. The
+keys are the ones `dm plan fleet` already taught:
+
+| key | what it does |
+| --- | --- |
+| `j` `k` or the arrows | move down and up |
+| `g` `G` | first and last row |
+| `enter` or `d` | open the detail card: every field, then the preview |
+| `esc` | close the card, never quit |
+| `space` | open the action box |
+| `space f` | focus the run's pane; a shelved pane becomes the shelf's active member, so `prefix F` then shows it |
+| `space c` | copy the pane id through the terminal |
+| `q` or `ctrl+c` | quit |
+
+`--interval D` sets how often the rows and the preview are re-read, one second
+by default. `--once` prints one frame and exits, with no loop, and a pipe gets
+the same one plain-text frame. There is no `--json`: `dm dev ls --json` is that
+surface.
 
 ## Name a port
 

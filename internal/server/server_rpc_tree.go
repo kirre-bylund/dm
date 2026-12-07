@@ -13,8 +13,8 @@ func (s *server) reqSplit(cl *client, m wire.Msg) {
 	err := s.mutation(func() error {
 		var e error
 		id, e = s.split(splitSpec{
-			target: m.Target, dir: m.Dir, cwd: m.Cwd, ratio: m.Ratio,
-			noFocus: m.NoFocus, shelf: m.Shelf, argv: m.Argv,
+			target: m.Target, dir: m.Dir, cwd: m.Cwd, name: m.Name,
+			ratio: m.Ratio, noFocus: m.NoFocus, shelf: m.Shelf, argv: m.Argv,
 		})
 		return e
 	})

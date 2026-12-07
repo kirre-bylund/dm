@@ -233,12 +233,14 @@ func (s *server) movePane(id, target, dir string) error {
 }
 
 // splitSpec is one split request: the pane to split, the side the new pane
-// takes, the folder and the program it opens, whether it keeps the focus, and
-// whether it goes to the shelf instead of the grid.
+// takes, the folder and the program it opens, the name the pane carries from
+// its first state, whether it keeps the focus, and whether it goes to the shelf
+// instead of the grid.
 type splitSpec struct {
 	target    string
 	dir       string
 	cwd       string
+	name      string
 	ratio     float64
 	noFocus   bool
 	shelf     bool
@@ -262,6 +264,11 @@ func (s *server) split(spec splitSpec) (string, error) {
 	if err := validateArgv(spec.argv); err != nil {
 		return "", err
 	}
+	// The name is checked before the lock, so a bad one creates no pane and
+	// leaves the tree as it was.
+	if err := checkName(spec.name); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	if target == "" {
 		target = s.st.ActiveWindow().Focus
@@ -283,6 +290,11 @@ func (s *server) split(spec splitSpec) (string, error) {
 	layout.SplitLeaf(win.Root, target, spec.dir, id, spec.ratio)
 	win.Layout = ""
 	s.addPaneStateAt(id, cwd, spec.argv, spec.pluginEnv)
+	// The name lands with the first state, so the shelf chip and the rail row
+	// say which run the pane is instead of its id.
+	if ps := s.st.Panes[id]; ps != nil && spec.name != "" {
+		ps.Name = spec.name
+	}
 	if spec.shelf {
 		// The pane never reaches the grid: the split gave the window a pane
 		// for the length of this call, and the prune takes it back before

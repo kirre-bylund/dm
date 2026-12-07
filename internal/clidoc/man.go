@@ -32,7 +32,7 @@ var manActionFields = []manField{
 	{"other", "the second pane: resize-split, swap-panes and move-pane"},
 	{"msg", "text to type into a pane"},
 	{"enter", "press enter after msg"},
-	{"name", "a new name for a window, workspace or pane"},
+	{"name", "a new name for a window, workspace or pane; split: the name the new pane carries from its first state"},
 	{"window", "new-workspace: the window name"},
 	{"index", "select-window: the window number; set-rail: the rail width"},
 	{"id", "request id, echoed in the reply"},

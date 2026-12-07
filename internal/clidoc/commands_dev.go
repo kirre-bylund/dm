@@ -28,6 +28,16 @@ var devCommands = []cliCommand{
 		group:   groupDev,
 	},
 	{
+		name:    "dev fleet",
+		args:    "[--interval D] [--once]",
+		summary: "watch the runs with the selected one's pane beside them",
+		flags: []cliFlag{
+			{"s", "name", "session name"},
+		},
+		example: `dm dev fleet --once`,
+		group:   groupDev,
+	},
+	{
 		name:    "dev port",
 		args:    "<port> [--json] [--check]",
 		summary: "name the run or process that holds a port",

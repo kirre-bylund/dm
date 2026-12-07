@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,9 +10,12 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"dm/internal/clidoc"
 	"dm/internal/dev"
+	"dm/internal/paths"
+	"dm/internal/planview"
 	"dm/internal/transport"
 	"dm/internal/wire"
 )
@@ -27,6 +31,11 @@ func runDevVerb(root string, args []string) error {
 	// command dm runs itself.
 	if len(args) > 0 && args[0] == devShelfFlag {
 		return devShelf(root, args[1:])
+	}
+	// The fleet view parses its own flags: --interval and --once are the
+	// view's, and the group's table holds no field for either.
+	if len(args) > 0 && args[0] == "fleet" {
+		return devFleet(root, args[1:])
 	}
 	if len(args) == 0 {
 		fmt.Print(clidoc.DevSubcommands())
@@ -56,9 +65,9 @@ func runDevVerb(root string, args []string) error {
 const devShelfFlag = "--shelf"
 
 // devShelf opens one pane on the shelf and starts the command in it. The
-// request carries the pane to split and the program to run, and the server
-// prunes the new pane out of the window's tree before its PTY comes up, so the
-// grid never shows it.
+// request carries the pane to split, the program to run and the name the pane
+// carries, and the server prunes the new pane out of the window's tree before
+// its PTY comes up, so the grid never shows it.
 //
 // The shelf is a session surface: it refuses outside a pane, because there is
 // no session to split in and no pane to split. The pane runs this same binary,
@@ -83,8 +92,10 @@ func devShelf(root string, args []string) error {
 	}
 	// The pane runs this build, so the record it writes has the id below.
 	argv := append([]string{exe, "dev"}, args...)
+	cwd, _ := os.Getwd()
 	m, err := transport.RPCAt(root, session, wire.Msg{
 		Action: "split", Target: pane, Dir: "right",
+		Name:  devPaneName(cwd, args),
 		Shelf: true, NoFocus: true, Argv: argv,
 	})
 	if err != nil {
@@ -98,6 +109,93 @@ func devShelf(root string, args []string) error {
 	}
 	_ = json.Unmarshal(m.Res, &res)
 	fmt.Println(res.Pane)
+	return nil
+}
+
+// maxDevPaneName caps the name a shelved dev pane carries. It matches the
+// server's box text rule for every client-supplied name, so the split is never
+// refused for a command that is legal to run.
+const maxDevPaneName = 128
+
+// devPaneName builds the name a shelved dev pane carries: the folder the
+// command runs in, a colon, and the command. A name over the cap is cut on a
+// rune boundary with no trailing colon, so it reads as a run, not as a folder.
+func devPaneName(cwd string, args []string) string {
+	name := strings.Join(args, " ")
+	if folder := paths.FolderName(cwd); folder != "" {
+		name = folder + ": " + name
+	}
+	if len(name) <= maxDevPaneName {
+		return name
+	}
+	cut := maxDevPaneName
+	for cut > 0 && !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return strings.TrimRight(name[:cut], ": ")
+}
+
+// devFleet opens the read-only view over the registry: `dm dev fleet`. It
+// parses its own flags, because a duration and a one-shot switch are the view's
+// and the group's parser binds no field for them.
+func devFleet(root string, args []string) error {
+	c := newFlagsAt(root, "dev fleet")
+	c.fs.StringVar(&c.session, "s", c.session, "session name")
+	interval := c.fs.Duration("interval", time.Second, "how often to re-read the registry")
+	once := c.fs.Bool("once", false, "print one frame and exit")
+	if err := c.fs.Parse(args); err != nil {
+		return err
+	}
+	if c.fs.NArg() > 0 {
+		return fmt.Errorf("dev fleet: unexpected argument %q", c.fs.Arg(0))
+	}
+	c.resolveSession()
+	code := planview.RunDevFleet(context.Background(), planview.DevFleetOptions{
+		Interval: *interval, Once: *once, Root: root,
+		Session: devFleetSession{root: root, session: c.session},
+		Out:     os.Stdout, ErrOut: os.Stderr,
+	})
+	if code != 0 {
+		// The view answers in exit codes, the way dm plan fleet does: a
+		// registry it cannot read is a failure, not an empty table.
+		os.Exit(code)
+	}
+	return nil
+}
+
+// devFleetSession is planview.DevSession over the session's own socket: the
+// read the preview asks for and the focus the action box runs. The view names
+// no service, so this is the one place that puts the two back together.
+type devFleetSession struct {
+	root    string
+	session string
+}
+
+func (s devFleetSession) Read(pane string) (string, error) {
+	m, err := transport.RPCAt(s.root, s.session, wire.Msg{Action: "read", Target: pane})
+	if err != nil {
+		return "", err
+	}
+	if !m.OK {
+		return "", fmt.Errorf("%s", m.Error)
+	}
+	var res struct {
+		Lines []string `json:"lines"`
+	}
+	if err := json.Unmarshal(m.Res, &res); err != nil {
+		return "", err
+	}
+	return strings.Join(res.Lines, "\n"), nil
+}
+
+func (s devFleetSession) Focus(pane string) error {
+	m, err := transport.RPCAt(s.root, s.session, wire.Msg{Action: "focus", Target: pane})
+	if err != nil {
+		return err
+	}
+	if !m.OK {
+		return fmt.Errorf("%s", m.Error)
+	}
 	return nil
 }
 

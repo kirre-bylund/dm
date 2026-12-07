@@ -34,7 +34,10 @@ type Msg struct {
 	// pane frames the text for a program that asked for bracketed paste, so a
 	// multi-line block arrives whole; a program that never asked gets the text
 	// alone. A paste never carries its own Enter: it never submits.
-	Paste  bool   `json:"paste,omitempty"`
+	Paste bool `json:"paste,omitempty"`
+	// Name names a window, a workspace or a pane for the set-pane-name
+	// actions, and names the pane a split creates. Empty means the split
+	// pane keeps the id as its label, the way an unnamed pane always has.
 	Name   string `json:"name,omitempty"`
 	Window string `json:"window,omitempty"`
 	Index  int    `json:"index,omitempty"`

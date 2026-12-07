@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"dm/internal/dev"
+	"dm/internal/paths"
 	"dm/internal/testutil"
 	"dm/internal/wire"
 )
@@ -267,6 +269,15 @@ func TestDevShelfSendsOneSplitRequest(t *testing.T) {
 	if got.Cwd != "" {
 		t.Fatalf("dm dev --shelf sent cwd %q, want the pane's own folder", got.Cwd)
 	}
+	// The pane carries the folder and the command, so the shelf chip and the
+	// rail row say which run it is instead of the pane id.
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := paths.FolderName(cwd) + ": --shelf"; got.Name != want {
+		t.Fatalf("dm dev --shelf sent name %q, want %q", got.Name, want)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -279,5 +290,98 @@ func TestDevShelfSendsOneSplitRequest(t *testing.T) {
 		if got.Argv[i] != want[i] {
 			t.Fatalf("argv = %v, want %v", got.Argv, want)
 		}
+	}
+}
+
+// TestDevPaneNameTruncatesOnARuneBoundary proves a long command reaches the
+// server inside the name cap: the cut lands between runes, so the name stays
+// valid UTF-8 and the split is never refused for a command that runs.
+func TestDevPaneNameTruncatesOnARuneBoundary(t *testing.T) {
+	args := make([]string, 50)
+	for i := range args {
+		args[i] = "\u20ac"
+	}
+	got := devPaneName("/b/dm.worktrees/dev-view-w1", args)
+	if len(got) > maxDevPaneName {
+		t.Fatalf("name is %d bytes, cap is %d", len(got), maxDevPaneName)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("name %q is not valid UTF-8: the cut split a rune", got)
+	}
+	if !strings.HasPrefix(got, "dev-view-w1: ") {
+		t.Fatalf("name %q does not lead with the folder", got)
+	}
+}
+
+// TestDevPaneNameLeavesNoTrailingColon proves a name cut just after the folder's
+// colon drops it, so the label reads as a folder, not as a command that lost its
+// text.
+func TestDevPaneNameLeavesNoTrailingColon(t *testing.T) {
+	got := devPaneName("/"+strings.Repeat("a", maxDevPaneName-1), nil)
+	if len(got) > maxDevPaneName {
+		t.Fatalf("name is %d bytes, cap is %d", len(got), maxDevPaneName)
+	}
+	if strings.HasSuffix(got, ":") {
+		t.Fatalf("name %q ends with the folder's colon", got)
+	}
+	if got != strings.Repeat("a", maxDevPaneName-1) {
+		t.Fatalf("name = %q, want the folder alone", got)
+	}
+}
+
+// TestDevFleetOncePrintsTheRegistry proves the dispatch reaches the view with
+// --once and that it prints one plain frame: the run's command and repo, and
+// the preview line the missing session leaves beside the rows.
+func TestDevFleetOncePrintsTheRegistry(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("DM_STATE", root)
+	t.Setenv("DM_SESSION", "main")
+	dir := dev.DirAt(root)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := json.Marshal(dev.Record{PID: 4242, Repo: "/r/proj", Command: "go run .", Pane: "w1p9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "4242.json"), rec, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// No server answers, so the preview read fails. The rows are the view's
+	// answer and they still print; the error stands beside them.
+	out := testutil.CaptureStdout(t, func() {
+		if err := Run([]string{"dev", "fleet", "--once"}); err != nil {
+			t.Fatalf("dm dev fleet --once: %v", err)
+		}
+	})
+	for _, want := range []string{"dm dev fleet", "go run .", "proj", "4242", "pane w1p9"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dm dev fleet --once does not carry %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(out, "PREVIEW pane w1p9") {
+		t.Errorf("dm dev fleet --once does not head the preview with the pane:\n%s", out)
+	}
+	if !strings.Contains(out, "! ") {
+		t.Errorf("dm dev fleet --once does not print the preview's error beside the rows:\n%s", out)
+	}
+	if strings.Contains(out, "\x1b[") {
+		t.Errorf("the one-shot frame carries escapes:\n%q", out)
+	}
+}
+
+// TestDevFleetWithNoTerminalPrintsOneFrame proves a pipe gets one frame and the
+// verb exits, the way dm plan fleet does: the loop needs a terminal.
+func TestDevFleetWithNoTerminalPrintsOneFrame(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("DM_STATE", root)
+	t.Setenv("DM_SESSION", "main")
+	out := testutil.CaptureStdout(t, func() {
+		if err := Run([]string{"dev", "fleet", "--interval", "5s"}); err != nil {
+			t.Fatalf("dm dev fleet --interval: %v", err)
+		}
+	})
+	if !strings.Contains(out, "dm dev fleet") {
+		t.Fatalf("dm dev fleet --interval printed no frame:\n%s", out)
 	}
 }
