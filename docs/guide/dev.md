@@ -33,7 +33,8 @@ Your keystrokes reach the command. The terminal sends `SIGINT` and `SIGQUIT` to
 the command directly, and `dm dev` ignores its own copy. A `SIGTERM` or a
 `SIGHUP` from outside the terminal goes on to the command.
 
-A command whose first word is `ls`, `port`, `rm` or `help` needs the escape:
+A command whose first word is `ls`, `port`, `rm`, `tasks`, `up`, `down` or
+`help` needs the escape:
 
 ```sh
 dm dev -- ls
@@ -74,6 +75,147 @@ Blind spot: a shelved pane has no rect until the shelf opens it, so its PTY
 starts at a default size. A dev server that reads its columns sees that default
 until someone opens the shelf.
 
+## A declared environment
+
+A repo declares its dev tasks once in `.dm/dev.kdl`, and `dm dev up` starts one
+from anywhere in that repo.
+
+An ad hoc `dm dev --shelf <command>` runs a command you type. A declared task
+runs in the same kind of pane. The file adds the name, the directory and the
+readiness check. `dm dev up` waits for that readiness before it answers.
+`dm dev down` finds the run again by name.
+
+### The declaration
+
+```kdl
+default-task "dev"
+
+task "dev" {
+    cmd "npm run dev"
+    cwd "."
+    timeout "60s"
+    ready { port 3000 }
+    stop {
+        signal "SIGTERM"
+        timeout "5s"
+    }
+}
+```
+
+dm walks up from the working directory to the first `.dm/dev.kdl`. A task
+therefore starts in the worktree you stand in. Every `cwd` is relative to the
+directory that holds the file. The default `cwd` is that directory itself.
+
+| the file holds | what it says |
+| --- | --- |
+| `default-task "<name>"` | the task `dm dev up` starts with no argument |
+| `task "<name>" { ... }` | one declared command, with a block of the nodes below |
+| `cmd "<text>"` | the command line, required |
+| `cwd "<path>"` | the directory, relative to the file's repo directory, default `.` |
+| `timeout "<duration>"` | the readiness budget, default `60s` |
+| `ready { ... }` | the readiness check, one of the three below |
+| `stop { signal "<name>" timeout "<duration>" }` | the signal and its grace, defaults `SIGTERM` and `5s` |
+
+The command is shell text, so a pipeline and a variable behave the way they do
+in your shell. A task name is unique in the file.
+
+A bad declaration is an error that names the line. An unknown node, a duplicate
+task, a value that will not parse and a task with no `cmd` all count.
+
+### Readiness
+
+| the `ready` block | dm waits for |
+| --- | --- |
+| `{ port 3000 }` | a TCP dial to loopback on that port |
+| `{ port 3000 127.0.0.1 }` | a TCP dial to that host and port |
+| `{ http "http://127.0.0.1:9999/ready" }` | a GET that answers below 500 |
+| `{ delay "2s" }` | that much time to pass |
+| absent | nothing, because the pane's start is the answer |
+
+`dm dev up` checks every 250ms until `timeout` runs out.
+
+### List the tasks
+
+```sh
+dm dev tasks
+dm dev tasks --json
+```
+
+| column | what it shows |
+| --- | --- |
+| `TASK` | the declared name |
+| `STATE` | `-` with no run, `starting` with a run that has not answered, `running` with a run that has |
+| `READY` | the declared check, `pane` when the file declares none |
+| `PANE` | the live run's pane, `-` with no run |
+| `PORTS` | the ports the live run holds |
+| `CMD` | the declared command line |
+
+`dm dev tasks` reads the declaration the working directory sits under. A repo
+with no declaration is an error that names `.dm/dev.kdl`.
+
+### Start a task
+
+```sh
+dm dev up
+dm dev up api
+dm dev up api --no-wait
+```
+
+`dm dev up` picks the task from the argument, else `default-task`, else the one
+task called `dev`. With none of those it refuses and lists the file's tasks.
+
+The task runs in a shelf pane, so the layout does not change. The verb prints
+the pane id and what answered:
+
+```sh
+$ dm dev up
+w1p7
+ready: tcp 127.0.0.1:3000
+```
+
+`--no-wait` returns as soon as the pane exists. A wait that runs out of budget
+leaves the run alive, prints the pane id, and exits 1. A run whose record
+disappears before it is ready ends the wait, and the error says the run exited.
+
+`--json` prints one object, with `task`, `cmd`, `cwd`, `pane` and `answer`.
+
+The pane is named `<task>: <cmd>`, so the shelf chip says which task it runs.
+The start is a session surface, so it needs `DM_SESSION` and `DM_PANE` the way
+`--shelf` does.
+
+### Refusals
+
+| the situation | what happens |
+| --- | --- |
+| this worktree already runs the task | the start is refused, and the refusal names the live pane |
+| a live run in another worktree holds the port | the start is refused, and the refusal names that run's pane and worktree |
+| a raw process holds the port | the start is refused, and the refusal names the pid |
+
+The port refusals apply to a task that declares `ready { port ... }`. dm never
+kills a holder. Stop it yourself, or declare another port.
+
+### Stop a task
+
+```sh
+dm dev down
+dm dev down api
+```
+
+`dm dev down` picks the task the way `up` does. It matches the live record on
+repo, worktree and task, so it never ends another worktree's run.
+
+It closes the run's pane, and the pane ends its process group. When the session
+does not answer, it signals the recorded tree with the declared signal. It waits
+the grace, then kills what is left. It returns once the record's lock is free.
+
+```sh
+$ dm dev down
+stopped dev (pane w1p7)
+```
+
+A task with no live run prints one line and exits 0. One with no declaration is
+an error that names `.dm/dev.kdl`.
+
 ## List the runs
 
 ```sh
@@ -88,6 +230,7 @@ dm dev ls --json
 | --- | --- |
 | `PID` | the command's process id, the one you kill |
 | `LIVE` | `yes` while the run holds its lock, `no` when the run is gone |
+| `TASK` | the declared task, `-` for an ad hoc run |
 | `PORTS` | the listening ports, `?` when the platform cannot answer, `-` when the run holds none |
 | `REPO` | the main checkout's top level |
 | `WORKTREE` | the linked worktree, `-` in the main checkout |
@@ -100,7 +243,8 @@ lock decides.
 
 `--live` hides the stale rows. `--json` prints one array, with one object per
 record. Its `ports` value is `null` when the platform cannot read sockets, and
-`[]` when the run holds none. A zero is a fact and an unknown is not.
+`[]` when the run holds none. A zero is a fact and an unknown is not. Its `task`
+key names the declared task, and stays empty for an ad hoc run.
 
 ## Watch the runs
 
@@ -194,6 +338,7 @@ named for the pid of the `dm dev` process, which is the supervisor. The path is
 | `started` | the start time in UTC |
 | `session` | `DM_SESSION` when the command started |
 | `pane` | `DM_PANE` when the command started |
+| `task` | the declared task the run belongs to, empty for an ad hoc run |
 
 The record stores no liveness and no ports. Both change while the command runs,
 so `dm dev ls` reads them when you ask.
@@ -210,9 +355,10 @@ carries it.
 
 ## What it does not do
 
-Registration is observational. `dm dev` does not reserve a port and does not
-refuse a second run. Two worktrees of one repo can both run, and `dm dev ls`
-says who was there first.
+Registration is observational. `dm dev <command>` does not reserve a port and
+does not refuse a second run. Two worktrees of one repo can both run, and
+`dm dev ls` says who was there first. A declared task is the one exception:
+`dm dev up` refuses a duplicate run and a held port, as the section above says.
 
 A run started without `dm dev` is invisible to `dm dev ls`. `dm dev port` names
 it.
