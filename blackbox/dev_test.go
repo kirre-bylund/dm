@@ -287,3 +287,53 @@ func TestDevShelfRunsInItsOwnPane(t *testing.T) {
 		t.Fatalf("dm list --json does not carry the shelved pane %s: %s", id, raw)
 	}
 }
+
+// TestDevFleetOnceNamesTheRun proves `dm dev fleet` reads the registry through
+// the real binary and paints one plain frame: the record's command, its repo
+// and the pane its preview reads from the live session.
+func TestDevFleetOnceNamesTheRun(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.run("new", "-s", "devfleet")
+	pane := h.focus("devfleet")
+
+	dir := dev.DirAt(h.stateDir())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A record written by hand, with no lock held: the registry's view does
+	// not care whether the run is alive, and its pane is the one the session
+	// answers for.
+	rec := dev.Record{
+		PID: 999999, Repo: "/tmp/dm-fleet-proj",
+		Worktree: "/tmp/dm-fleet-proj.worktrees/x", Branch: "x/w1",
+		Cwd: "/tmp/dm-fleet-proj.worktrees/x", Command: "go run .",
+		Argv: []string{"go", "run", "."}, Started: time.Now().UTC(),
+		Session: "devfleet", Pane: pane,
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, dev.RecordName(999999))
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out := h.run("dev", "fleet", "--once", "-s", "devfleet")
+	for _, want := range []string{"dm dev fleet", "go run .", "dm-fleet-proj", "pane " + pane} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dm dev fleet --once does not carry %q:\n%s", want, out)
+		}
+	}
+	// A pipe is not a terminal, so --interval prints one frame and exits, the
+	// way dm plan fleet does.
+	out = h.run("dev", "fleet", "--interval", "2s", "-s", "devfleet")
+	if !strings.Contains(out, "go run .") {
+		t.Errorf("dm dev fleet --interval printed no row:\n%s", out)
+	}
+	// The view writes nothing: the record is the file it was handed.
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(b) {
+		t.Errorf("dm dev fleet changed its record: %v, %q", err, got)
+	}
+}

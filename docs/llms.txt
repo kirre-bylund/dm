@@ -63,6 +63,7 @@ A command is the first word after `dm`. With no command, `dm` attaches to a sess
 | `dm msg schema` | `-` | print the box schema the server serves | `dm msg schema` |
 | `dm dev` | `<command> [args...]` | run a command and register it under its repo, worktree and branch | `dm dev go run .` |
 | `dm dev ls` | `[--json] [--live]` | list the registered dev runs, live or stale | `dm dev ls --live` |
+| `dm dev fleet` | `[--interval D] [--once]` | watch the runs with the selected one's pane beside them | `dm dev fleet --once` |
 | `dm dev port` | `<port> [--json] [--check]` | name the run or process that holds a port | `dm dev port 3000 --check` |
 | `dm dev rm` | `--stale` | drop the records of runs that are gone | `dm dev rm --stale` |
 | `dm ask list` | `[--json]` | print the questions the session lists, oldest first | `dm ask list [--json]` |

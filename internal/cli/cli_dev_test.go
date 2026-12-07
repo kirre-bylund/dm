@@ -328,3 +328,60 @@ func TestDevPaneNameLeavesNoTrailingColon(t *testing.T) {
 		t.Fatalf("name = %q, want the folder alone", got)
 	}
 }
+
+// TestDevFleetOncePrintsTheRegistry proves the dispatch reaches the view with
+// --once and that it prints one plain frame: the run's command and repo, and
+// the preview line the missing session leaves beside the rows.
+func TestDevFleetOncePrintsTheRegistry(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("DM_STATE", root)
+	t.Setenv("DM_SESSION", "main")
+	dir := dev.DirAt(root)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := json.Marshal(dev.Record{PID: 4242, Repo: "/r/proj", Command: "go run .", Pane: "w1p9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "4242.json"), rec, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// No server answers, so the preview read fails. The rows are the view's
+	// answer and they still print; the error stands beside them.
+	out := testutil.CaptureStdout(t, func() {
+		if err := Run([]string{"dev", "fleet", "--once"}); err != nil {
+			t.Fatalf("dm dev fleet --once: %v", err)
+		}
+	})
+	for _, want := range []string{"dm dev fleet", "go run .", "proj", "4242", "pane w1p9"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dm dev fleet --once does not carry %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(out, "PREVIEW pane w1p9") {
+		t.Errorf("dm dev fleet --once does not head the preview with the pane:\n%s", out)
+	}
+	if !strings.Contains(out, "! ") {
+		t.Errorf("dm dev fleet --once does not print the preview's error beside the rows:\n%s", out)
+	}
+	if strings.Contains(out, "\x1b[") {
+		t.Errorf("the one-shot frame carries escapes:\n%q", out)
+	}
+}
+
+// TestDevFleetWithNoTerminalPrintsOneFrame proves a pipe gets one frame and the
+// verb exits, the way dm plan fleet does: the loop needs a terminal.
+func TestDevFleetWithNoTerminalPrintsOneFrame(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("DM_STATE", root)
+	t.Setenv("DM_SESSION", "main")
+	out := testutil.CaptureStdout(t, func() {
+		if err := Run([]string{"dev", "fleet", "--interval", "5s"}); err != nil {
+			t.Fatalf("dm dev fleet --interval: %v", err)
+		}
+	})
+	if !strings.Contains(out, "dm dev fleet") {
+		t.Fatalf("dm dev fleet --interval printed no frame:\n%s", out)
+	}
+}
