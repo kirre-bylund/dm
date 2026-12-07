@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ErrLive reports a record whose lock another process holds. The run is alive,
@@ -30,13 +31,40 @@ type Entry struct {
 	Err error
 }
 
-// Create opens the record file called name, takes its lock without waiting,
-// writes rec and syncs it. The caller holds the lock until it releases it, so
-// the record reads live for exactly the run's life.
+// claimBackoff and claimRetries bound Create's wait on a probe. A probe holds the
+// record file's shared lock for microseconds and drops it, so a transient
+// ErrLive is a reader's, not a live run's: the record name is the caller's own
+// pid, and one pid cannot be live twice. 100 tries of a millisecond outlast any
+// probe and still end ErrLive for the caller that really lost the name.
+const (
+	claimRetries = 100
+	claimBackoff = time.Millisecond
+)
+
+// claimRecord takes path's exclusive lock, retrying while a probe holds the file
+// shared. It reports ErrLive only after the retries run out, so Create can tell
+// a probe's microseconds from a live run's lock.
+func claimRecord(path string) (*Lock, error) {
+	for try := 1; ; try++ {
+		lk, err := claim(path)
+		if err == nil {
+			return lk, nil
+		}
+		if !errors.Is(err, ErrLive) || try == claimRetries {
+			return nil, err
+		}
+		time.Sleep(claimBackoff)
+	}
+}
+
+// Create opens the record file called name, takes its lock, writes rec and syncs
+// it. The caller holds the lock until it releases it, so the record reads live
+// for exactly the run's life.
 //
 // A stale file at the same path is reused: its dead holder left no lock, and
 // overwriting it is the point. A held file is a caller bug, because one pid
-// cannot be live twice, so Create reports ErrLive instead of waiting.
+// cannot be live twice, so Create waits out a probe's microseconds and then
+// reports ErrLive instead of waiting on a live run.
 func Create(root, name string, rec Record) (*Lock, error) {
 	if !plainName(name) {
 		return nil, fmt.Errorf("dev: %q is not a record name", name)
@@ -51,7 +79,7 @@ func Create(root, name string, rec Record) (*Lock, error) {
 	// record invisible to List. Take the lock again on the file the path names
 	// now. A handful of tries is plenty; a path that keeps moving is a bug.
 	for attempt := 0; attempt < 4; attempt++ {
-		lk, err := claim(path)
+		lk, err := claimRecord(path)
 		if err != nil {
 			return nil, err
 		}
