@@ -1,7 +1,6 @@
 package client
 
 import (
-	"dm/internal/browser"
 	"dm/internal/rail"
 	"dm/internal/wire"
 )
@@ -217,7 +216,9 @@ func (t *tui) paneMouse(ev mouseEvent, x, y int) {
 	// Ctrl+click on a URL opens it. The click is consumed and its release is
 	// swallowed, so the app never sees a press without its release. A ctrl+click
 	// elsewhere falls through to the usual press.
-	if t.openURLPress(ev, x, y) {
+	if u := t.linkURL(ev, x, y); u != "" {
+		t.openURL(u)
+		t.swallowRelease = true
 		return
 	}
 	// Right press is the mux's context menu, even over an app that owns the
@@ -315,33 +316,6 @@ func (t *tui) dragStep(ev mouseEvent, x, y int) {
 		return
 	}
 	t.dragTo(x, y, false)
-}
-
-// openURLPress opens the URL under a ctrl+click and reports whether it took the
-// press. The release is swallowed, so an app that owns the mouse never sees a
-// press without one.
-func (t *tui) openURLPress(ev mouseEvent, x, y int) bool {
-	if ev.btn&16 == 0 || ev.btn&3 != 0 || ev.btn&32 != 0 || ev.btn&64 != 0 || ev.release {
-		return false
-	}
-	p := t.paneAtBox(x, y)
-	if p == nil {
-		return false
-	}
-	if _, ok := cellAt(p, x, y); !ok {
-		return false
-	}
-	u := t.urlAt(p, x, y)
-	if u == "" {
-		return false
-	}
-	if err := browser.Open(u); err != nil {
-		t.notify("open: " + err.Error())
-	} else {
-		t.notify("opened " + u)
-	}
-	t.swallowRelease = true
-	return true
 }
 
 // paneLeftPress starts a selection on a pane, or forwards the press to an app

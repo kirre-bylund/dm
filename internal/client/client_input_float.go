@@ -1,12 +1,13 @@
 package client
 
 import (
-	"dm/internal/layout"
-	"dm/internal/vt"
-	"dm/internal/wire"
 	"fmt"
 	"strconv"
 	"strings"
+
+	"dm/internal/layout"
+	"dm/internal/vt"
+	"dm/internal/wire"
 )
 
 type mouseEvent struct {
@@ -91,9 +92,30 @@ func parseMouse(b []byte) (ev mouseEvent, n int, ok bool) {
 // for a pane. A command that never asked gets nothing, and the pointer stays
 // the client's. Motion with no button is hover, and dm keeps it from apps that
 // asked only for button tracking, so the float sees none either.
+//
+// The mux keeps the link gesture for itself first, the way it does over a pane
+// that claimed the mouse: a ctrl+click on a URL opens it, and the release is
+// swallowed so the command never sees a press without its release. A press that
+// takes no link drops a swallow left armed, so one lost release cannot eat the
+// release of the click after it.
 func (t *tui) floatMouse(ev mouseEvent) {
 	f := t.float
 	if f == nil || t.conn == nil || !f.opened || f.exited {
+		return
+	}
+	if !ev.release && ev.btn&32 == 0 {
+		t.swallowRelease = false
+	}
+	if ev.release && ev.btn&3 == 0 && t.swallowRelease {
+		t.swallowRelease = false
+		return
+	}
+	// A ctrl+click on a URL is the mux's, taken before the command is offered
+	// the press. A ctrl+click elsewhere falls through to the usual press.
+	t.updateLinkHover(ev.x-1, ev.y-1, ev.btn&16 != 0)
+	if u := t.linkURL(ev, ev.x-1, ev.y-1); u != "" {
+		t.openURL(u)
+		t.swallowRelease = true
 		return
 	}
 	if f.vt.Grid().Modes().Mouse == vt.MouseOff {

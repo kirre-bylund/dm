@@ -13,7 +13,6 @@ import (
 
 	"dm/internal/box"
 	"dm/internal/boxview"
-	"dm/internal/browser"
 	"dm/internal/keymap"
 	"dm/internal/keymapview"
 	"dm/internal/wire"
@@ -153,22 +152,13 @@ func (t *tui) boxWheel(ev mouseEvent) {
 	if t.box == nil {
 		return
 	}
-	t.updateLinkHover(ev.x-1, ev.y-1, ev.btn&16 != 0)
-	// Ctrl+click on a URL in the float opens it. The click is consumed; a
-	// ctrl+click elsewhere does nothing.
-	if ev.btn&16 != 0 && ev.btn&3 == 0 && ev.btn&32 == 0 && ev.btn&64 == 0 && !ev.release {
-		r := t.box.Float.Rect
-		x, y := ev.x-1, ev.y-1
-		if x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H {
-			if u := urlAtRow(t.box.Float.VT, r.W, y-r.Y, x-r.X); u != "" {
-				if err := browser.Open(u); err != nil {
-					t.notify("open: " + err.Error())
-				} else {
-					t.notify("opened " + u)
-				}
-				return
-			}
-		}
+	x, y := ev.x-1, ev.y-1
+	t.updateLinkHover(x, y, ev.btn&16 != 0)
+	// Ctrl+click on a URL in the box opens it. The click is consumed; the box's
+	// screen never sees a pointer event, so no release needs swallowing.
+	if u := t.linkURL(ev, x, y); u != "" {
+		t.openURL(u)
+		return
 	}
 	if ev.btn&64 == 0 || ev.release {
 		return
