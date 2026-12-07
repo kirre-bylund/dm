@@ -11,7 +11,7 @@ The model is the layer data in `internal/arch/arch.go#Layers`. Top to bottom:
 that reads the model and the package graph, and no package imports it.
 
 A layer may import itself and the layers below it, never upward. The tree holds
-62 packages, 58 of them under `internal/`, and 197 import edges between them.
+65 packages, 61 of them under `internal/`, and 207 import edges between them.
 
 ```mermaid
 flowchart TD
@@ -32,7 +32,7 @@ no edge, because the model lets a tool read domain types and no tool does.
 | entry | entry, services, presentation, domain, leaf, tooling | `dm`, `cmd/dm-wasm`, `cmd/esctest-harness` |
 | services | services, presentation, domain, leaf | `internal/cli`, `internal/client`, `internal/dispatch`, `internal/dungeon`, `internal/fleet`, `internal/pane`, `internal/planweb`, `internal/proxy`, `internal/server`, `internal/transport`, `internal/viewer`, `internal/websession`, `internal/webui` |
 | presentation | presentation, domain, leaf | `internal/boxview`, `internal/clidoc`, `internal/configdoc`, `internal/esctest`, `internal/hintbar`, `internal/keymapview`, `internal/palette`, `internal/panel`, `internal/planview`, `internal/rail`, `internal/segment`, `internal/shot`, `internal/switcher`, `internal/testutil`, `internal/ui` |
-| domain | domain, leaf | `internal/ask`, `internal/box`, `internal/form`, `internal/keymap`, `internal/layout`, `internal/layoutdoc`, `internal/notify`, `internal/osc`, `internal/plan`, `internal/provision`, `internal/secrets`, `internal/session`, `internal/theme`, `internal/vt`, `internal/wire` |
+| domain | domain, leaf | `internal/ask`, `internal/box`, `internal/dev`, `internal/form`, `internal/keymap`, `internal/layout`, `internal/layoutdoc`, `internal/notify`, `internal/osc`, `internal/plan`, `internal/provision`, `internal/secrets`, `internal/session`, `internal/theme`, `internal/vt`, `internal/wire` |
 | leaf | nothing | `blackbox`, `internal/browser`, `internal/cells`, `internal/configwrite`, `internal/kdl`, `internal/lesson`, `internal/paths`, `internal/prose`, `internal/provision/kit`, `internal/ptyspawn`, `internal/push`, `internal/redact`, `internal/release`, `internal/version`, `internal/webshell`, `internal/wlabel` |
 | tooling | tooling, domain, leaf | `internal/arch`, `internal/archdoc` |
 
@@ -103,8 +103,11 @@ its checks, its deps, its run state and its encounter paths: it reads a
 `internal/provision` plans and installs the teaching kit into a harness: the
 extensions and skills the binary carries, or links to this checkout. It reads
 `internal/version` for the stamp it writes, and keeps the link rules
-harness-free, so pi is one adapter file. A domain package may not import
-presentation.
+harness-free, so pi is one adapter file. `internal/dev` is the registry of
+running dev commands: one record file per run, the lock that makes it live, the
+git identity of the run, and the supervisor that runs a command under it. It
+reads the state root (`internal/paths`, a leaf) and git through `internal/plan`.
+A domain package may not import presentation.
 
 A wire message can carry a `*vt.Snapshot` (`internal/wire/wire.go#Msg`). Each
 snapshot row carries `SnapshotCell` values
