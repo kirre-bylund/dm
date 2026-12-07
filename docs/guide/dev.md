@@ -60,6 +60,11 @@ w1p7
 Read the run with `dm read w1p7`. `dm list` marks the row as shelved, and the
 shelf float shows the pane when you want to watch it.
 
+The pane is named `<folder>: <command>`, so the shelf chip and the rail row say
+which run it is instead of `w1p7`. The folder is the directory's base name. A
+name over 128 bytes is cut on a rune boundary, so the server never refuses a
+command that is legal to run.
+
 The shelf is a session surface. `--shelf` needs `DM_SESSION` and `DM_PANE` and
 refuses outside a pane: there is no session to split in and no pane to split.
 `--shelf` with no command is an error. An explicit `--` after the flag is the

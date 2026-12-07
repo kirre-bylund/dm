@@ -147,6 +147,12 @@ no live record owns the port.
 the window's tree and adds it to the shelf in the same locked section, before
 the pane's PTY is ensured.
 
+The same request carries `splitSpec.name`, checked with `checkName` before the
+lock so a bad name creates no pane. It lands on the pane's state as
+`PaneState.Name` in the locked section, so the pane is named from its first
+state. `devPaneName` (`internal/cli/cli_dev.go#devPaneName`) builds it as
+`<folder>: <command>`, cut to 128 bytes on a rune boundary.
+
 The table rows are `devCommands` (`internal/clidoc/commands_dev.go#devCommands`).
 `DevSubcommands` renders the bare verb's help
 (`internal/clidoc/commands_dev.go#DevSubcommands`).

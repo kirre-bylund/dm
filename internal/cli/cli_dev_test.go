@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"dm/internal/dev"
+	"dm/internal/paths"
 	"dm/internal/testutil"
 	"dm/internal/wire"
 )
@@ -267,6 +269,15 @@ func TestDevShelfSendsOneSplitRequest(t *testing.T) {
 	if got.Cwd != "" {
 		t.Fatalf("dm dev --shelf sent cwd %q, want the pane's own folder", got.Cwd)
 	}
+	// The pane carries the folder and the command, so the shelf chip and the
+	// rail row say which run it is instead of the pane id.
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := paths.FolderName(cwd) + ": --shelf"; got.Name != want {
+		t.Fatalf("dm dev --shelf sent name %q, want %q", got.Name, want)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -279,5 +290,41 @@ func TestDevShelfSendsOneSplitRequest(t *testing.T) {
 		if got.Argv[i] != want[i] {
 			t.Fatalf("argv = %v, want %v", got.Argv, want)
 		}
+	}
+}
+
+// TestDevPaneNameTruncatesOnARuneBoundary proves a long command reaches the
+// server inside the name cap: the cut lands between runes, so the name stays
+// valid UTF-8 and the split is never refused for a command that runs.
+func TestDevPaneNameTruncatesOnARuneBoundary(t *testing.T) {
+	args := make([]string, 50)
+	for i := range args {
+		args[i] = "\u20ac"
+	}
+	got := devPaneName("/b/dm.worktrees/dev-view-w1", args)
+	if len(got) > maxDevPaneName {
+		t.Fatalf("name is %d bytes, cap is %d", len(got), maxDevPaneName)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("name %q is not valid UTF-8: the cut split a rune", got)
+	}
+	if !strings.HasPrefix(got, "dev-view-w1: ") {
+		t.Fatalf("name %q does not lead with the folder", got)
+	}
+}
+
+// TestDevPaneNameLeavesNoTrailingColon proves a name cut just after the folder's
+// colon drops it, so the label reads as a folder, not as a command that lost its
+// text.
+func TestDevPaneNameLeavesNoTrailingColon(t *testing.T) {
+	got := devPaneName("/"+strings.Repeat("a", maxDevPaneName-1), nil)
+	if len(got) > maxDevPaneName {
+		t.Fatalf("name is %d bytes, cap is %d", len(got), maxDevPaneName)
+	}
+	if strings.HasSuffix(got, ":") {
+		t.Fatalf("name %q ends with the folder's colon", got)
+	}
+	if got != strings.Repeat("a", maxDevPaneName-1) {
+		t.Fatalf("name = %q, want the folder alone", got)
 	}
 }

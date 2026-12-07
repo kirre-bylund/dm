@@ -9,9 +9,11 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"dm/internal/clidoc"
 	"dm/internal/dev"
+	"dm/internal/paths"
 	"dm/internal/transport"
 	"dm/internal/wire"
 )
@@ -56,9 +58,9 @@ func runDevVerb(root string, args []string) error {
 const devShelfFlag = "--shelf"
 
 // devShelf opens one pane on the shelf and starts the command in it. The
-// request carries the pane to split and the program to run, and the server
-// prunes the new pane out of the window's tree before its PTY comes up, so the
-// grid never shows it.
+// request carries the pane to split, the program to run and the name the pane
+// carries, and the server prunes the new pane out of the window's tree before
+// its PTY comes up, so the grid never shows it.
 //
 // The shelf is a session surface: it refuses outside a pane, because there is
 // no session to split in and no pane to split. The pane runs this same binary,
@@ -83,8 +85,10 @@ func devShelf(root string, args []string) error {
 	}
 	// The pane runs this build, so the record it writes has the id below.
 	argv := append([]string{exe, "dev"}, args...)
+	cwd, _ := os.Getwd()
 	m, err := transport.RPCAt(root, session, wire.Msg{
 		Action: "split", Target: pane, Dir: "right",
+		Name:  devPaneName(cwd, args),
 		Shelf: true, NoFocus: true, Argv: argv,
 	})
 	if err != nil {
@@ -99,6 +103,29 @@ func devShelf(root string, args []string) error {
 	_ = json.Unmarshal(m.Res, &res)
 	fmt.Println(res.Pane)
 	return nil
+}
+
+// maxDevPaneName caps the name a shelved dev pane carries. It matches the
+// server's box text rule for every client-supplied name, so the split is never
+// refused for a command that is legal to run.
+const maxDevPaneName = 128
+
+// devPaneName builds the name a shelved dev pane carries: the folder the
+// command runs in, a colon, and the command. A name over the cap is cut on a
+// rune boundary with no trailing colon, so it reads as a run, not as a folder.
+func devPaneName(cwd string, args []string) string {
+	name := strings.Join(args, " ")
+	if folder := paths.FolderName(cwd); folder != "" {
+		name = folder + ": " + name
+	}
+	if len(name) <= maxDevPaneName {
+		return name
+	}
+	cut := maxDevPaneName
+	for cut > 0 && !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return strings.TrimRight(name[:cut], ": ")
 }
 
 // devVerb routes the subverbs. c.args[0] is the subverb the parse promoted,
