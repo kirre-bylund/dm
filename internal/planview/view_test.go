@@ -2,6 +2,7 @@ package planview
 
 import (
 	"dm/internal/plan"
+	"dm/internal/tui"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -168,7 +169,7 @@ func TestViewClampsTheCursor(t *testing.T) {
 func plainLines(lines []string) []string {
 	out := make([]string, len(lines))
 	for i, l := range lines {
-		out[i] = stripStyles(l)
+		out[i] = tui.StripStyles(l)
 	}
 	return out
 }
@@ -183,7 +184,7 @@ func paintedListLines(m viewModel, width int) []string {
 func press(t *testing.T, m viewModel, keys ...string) viewModel {
 	t.Helper()
 	for _, k := range keys {
-		next, action := m.key(Key{Name: k})
+		next, action := m.key(tui.Key{Name: k})
 		if action == keyQuit {
 			t.Fatalf("key %q quit the view", k)
 		}
@@ -324,7 +325,7 @@ func TestEscapeNeverQuitsAndClosesWhatIsOpen(t *testing.T) {
 	m := newTestView(t, plan, state)
 
 	// In the default view esc does nothing: it is not a quit.
-	if _, action := m.key(Key{Name: "esc"}); action != keyNone {
+	if _, action := m.key(tui.Key{Name: "esc"}); action != keyNone {
 		t.Fatalf("esc asked the loop for action %v", action)
 	}
 
@@ -347,7 +348,7 @@ func TestEscapeNeverQuitsAndClosesWhatIsOpen(t *testing.T) {
 	if m.overlay != "" {
 		t.Fatalf("overlay %q, want closed", m.overlay)
 	}
-	if _, action := m.key(Key{Name: "esc"}); action != keyNone {
+	if _, action := m.key(tui.Key{Name: "esc"}); action != keyNone {
 		t.Fatal("a second esc must not quit the view")
 	}
 }
@@ -456,7 +457,7 @@ func TestCardIsOneLinePerField(t *testing.T) {
 	m.plan, m.snap = p, plan.BuildSnapshot(p, pp, st, nil)
 	m.rebuildOrder("")
 
-	box := stripStyles(m.detailBox(100, 7))
+	box := tui.StripStyles(m.detailBox(100, 7))
 	if n := len(strings.Split(box, "\n")); n != 7 {
 		t.Fatalf("card is %d lines, want exactly 7:\n%s", n, box)
 	}
@@ -480,7 +481,7 @@ func TestCardCollapsesMultilineGoalAndNote(t *testing.T) {
 	m.cursor = 0
 	m.rebuildOrder("")
 
-	box := stripStyles(m.detailBox(100, 8))
+	box := tui.StripStyles(m.detailBox(100, 8))
 	if n := len(strings.Split(box, "\n")); n != 8 {
 		t.Fatalf("card is %d lines, want exactly 8:\n%s", n, box)
 	}
@@ -675,7 +676,7 @@ func mustTreeLines(t *testing.T, m viewModel) []string {
 func TestLoopChildCardKeepsTheFullGoal(t *testing.T) {
 	m := loopViewWith(t, map[string]string{"A": "done", "polish-review-1": "working"}, nil)
 	selectID(t, &m, "polish-review-1")
-	card := stripStyles(m.detailBox(120, 7))
+	card := tui.StripStyles(m.detailBox(120, 7))
 	if !strings.Contains(card, "Adversarial review of round 1 of loop polish") {
 		t.Fatalf("the card should show the full goal:\n%s", card)
 	}
@@ -1040,7 +1041,7 @@ func TestDetailBoxShowsTheLoop(t *testing.T) {
 	m := loopViewWith(t, map[string]string{"A": "done", "polish-review-1": "working"}, nil)
 	selectID(t, &m, "polish")
 
-	box := stripStyles(m.detailBox(120, 7))
+	box := tui.StripStyles(m.detailBox(120, 7))
 	if n := len(strings.Split(box, "\n")); n != 7 {
 		t.Fatalf("loop detail box is %d lines, want 7:\n%s", n, box)
 	}
@@ -1075,7 +1076,7 @@ func TestDetailBoxForAnUnexpandedLoop(t *testing.T) {
 	m.rebuildOrder("")
 	selectID(t, &m, "polish")
 
-	box := stripStyles(m.detailBox(120, 7))
+	box := tui.StripStyles(m.detailBox(120, 7))
 	for _, want := range []string{"focus: correctness", "cap: 2", "d opens the round timeline"} {
 		if !strings.Contains(box, want) {
 			t.Fatalf("missing %q in the loop detail box:\n%s", want, box)
@@ -1251,8 +1252,8 @@ func TestViewFrameIsTheRenderedRows(t *testing.T) {
 	if !strings.HasSuffix(got, "\x1b[0m") {
 		t.Fatalf("frame does not end with a reset")
 	}
-	if stripStyles(got) != want {
-		t.Fatalf("frame rows:\n got %q\nwant %q", stripStyles(got), want)
+	if tui.StripStyles(got) != want {
+		t.Fatalf("frame rows:\n got %q\nwant %q", tui.StripStyles(got), want)
 	}
 	for y := 0; y < f.Rows; y++ {
 		if !strings.Contains(got, fmt.Sprintf("\x1b[%d;1H", y+1)) {
@@ -1307,7 +1308,7 @@ func TestViewFrameWritesInOnePass(t *testing.T) {
 	if first.n != second.n {
 		t.Fatalf("two frames of one model differ in size: %d and %d", first.n, second.n)
 	}
-	text := stripStyles(string(screen(m).Bytes()))
+	text := tui.StripStyles(string(screen(m).Bytes()))
 	for _, want := range []string{"dungeon", "space actions", "tree ·", "first"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("the frame is missing %q", want)
@@ -1323,7 +1324,7 @@ func TestViewTakesDecodedKeysFromAByteStream(t *testing.T) {
 	m := newTestView(t, p, state)
 
 	// j, an arrow down, and enter, as a terminal sends them.
-	keys, rest := DecodeAll([]byte("j\x1b[B\r"))
+	keys, rest := tui.DecodeAll([]byte("j\x1b[B\r"))
 	if len(rest) != 0 {
 		t.Fatalf("left %q undecoded", rest)
 	}
@@ -1342,7 +1343,7 @@ func TestViewTakesDecodedKeysFromAByteStream(t *testing.T) {
 	}
 
 	// A half sequence stays in the caller's hands and changes nothing.
-	keys, rest = DecodeAll([]byte("\x1b[5"))
+	keys, rest = tui.DecodeAll([]byte("\x1b[5"))
 	if len(keys) != 0 || string(rest) != "\x1b[5" {
 		t.Fatalf("half a sequence decoded to %v with rest %q", keys, rest)
 	}

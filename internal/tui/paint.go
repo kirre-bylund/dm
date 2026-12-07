@@ -1,10 +1,10 @@
-package planview
+package tui
 
-// The paint path the plan view will stand on: enter and leave the screen, and
-// one frame a renderer fills and the loop writes in a single write. It is the
-// shape dm's client uses in internal/client/client_model.go, not its code: that
-// client owns a diffing painter over many panes, this one repaints the whole
-// frame because the plan view's frame is a hundred rows at most.
+// The paint path every view stands on: enter and leave the screen, and one
+// frame a renderer fills and the loop writes in a single write. It is the shape
+// dm's client uses in internal/client/client_model.go, not its code: that client
+// owns a diffing painter over many panes, this one repaints the whole frame
+// because a view's frame is a hundred rows at most.
 //
 // Nothing here talks to a terminal: a writer is handed in, so --once and the
 // tests draw the same bytes with no tty.

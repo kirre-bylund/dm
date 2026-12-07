@@ -15,6 +15,7 @@ import (
 	"dm/internal/dev"
 	"dm/internal/plan"
 	"dm/internal/segment"
+	"dm/internal/tui"
 )
 
 // devFleetMetrics are the column widths one frame's rows are painted with. Each
@@ -349,7 +350,7 @@ func (m devFleetModel) frameRows() []fleetRow {
 
 // fill paints the frame into s, one row per screen row. The loop owns the
 // screen transitions and the write; this only fills the rows.
-func (m devFleetModel) fill(s *Screen) {
+func (m devFleetModel) fill(s *tui.Screen) {
 	if s == nil {
 		return
 	}

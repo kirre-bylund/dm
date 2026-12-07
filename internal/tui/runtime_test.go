@@ -1,4 +1,4 @@
-package planview
+package tui
 
 // The runtime's tests: the key table, the frame's bytes, and a bring-up that
 // fails. They are tests of the runtime alone: no view, no terminal, no clock.
@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -214,16 +215,19 @@ func TestPaintPadsEveryRow(t *testing.T) {
 		t.Fatalf("frame wrote %d rows, want 2", len(got))
 	}
 	for i, row := range got {
-		if n := displayWidth(stripStyles(row)); n != 10 {
-			t.Fatalf("row %d ends at %d cells, want 10: %q", i, n, stripStyles(row))
+		if n := displayWidth(StripStyles(row)); n != 10 {
+			t.Fatalf("row %d ends at %d cells, want 10: %q", i, n, StripStyles(row))
 		}
 	}
 	// The long row is clipped to the frame, then padded to it: the pad is not a
 	// hole the terminal can fill with what was there before.
-	if text := stripStyles(got[1]); text != "a much lon" {
+	if text := StripStyles(got[1]); text != "a much lon" {
 		t.Fatalf("clipped row = %q, want the first ten cells", text)
 	}
 }
+
+// rowAddr is a row address, the frame's cursor move to the first column.
+var rowAddr = regexp.MustCompile(`\x1b\[\d+;1H`)
 
 // rowChunks splits painted frame bytes into the rows they address.
 func rowChunks(frame string) []string {

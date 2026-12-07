@@ -1,11 +1,12 @@
 package planview
 
 // The dev fleet's front door: one frame, or the loop. A run of `dm dev fleet`
-// on a terminal opens the runtime's loop, and the model above it is the one
-// live interface every view implements.
+// on a terminal opens the runtime's loop, and the model above it implements the
+// runtime's Live interface.
 
 import (
 	"context"
+	"dm/internal/tui"
 	"fmt"
 	"io"
 	"os"
@@ -22,8 +23,8 @@ func RunDevFleet(ctx context.Context, o DevFleetOptions) int {
 	if o.Height > 0 {
 		m.height = o.Height
 	}
-	if !o.Once && IsTerminal(o.Out) {
-		return runLive(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &devFleetLive{m: m})
+	if !o.Once && tui.IsTerminal(o.Out) {
+		return tui.Run(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &devFleetLive{m: m})
 	}
 	m.load()
 	if m.loadErr != "" {
@@ -34,25 +35,33 @@ func RunDevFleet(ctx context.Context, o DevFleetOptions) int {
 	}
 	// The one-shot frame is plain text: it has no terminal to paint, and the
 	// escapes would land in a pipe.
-	fmt.Fprint(o.Out, stripStyles(m.View()))
+	fmt.Fprint(o.Out, tui.StripStyles(m.View()))
 	return 0
 }
 
 // devFleetLive is the dev fleet as the loop sees it.
 type devFleetLive struct{ m devFleetModel }
 
-func (d *devFleetLive) resize(cols, rows int) { d.m.width, d.m.height = cols, rows }
+func (d *devFleetLive) Resize(cols, rows int) { d.m.width, d.m.height = cols, rows }
 
-func (d *devFleetLive) key(k Key) []loopCmd { return d.m.key(k) }
+func (d *devFleetLive) Key(k tui.Key) []tui.Cmd { return d.m.key(k) }
 
-func (d *devFleetLive) start() []loopCmd { return d.m.start() }
+func (d *devFleetLive) Start() []tui.Cmd { return d.m.start() }
 
-func (d *devFleetLive) tick() []loopCmd { return d.m.tick() }
+func (d *devFleetLive) Tick() []tui.Cmd { return d.m.tick() }
 
-func (d *devFleetLive) apply(msg any) { d.m.apply(msg) }
+// Apply takes one answer the loop feeds back. The loop's answer to a program is
+// a tui.Notice; the dev fleet has its own notice, so the model keeps one
+// vocabulary of messages.
+func (d *devFleetLive) Apply(msg any) {
+	if n, ok := msg.(tui.Notice); ok {
+		msg = devFleetNotice{text: n.Text, err: n.Err}
+	}
+	d.m.apply(msg)
+}
 
-func (d *devFleetLive) paint(w io.Writer) error {
-	s := NewScreen(max(1, d.m.width), max(1, d.m.height))
+func (d *devFleetLive) Paint(w io.Writer) error {
+	s := tui.NewScreen(max(1, d.m.width), max(1, d.m.height))
 	d.m.fill(s)
 	return s.Paint(w)
 }

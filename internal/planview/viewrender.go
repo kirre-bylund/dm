@@ -3,6 +3,7 @@ package planview
 import (
 	"dm/internal/cells"
 	"dm/internal/plan"
+	"dm/internal/tui"
 	"io"
 	"strings"
 
@@ -151,21 +152,6 @@ func frameLines(m viewModel) []string {
 	return strings.Split(m.compose(), "\n")
 }
 
-// stripStyles is s with every escape sequence taken out: the text a reader sees,
-// and what a pipe gets.
-func stripStyles(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); {
-		if n := escapeLen(s[i:]); n > 0 {
-			i += n
-			continue
-		}
-		b.WriteByte(s[i])
-		i++
-	}
-	return b.String()
-}
-
 // render is the frame as text: the composition, clamped to the model's geometry,
 // stripped of its styles and padded to the last column. A caller with no
 // terminal gets the frame the terminal shows without the cells that paint it:
@@ -185,7 +171,7 @@ func (m viewModel) render() string {
 		if m.width > 0 {
 			line = clipVisible(line, m.width)
 		}
-		lines[i] = padVisible(stripStyles(line), m.width)
+		lines[i] = padVisible(tui.StripStyles(line), m.width)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -195,8 +181,8 @@ func (m viewModel) render() string {
 // writes it. A row is one run of already painted text: the view's spans carry
 // their own SGR, so the row starts with a reset and the terminal's own colours
 // stay in charge of the text between them.
-func screen(m viewModel) *Screen {
-	f := NewScreen(max(1, m.width), max(1, m.height))
+func screen(m viewModel) *tui.Screen {
+	f := tui.NewScreen(max(1, m.width), max(1, m.height))
 	for y, line := range frameLines(m) {
 		if y >= f.Rows {
 			break

@@ -1,6 +1,6 @@
-package planview
+package tui
 
-// The terminal bring-up the plan view's loop runs on: stdin in raw mode, the
+// The terminal bring-up the loop runs on: stdin in raw mode, the
 // window size, and a channel that ticks when the window changes. It follows
 // dm's client, which makes stdin raw once before the first frame and restores
 // it on every path out (internal/client/client_model.go), because a process

@@ -2,6 +2,7 @@ package planview
 
 import (
 	"dm/internal/plan"
+	"dm/internal/tui"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,7 +11,7 @@ import (
 
 // fleetPress feeds one key to the view, the way the runtime's decoder will.
 func fleetPress(m *fleetViewModel, name string) []fleetCmd {
-	return m.key(Key{Name: name})
+	return m.key(tui.Key{Name: name})
 }
 
 // fleetRun runs a command's read and feeds its event back, the way the loop
@@ -30,7 +31,7 @@ func fleetRun(t *testing.T, m fleetViewModel, cmds []fleetCmd) fleetViewModel {
 // fleetKey feeds one decoded key through the model, the way the loop does.
 func fleetKey(t *testing.T, m fleetViewModel, name string) fleetViewModel {
 	t.Helper()
-	m.key(Key{Name: name})
+	m.key(tui.Key{Name: name})
 	return m
 }
 
@@ -53,7 +54,7 @@ func TestFleetActionBoxKeysRunDirectly(t *testing.T) {
 	}
 
 	m.overlay = "actions"
-	if cmds := m.actionKey(Key{Name: "e"}); len(cmds) != 0 {
+	if cmds := m.actionKey(tui.Key{Name: "e"}); len(cmds) != 0 {
 		t.Fatalf("a fold toggles in place, it asks the loop for nothing: %+v", cmds)
 	}
 	if m.overlay != "" {
@@ -66,7 +67,7 @@ func TestFleetActionBoxKeysRunDirectly(t *testing.T) {
 	// h on a row with no hunk session answers with a notice, not silence.
 	m.rebuildOrder(fleetRowKey(model.Rows[0]))
 	m.overlay = "actions"
-	cmds := m.actionKey(Key{Name: "h"})
+	cmds := m.actionKey(tui.Key{Name: "h"})
 	if len(cmds) != 1 || cmds[0].read == nil {
 		t.Fatalf("h must ask the loop for the hunk read: %+v", cmds)
 	}

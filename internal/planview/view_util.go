@@ -2,8 +2,6 @@ package planview
 
 import (
 	"dm/internal/plan"
-	"io"
-	"os"
 	"strings"
 )
 
@@ -96,18 +94,4 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
-}
-
-// IsTerminal reports whether w is a terminal, so a piped frame is printed
-// once instead of drawn live.
-func IsTerminal(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	info, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
 }

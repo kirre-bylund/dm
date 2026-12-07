@@ -2,11 +2,11 @@ package planview
 
 // The frames a command runs, with the flags already parsed by the router. The
 // flags, the usage text and the encounter refusal stay in internal/dungeon;
-// this is the model and the loop.
+// this is the model.
 //
-// The loop is the runtime's: stdin in raw mode, a decoded key stream, a full
-// frame per change, the refresh ticker and SIGWINCH. A model never touches the
-// terminal; it takes keys and answers and paints rows.
+// The loop is the runtime's (internal/tui): stdin in raw mode, a decoded key
+// stream, a full frame per change, the refresh ticker and SIGWINCH. A model
+// never touches the terminal; it takes keys and answers and paints rows.
 
 import (
 	"context"
@@ -14,12 +14,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"dm/internal/plan"
+	"dm/internal/tui"
 )
 
 // ViewOptions is one `dungeon view`: what the operator asked for, already
@@ -53,11 +51,11 @@ func Run(ctx context.Context, o ViewOptions) int {
 		pick.mode, pick.hideSettled = o.Mode, o.HideSettled
 		pick.width, pick.height = o.Width, o.Height
 		pick.choosing = o.Choosing
-		if o.Once || !IsTerminal(o.Out) {
+		if o.Once || !tui.IsTerminal(o.Out) {
 			fmt.Fprint(o.Out, pick.View())
 			return 0
 		}
-		return runLive(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &planLive{m: pick})
+		return tui.Run(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &planLive{m: pick})
 	}
 
 	m := newViewModel(o.PlanPath, o.StatePath, o.Interval)
@@ -88,11 +86,11 @@ func Run(ctx context.Context, o ViewOptions) int {
 		return 1
 	}
 
-	if o.Once || !IsTerminal(o.Out) {
+	if o.Once || !tui.IsTerminal(o.Out) {
 		fmt.Fprint(o.Out, m.View())
 		return 0
 	}
-	return runLive(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &planLive{m: m})
+	return tui.Run(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &planLive{m: m})
 }
 
 // FleetOptionsVM is one `dungeon fleet`, with the flags already parsed.
@@ -125,12 +123,12 @@ func RunFleet(ctx context.Context, o FleetOptionsVM) int {
 	})
 	m.session = o.Session
 	m.width, m.height = o.Width, o.Height
-	if !o.Once && !o.AsJSON && IsTerminal(o.Out) {
+	if !o.Once && !o.AsJSON && tui.IsTerminal(o.Out) {
 		// A live view paints the frame it can build with no I/O and asks the
 		// loop for the scan: the worktree list costs the second frame, not the
 		// first. A pipe, --json and --once want the finished answer, so they
 		// take the synchronous path below.
-		return runLive(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &fleetLive{m: m})
+		return tui.Run(ctx, os.Stdin, o.Out, o.ErrOut, o.Interval, &fleetLive{m: m})
 	}
 	model := plan.BuildFleetModel(ctx, plan.FleetOptions{
 		Roots:       callRoots(m.roots),
@@ -153,7 +151,7 @@ func RunFleet(ctx context.Context, o FleetOptionsVM) int {
 	m.preview, m.previewFor, m.previewHeader, m.previewErr = fleetPreview(ctx, o.Session, o.Backend, model, keep)
 	// A frame with no terminal is text: the one-shot frame has always been
 	// plain, so the painted runs are read back as text.
-	fmt.Fprint(o.Out, stripStyles(m.View()))
+	fmt.Fprint(o.Out, tui.StripStyles(m.View()))
 	return 0
 }
 
@@ -167,61 +165,35 @@ func Frame(planPath, statePath string, width, height int) string {
 	return m.View()
 }
 
-// live is the model the loop drives: it takes a size, a key and an answer,
-// asks for work on a tick, and paints one frame. Every view in this package is
-// one of these, so the loop knows neither of them by name.
-type live interface {
-	resize(cols, rows int)
-	key(k Key) []loopCmd
-	// start is the work the view wants before its first frame. A view that can
-	// draw without I/O asks for its load here, so the scan costs a later frame
-	// and never the first. A view opened with its answer already read asks for
-	// nothing.
-	start() []loopCmd
-	tick() []loopCmd
-	apply(msg any)
-	paint(w io.Writer) error
-}
-
-// loopCmd is one thing a key or a tick asks the loop for, besides the repaint.
-// Exactly one field is set; the zero value is nothing to do. A read runs off
-// the key path and its answer comes back through apply; a process runs with
-// the terminal in its hands; quit ends the loop.
-type loopCmd struct {
-	read func() any
-	exec *fleetProcess
-	quit bool
-}
-
 // planLive is the plan view as the loop sees it.
 type planLive struct{ m viewModel }
 
-func (p *planLive) resize(cols, rows int) { p.m = p.m.resize(cols, rows) }
+func (p *planLive) Resize(cols, rows int) { p.m = p.m.resize(cols, rows) }
 
-func (p *planLive) key(k Key) []loopCmd {
+func (p *planLive) Key(k tui.Key) []tui.Cmd {
 	next, action := p.m.key(k)
 	p.m = next
 	switch action {
 	case keyQuit:
-		return []loopCmd{{quit: true}}
+		return []tui.Cmd{{Quit: true}}
 	case keyReload:
-		return []loopCmd{{read: func() any { return next.reload() }}}
+		return []tui.Cmd{{Read: func() any { return next.reload() }}}
 	case keyFocus:
-		return []loopCmd{{read: func() any { return next.focus() }}}
+		return []tui.Cmd{{Read: func() any { return next.focus() }}}
 	}
 	return nil
 }
 
-// start asks for nothing: the plan view is opened with its snapshot already
+// Start asks for nothing: the plan view is opened with its snapshot already
 // read, so its first frame is already the answer.
-func (p *planLive) start() []loopCmd { return nil }
+func (p *planLive) Start() []tui.Cmd { return nil }
 
-func (p *planLive) tick() []loopCmd {
+func (p *planLive) Tick() []tui.Cmd {
 	run := p.m
-	return []loopCmd{{read: func() any { return run.reload() }}}
+	return []tui.Cmd{{Read: func() any { return run.reload() }}}
 }
 
-func (p *planLive) apply(msg any) {
+func (p *planLive) Apply(msg any) {
 	switch msg := msg.(type) {
 	case refreshedMsg:
 		p.m = p.m.applyRefresh(msg)
@@ -230,261 +202,60 @@ func (p *planLive) apply(msg any) {
 	}
 }
 
-func (p *planLive) paint(w io.Writer) error { return WriteFrame(p.m, w) }
+func (p *planLive) Paint(w io.Writer) error { return WriteFrame(p.m, w) }
 
 // fleetLive is the fleet view as the loop sees it.
 type fleetLive struct{ m fleetViewModel }
 
-func (f *fleetLive) resize(cols, rows int) {
+func (f *fleetLive) Resize(cols, rows int) {
 	f.m.width, f.m.height = cols, rows
 	f.m.sizePlan()
 }
 
-func (f *fleetLive) key(k Key) []loopCmd { return fleetCmds(f.m.key(k)) }
+func (f *fleetLive) Key(k tui.Key) []tui.Cmd { return fleetCmds(f.m.key(k)) }
 
-// start asks for the scan and marks the view loading, so the loop paints the
+// Start asks for the scan and marks the view loading, so the loop paints the
 // empty fleet at once and the answer lands as the next frame.
-func (f *fleetLive) start() []loopCmd {
+func (f *fleetLive) Start() []tui.Cmd {
 	f.m.loading = true
 	return fleetCmds([]fleetCmd{f.m.refresh()})
 }
 
-func (f *fleetLive) tick() []loopCmd {
+func (f *fleetLive) Tick() []tui.Cmd {
 	next, cmds := f.m.onTick()
 	f.m = next
 	return fleetCmds(cmds)
 }
 
-func (f *fleetLive) apply(msg any) {
+func (f *fleetLive) Apply(msg any) {
+	// The loop's answer to a program is a tui.Notice; the fleet has its own
+	// notice message, so the model keeps one vocabulary of messages.
+	if n, ok := msg.(tui.Notice); ok {
+		msg = fleetNoticeMsg{text: n.Text, err: n.Err}
+	}
 	next, _ := f.m.update(msg)
 	f.m = next
 }
 
-func (f *fleetLive) paint(w io.Writer) error {
-	s := NewScreen(max(1, f.m.width), max(1, f.m.height))
+func (f *fleetLive) Paint(w io.Writer) error {
+	s := tui.NewScreen(max(1, f.m.width), max(1, f.m.height))
 	f.m.fill(s)
 	return s.Paint(w)
 }
 
 // fleetCmds turns the fleet's commands into the loop's.
-func fleetCmds(cmds []fleetCmd) []loopCmd {
-	out := make([]loopCmd, 0, len(cmds))
+func fleetCmds(cmds []fleetCmd) []tui.Cmd {
+	out := make([]tui.Cmd, 0, len(cmds))
 	for _, c := range cmds {
 		switch {
 		case c.quit:
-			out = append(out, loopCmd{quit: true})
+			out = append(out, tui.Cmd{Quit: true})
 		case c.exec != nil:
-			out = append(out, loopCmd{exec: c.exec})
+			out = append(out, tui.Cmd{Exec: c.exec})
 		case c.read != nil:
 			read := c.read
-			out = append(out, loopCmd{read: func() any { return read() }})
+			out = append(out, tui.Cmd{Read: func() any { return read() }})
 		}
 	}
 	return out
-}
-
-// liveRun is the state one live loop carries between frames: the terminal it
-// holds, the view it drives, and the first key or tick that asked to quit.
-type liveRun struct {
-	ctx     context.Context
-	in      *os.File
-	out     io.Writer
-	errOut  io.Writer
-	view    live
-	answers chan any
-	term    *Terminal
-	quit    bool
-	failed  error
-}
-
-// runLive draws one view on the terminal until it quits. The terminal is
-// restored on every path out, including the ones the operator did not choose.
-func runLive(ctx context.Context, in *os.File, out, errOut io.Writer, interval time.Duration, view live) int {
-	if interval <= 0 {
-		interval = time.Second
-	}
-	term, err := OpenTerminal(in)
-	if err != nil {
-		fmt.Fprintf(errOut, "dungeon: %v\n", err)
-		return 2
-	}
-	r := &liveRun{
-		ctx: ctx, in: in, out: out, errOut: errOut,
-		view: view, answers: make(chan any, 16), term: term,
-	}
-	// Close the terminal the loop is holding when it leaves, which is not always
-	// the one it opened: a program that took the terminal gives it back.
-	defer func() { _ = r.term.Close() }()
-
-	if cols, rows := r.term.Size(); cols > 0 && rows > 0 {
-		view.resize(cols, rows)
-	}
-	if err := Enter(out); err != nil {
-		fmt.Fprintf(errOut, "dungeon: %v\n", err)
-		return 2
-	}
-	defer func() { _ = Leave(out) }()
-
-	keys := make(chan []byte, 64)
-	go readKeys(in, keys)
-	// SIGWINCH re-reads the size; a stop signal ends the loop with the terminal
-	// restored, which an unhandled signal would not.
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
-	defer signal.Stop(stop)
-
-	// The view's own start work, then the first frame: a slow read is one frame
-	// behind the operator instead of one frame in front of them.
-	r.exec(view.start())
-	if r.quit {
-		return liveExit(r.failed, errOut)
-	}
-	if !r.paint() {
-		return 0
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	return r.loop(keys, stop, ticker)
-}
-
-// paint draws one frame. A frame that cannot be written means the terminal is
-// gone: there is nothing left to draw on, so the loop ends.
-func (r *liveRun) paint() bool { return r.view.paint(r.out) == nil }
-
-// loop reads keys, answers and ticks until the view quits or the terminal goes.
-func (r *liveRun) loop(keys <-chan []byte, stop <-chan os.Signal, ticker *time.Ticker) int {
-	var pending []byte
-	for {
-		select {
-		case <-r.ctx.Done():
-			return 0
-
-		case <-stop:
-			return 0
-
-		case chunk, ok := <-keys:
-			if !ok {
-				return 0
-			}
-			pending = append(pending, chunk...)
-			var decoded []Key
-			decoded, pending = DecodeAll(pending)
-			for _, k := range decoded {
-				r.exec(r.view.key(k))
-				if r.quit {
-					return liveExit(r.failed, r.errOut)
-				}
-			}
-			if !r.paint() {
-				return 0
-			}
-
-		case msg := <-r.answers:
-			r.view.apply(msg)
-			if !r.paint() {
-				return 0
-			}
-
-		case <-ticker.C:
-			r.exec(r.view.tick())
-			if r.quit {
-				return liveExit(r.failed, r.errOut)
-			}
-			if !r.paint() {
-				return 0
-			}
-
-		case <-r.term.Resized():
-			r.resize()
-			if !r.paint() {
-				return 0
-			}
-		}
-	}
-}
-
-// resize fits the view to the terminal. A pty that reports no size is not a
-// terminal size: the model keeps the geometry it was built with rather than
-// drawing a frame one cell wide.
-func (r *liveRun) resize() {
-	if cols, rows := r.term.Size(); cols > 0 && rows > 0 {
-		r.view.resize(cols, rows)
-	}
-}
-
-// exec does the work one key or tick asked for. quit ends the loop; a failure
-// to take the terminal back after a program is fatal to it.
-func (r *liveRun) exec(cmds []loopCmd) {
-	for _, cmd := range cmds {
-		switch {
-		case cmd.quit:
-			r.quit = true
-		case cmd.read != nil:
-			read := cmd.read
-			go func() { r.answers <- read() }()
-		case cmd.exec != nil:
-			// The program needs the terminal: give it back, run it, and take
-			// the screen again. Its notice is the next thing the model sees, so
-			// a failure is reported where the keys are.
-			_ = Leave(r.out)
-			_ = r.term.Close()
-			msg := runProcess(cmd.exec, r.in, r.out, r.errOut)
-			term, err := OpenTerminal(r.in)
-			if err == nil {
-				// The loop holds the terminal the program just gave back, so
-				// the close on the way out restores that one.
-				r.term = term
-				err = Enter(r.out)
-			}
-			if err != nil {
-				r.failed = err
-				r.quit = true
-				return
-			}
-			r.resize()
-			r.view.apply(msg)
-		}
-		if r.quit {
-			return
-		}
-	}
-}
-
-// liveExit is the loop's answer once it stopped for a reason it did not choose.
-func liveExit(failed error, errOut io.Writer) int {
-	if failed == nil {
-		return 0
-	}
-	fmt.Fprintf(errOut, "dungeon: %v\n", failed)
-	return 2
-}
-
-// readKeys pumps stdin into keys. A read that fails closes the channel: a
-// closed stdin ends the view, as it ended the program this loop replaced.
-func readKeys(in *os.File, keys chan<- []byte) {
-	buf := make([]byte, 4096)
-	for {
-		n, err := in.Read(buf)
-		if n > 0 {
-			keys <- append([]byte(nil), buf[:n]...)
-		}
-		if err != nil {
-			close(keys)
-			return
-		}
-	}
-}
-
-// runProcess runs one program with the terminal in its hands: cooked, on the
-// main screen, drawing whatever it likes. The answer is the notice the view
-// shows when it comes back.
-func runProcess(p *fleetProcess, in *os.File, out, errOut io.Writer) any {
-	cmd := exec.Command(p.args[0], p.args[1:]...)
-	cmd.Dir = p.dir
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
-	if err := cmd.Run(); err != nil {
-		return fleetNoticeMsg{text: p.errorLabel, err: err}
-	}
-	return fleetNoticeMsg{text: p.doneText}
 }

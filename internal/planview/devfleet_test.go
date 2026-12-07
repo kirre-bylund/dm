@@ -16,6 +16,7 @@ import (
 
 	"dm/internal/dev"
 	"dm/internal/testutil"
+	"dm/internal/tui"
 )
 
 // devTestSession is the DevSession a test hands the view: one fixed screen, an
@@ -83,7 +84,7 @@ func TestDevFleetLiveBeforeStale(t *testing.T) {
 	m := newDevFleetModel("/state", nil)
 	m.rows = rows
 	m.width, m.height = 120, 30
-	text := stripStyles(m.View())
+	text := tui.StripStyles(m.View())
 	live := strings.Index(text, "LIVE 2")
 	stale := strings.Index(text, "STALE 2")
 	if live < 0 || stale < 0 || live > stale {
@@ -110,7 +111,7 @@ func TestDevFleetRowFields(t *testing.T) {
 	// the elision a narrow terminal would make.
 	m.width, m.height = 240, 30
 
-	text := stripStyles(m.View())
+	text := tui.StripStyles(m.View())
 	for _, want := range []string{
 		"live", "4242", "8080", "go-backend", "go-backend.wt/api",
 		"api-timeout/w1", "go run .", "LIVE 1", "0 stale",
@@ -145,7 +146,7 @@ func TestDevFleetPreviewNamesThePane(t *testing.T) {
 	m.setPreview(devFleetRead(s, m.rows, "7.json"))
 	m.width, m.height = 120, 30
 
-	text := stripStyles(m.View())
+	text := tui.StripStyles(m.View())
 	for _, want := range []string{"pane w1p9 · live", "listening on :8080", "ready", "go run ."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the frame does not carry %q:\n%s", want, text)
@@ -167,7 +168,7 @@ func TestDevFleetPreviewErrorBesideTheList(t *testing.T) {
 	m.setPreview(devFleetRead(s, m.rows, "7.json"))
 	m.width, m.height = 120, 30
 
-	text := stripStyles(m.View())
+	text := tui.StripStyles(m.View())
 	for _, want := range []string{"! pane w1p9 is gone", "go run .", "LIVE 1"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the frame does not carry %q:\n%s", want, text)
@@ -185,7 +186,7 @@ func TestDevFleetWithoutASessionStillPaintsRows(t *testing.T) {
 	m.setPreview(devFleetRead(nil, m.rows, "7.json"))
 	m.width, m.height = 120, 30
 
-	text := stripStyles(m.View())
+	text := tui.StripStyles(m.View())
 	for _, want := range []string{"go run .", "no session: the pane cannot be read", "LIVE 1"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the frame does not carry %q:\n%s", want, text)
@@ -207,11 +208,11 @@ func TestDevFleetDetailCard(t *testing.T) {
 	m.setPreview(devFleetRead(s, m.rows, "42.json"))
 	m.width, m.height = 200, 40
 
-	m.key(Key{Name: "enter"})
+	m.key(tui.Key{Name: "enter"})
 	if m.overlay != "detail" {
 		t.Fatalf("enter left the overlay at %q, want detail", m.overlay)
 	}
-	text := stripStyles(m.View())
+	text := tui.StripStyles(m.View())
 	for _, want := range []string{
 		"42.json", "pid", "42", "repo", "proj.wt", "lane/w1",
 		"go run .", "w1p9", "8080", "PREVIEW", "ready to serve",
@@ -221,11 +222,11 @@ func TestDevFleetDetailCard(t *testing.T) {
 		}
 	}
 
-	m.key(Key{Name: "esc"})
+	m.key(tui.Key{Name: "esc"})
 	if m.overlay != "" {
 		t.Fatalf("esc left the overlay at %q, want it closed", m.overlay)
 	}
-	if len(m.key(Key{Name: "q"})) == 0 || !m.key(Key{Name: "q"})[0].quit {
+	if len(m.key(tui.Key{Name: "q"})) == 0 || !m.key(tui.Key{Name: "q"})[0].Quit {
 		t.Fatal("q does not quit the view")
 	}
 }
@@ -258,7 +259,7 @@ func TestDevFleetKeysWriteNothing(t *testing.T) {
 		t.Fatalf("the load read %d rows, want the two files", len(m.rows))
 	}
 
-	keys := []Key{
+	keys := []tui.Key{
 		{Name: "j"}, {Name: "k"}, {Name: "g"}, {Name: "G"}, {Name: "home"},
 		{Name: "end"}, {Name: "enter"}, {Name: "esc"}, {Name: "d"},
 		{Name: "esc"}, {Name: " "}, {Name: "j"}, {Name: " "}, {Name: "c"},
@@ -271,8 +272,8 @@ func TestDevFleetKeysWriteNothing(t *testing.T) {
 	copied := testutil.CaptureStdout(t, func() {
 		for _, k := range keys {
 			for _, cmd := range m.key(k) {
-				if cmd.read != nil {
-					m.apply(cmd.read())
+				if cmd.Read != nil {
+					m.apply(cmd.Read())
 				}
 			}
 		}

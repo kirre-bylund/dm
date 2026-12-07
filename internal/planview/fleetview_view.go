@@ -8,6 +8,7 @@ import (
 	"dm/internal/cells"
 	"dm/internal/plan"
 	"dm/internal/segment"
+	"dm/internal/tui"
 )
 
 type fleetMetrics struct {
@@ -165,7 +166,7 @@ func (r fleetRow) fit(width int) fleetRow {
 
 // write hands the row to the screen: a painted row goes in as it was painted, a
 // table row as runs the screen paints.
-func (r fleetRow) write(s *Screen, y int) {
+func (r fleetRow) write(s *tui.Screen, y int) {
 	if r.painted {
 		s.Raw(0, y, r.text)
 		return
@@ -225,7 +226,7 @@ func (m fleetViewModel) rows() []fleetRow {
 
 // fill paints the frame into s, one row per screen row. The loop owns the screen
 // transitions and the write; this only fills the rows.
-func (m fleetViewModel) fill(s *Screen) {
+func (m fleetViewModel) fill(s *tui.Screen) {
 	if s == nil {
 		return
 	}

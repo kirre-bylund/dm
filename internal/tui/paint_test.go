@@ -1,4 +1,4 @@
-package planview
+package tui
 
 import (
 	"bytes"
@@ -28,8 +28,8 @@ func TestRawWritesPaintedTextAsItIs(t *testing.T) {
 		t.Fatalf("the screen put its own bytes before the raw run: %q", got)
 	}
 	// The row is still padded to the frame's last column, as every row is.
-	if n := displayWidth(stripStyles(got)); n != 6 {
-		t.Fatalf("the raw row ends at %d cells, want 6: %q", n, stripStyles(got))
+	if n := displayWidth(StripStyles(got)); n != 6 {
+		t.Fatalf("the raw row ends at %d cells, want 6: %q", n, StripStyles(got))
 	}
 }
 
@@ -42,7 +42,7 @@ func TestRawClipsByVisibleCells(t *testing.T) {
 	f.Raw(0, 0, painted)
 
 	got := string(f.Bytes())
-	if text := stripStyles(got); text != "done" {
+	if text := StripStyles(got); text != "done" {
 		t.Fatalf("the clipped row reads %q, want the first four cells", text)
 	}
 	if !strings.HasPrefix(got, "\x1b[1;1H\x1b[0;38;2;95;175;95m") {
@@ -58,18 +58,18 @@ func TestRowAndRawShareARow(t *testing.T) {
 	defer theme.SetDepth(old)
 
 	f := NewScreen(20, 1)
-	f.Row(0, 0, []segment.Seg{fleetPlain("rail")})
+	f.Row(0, 0, []segment.Seg{{Text: "rail"}})
 	f.Raw(4, 0, "\x1b[0;38;2;95;175;95mdone\x1b[0m")
 
 	got := string(f.Bytes())
 	var rail bytes.Buffer
-	segment.Write(&rail, fleetPlain("rail"))
+	segment.Write(&rail, segment.Seg{Text: "rail"})
 	for _, want := range []string{rail.String(), "\x1b[0;38;2;95;175;95mdone\x1b[0m"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("the row is missing %q: %q", want, got)
 		}
 	}
-	if text := stripStyles(got); !strings.HasPrefix(text, "raildone") {
+	if text := StripStyles(got); !strings.HasPrefix(text, "raildone") {
 		t.Fatalf("the runs are not side by side: %q", text)
 	}
 }

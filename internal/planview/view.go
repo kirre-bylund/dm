@@ -4,6 +4,7 @@ import (
 	"context"
 	"dm/internal/plan"
 	"dm/internal/theme"
+	"dm/internal/tui"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -91,7 +92,7 @@ const (
 )
 
 // key applies one decoded key and reports what the loop must do next.
-func (m viewModel) key(k Key) (viewModel, keyAction) {
+func (m viewModel) key(k tui.Key) (viewModel, keyAction) {
 	m.notice = ""
 	if m.choiceMode() {
 		return m.choose(k.Name)

@@ -8,9 +8,10 @@ import (
 	"time"
 
 	"dm/internal/plan"
+	"dm/internal/tui"
 )
 
-func (m *fleetViewModel) key(k Key) []fleetCmd {
+func (m *fleetViewModel) key(k tui.Key) []fleetCmd {
 	if m.plan != nil && m.focus == "plan" {
 		return m.planKey(k)
 	}
@@ -77,7 +78,7 @@ var fleetActions = []fleetAction{
 	{"e", "expand or fold failed and settled units"},
 }
 
-func (m *fleetViewModel) actionKey(k Key) []fleetCmd {
+func (m *fleetViewModel) actionKey(k tui.Key) []fleetCmd {
 	key := k.Name
 	// The key printed in the box runs its action. Only j, k and enter move the
 	// cursor, so a named shortcut needs no second keypress.
@@ -138,7 +139,7 @@ func (m *fleetViewModel) actionKey(k Key) []fleetCmd {
 // keyboard. The plan pane is a whole view and takes every key it can use except
 // the two that move between the panes. What the plan asks the loop for comes
 // back as the fleet's commands, so the loop has one vocabulary for both panes.
-func (m *fleetViewModel) planKey(k Key) []fleetCmd {
+func (m *fleetViewModel) planKey(k tui.Key) []fleetCmd {
 	p := m.plan
 	switch k.Name {
 	case "tab":
@@ -303,11 +304,11 @@ func (m fleetViewModel) hunkCmd(it fleetItem) fleetCmd {
 			return fleetEvent{msg: fleetNoticeMsg{text: "no worktree for this row"}}
 		}}
 	}
-	return fleetCmd{exec: &fleetProcess{
-		args:       []string{"hunk", "diff"},
-		dir:        dir,
-		doneText:   "closed the hunk session",
-		errorLabel: "hunk",
+	return fleetCmd{exec: &tui.Exec{
+		Args: []string{"hunk", "diff"},
+		Dir:  dir,
+		Done: "closed the hunk session",
+		Fail: "hunk",
 	}}
 }
 

@@ -78,6 +78,7 @@ var Layers = []Layer{
 			"dm/internal/shot",
 			"dm/internal/switcher",
 			"dm/internal/testutil",
+			"dm/internal/tui",
 			"dm/internal/ui",
 		},
 		MayImport: []string{"presentation", "domain", "leaf"},
