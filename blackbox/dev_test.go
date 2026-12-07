@@ -27,6 +27,7 @@ type devListRow struct {
 	PID     int    `json:"pid"`
 	Command string `json:"command"`
 	Ports   []int  `json:"ports"`
+	Pane    string `json:"pane"`
 }
 
 // devList runs dm dev ls --json and decodes the array, failing the test on a
@@ -229,5 +230,60 @@ func TestDevLsEmpty(t *testing.T) {
 	}
 	if rows := devList(t, h); len(rows) != 0 {
 		t.Fatalf("an empty registry listed %d row(s)", len(rows))
+	}
+}
+
+// TestDevShelfRunsInItsOwnPane proves the shelf run end to end: the verb answers
+// with a pane id, the pane runs the command under the registry, and the session
+// lists that pane as shelved. The PTY size stays unchecked: a shelved pane has
+// no rect until the shelf opens it, so its columns are a default, not a promise.
+func TestDevShelfRunsInItsOwnPane(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.run("new", "-s", "shelf")
+	pane := h.focus("shelf")
+
+	cmd := exec.Command(h.bin, "dev", "--shelf", "sleep", "1")
+	cmd.Env = append(append([]string{}, h.env...), "DM_SESSION=shelf", "DM_PANE="+pane)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("dm dev --shelf sleep 1: %v\n%s", err, out)
+	}
+	id := strings.TrimSpace(string(out))
+	if id == "" {
+		t.Fatalf("dm dev --shelf printed no pane id: %q", out)
+	}
+
+	// The pane starts a moment after the split, and its run writes the record
+	// with the id it was given. Poll, because the record appears when the
+	// pane's own dm dev starts and not when the split answers.
+	deadline := time.Now().Add(10 * time.Second)
+	var seen devListRow
+	for time.Now().Before(deadline) {
+		for _, row := range devList(t, h) {
+			if row.Live && row.Pane == id {
+				seen = row
+			}
+		}
+		if seen.Pane != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if seen.Pane != id {
+		t.Fatalf("dm dev ls never named the shelved pane %s as a live run", id)
+	}
+	if seen.Command != "sleep 1" {
+		t.Fatalf("record command = %q, want sleep 1", seen.Command)
+	}
+
+	// The pane is on the shelf, so the session's list marks it there. Read it
+	// while the command still runs: a pane that exits leaves the shelf.
+	raw := h.run("list", "-s", "shelf", "--json")
+	if !strings.Contains(raw, `"shelf":true`) {
+		t.Fatalf("dm list --json does not mark the pane as shelved: %s", raw)
+	}
+	if !strings.Contains(raw, `"id":"`+id+`"`) {
+		t.Fatalf("dm list --json does not carry the shelved pane %s: %s", id, raw)
 	}
 }

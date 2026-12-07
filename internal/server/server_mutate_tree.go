@@ -233,13 +233,15 @@ func (s *server) movePane(id, target, dir string) error {
 }
 
 // splitSpec is one split request: the pane to split, the side the new pane
-// takes, the folder and the program it opens, and whether it keeps the focus.
+// takes, the folder and the program it opens, whether it keeps the focus, and
+// whether it goes to the shelf instead of the grid.
 type splitSpec struct {
 	target    string
 	dir       string
 	cwd       string
 	ratio     float64
 	noFocus   bool
+	shelf     bool
 	argv      []string
 	pluginEnv []string
 }
@@ -281,7 +283,22 @@ func (s *server) split(spec splitSpec) (string, error) {
 	layout.SplitLeaf(win.Root, target, spec.dir, id, spec.ratio)
 	win.Layout = ""
 	s.addPaneStateAt(id, cwd, spec.argv, spec.pluginEnv)
-	if !spec.noFocus {
+	if spec.shelf {
+		// The pane never reaches the grid: the split gave the window a pane
+		// for the length of this call, and the prune takes it back before
+		// anything is drawn, so no client can focus it or type into it.
+		// shelvePane's last-pane refusal cannot fire here: the split left
+		// the window with the pane it split, so the prune never empties it.
+		// The shelf needs no lock of its own: this section holds s.mu.
+		if root, ok := layout.PruneLeaf(win.Root, id); ok && root != nil {
+			win.Root = root
+		}
+		win.Layout = ""
+		s.st.AddShelf(id)
+	}
+	// A shelved pane takes no focus: it is in no window, so there is nothing
+	// to focus, and the shelf's active member stays where it was.
+	if !spec.shelf && !spec.noFocus {
 		for i, cand := range s.st.Workspaces {
 			if cand == ws {
 				s.st.Active = i

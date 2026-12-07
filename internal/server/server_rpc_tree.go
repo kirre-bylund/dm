@@ -14,7 +14,7 @@ func (s *server) reqSplit(cl *client, m wire.Msg) {
 		var e error
 		id, e = s.split(splitSpec{
 			target: m.Target, dir: m.Dir, cwd: m.Cwd, ratio: m.Ratio,
-			noFocus: m.NoFocus, argv: m.Argv,
+			noFocus: m.NoFocus, shelf: m.Shelf, argv: m.Argv,
 		})
 		return e
 	})
