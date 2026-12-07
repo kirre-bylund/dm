@@ -50,7 +50,22 @@ dm dev ls --json | jq -r '.[] | select(.live) | [.pid, (.ports // [] | join(",")
 ```
 
 A live row names a run you share the machine with. Start anything long-lived
-on the shelf, because a foreground dev server never returns your tool call:
+in a shelf pane, because a foreground dev server never returns your tool call.
+
+A repo that commits `.dm/dev.kdl` declares its dev tasks. Ask for one:
+
+```sh
+dm dev tasks                    # the declared tasks and their state
+dm dev up                       # the default task, waits for its readiness
+dm dev up api                   # a named task
+dm dev up api --no-wait         # return as soon as the pane exists
+```
+
+`dm dev up` refuses a task this worktree already runs, and it refuses a port a
+live run or a raw process holds. It names the holder and never kills it. End a
+task you started with `dm dev down api`, which ends this worktree's run only.
+
+Without a declaration, start the command yourself on the shelf:
 
 ```sh
 dm dev --shelf npm run dev     # prints the pane id, returns at once

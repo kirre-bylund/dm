@@ -40,6 +40,9 @@ type Record struct {
 	Session string `json:"session"`
 	// Pane is the DM_PANE the command was started in; empty outside a pane.
 	Pane string `json:"pane"`
+	// Task is the declared dev task this run started, `.dm/dev.kdl`'s name
+	// for it. Empty means an ad hoc run: `dm dev <command>`.
+	Task string `json:"task"`
 }
 
 // DirAt is the registry directory under a state root.

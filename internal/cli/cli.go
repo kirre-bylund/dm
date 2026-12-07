@@ -64,6 +64,7 @@ type cmdFlags struct {
 	live         bool
 	stale        bool
 	once         bool
+	noWait       bool
 	print        bool
 	uninstall    bool
 	args         []string
@@ -419,6 +420,13 @@ func (c *cmdFlags) registerDev(name, desc string) bool {
 		c.fs.DurationVar(&c.interval, "interval", time.Second, desc)
 	case "once":
 		c.fs.BoolVar(&c.once, "once", false, desc)
+	case "no-wait":
+		c.fs.BoolVar(&c.noWait, "no-wait", false, desc)
+	case "task":
+		// The task flag is read before the parse, in runDevVerb: a task's
+		// pane carries it ahead of the command. The set carries it so a
+		// declared flag always registers.
+		c.fs.String("task", "", desc)
 	default:
 		return false
 	}

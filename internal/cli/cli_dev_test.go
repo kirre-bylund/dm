@@ -7,12 +7,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"dm/internal/dev"
+	"dm/internal/devenv"
 	"dm/internal/paths"
 	"dm/internal/testutil"
 	"dm/internal/wire"
@@ -443,5 +446,498 @@ func TestDevFleetWithNoTerminalPrintsOneFrame(t *testing.T) {
 	})
 	if !strings.Contains(out, "dm dev fleet") {
 		t.Fatalf("dm dev fleet --interval printed no frame:\n%s", out)
+	}
+}
+
+// writeDevDecl writes one .dm/dev.kdl under dir, the way a repo commits its
+// declaration.
+func writeDevDecl(t *testing.T, dir, src string) {
+	t.Helper()
+	dm := filepath.Join(dir, ".dm")
+	if err := os.MkdirAll(dm, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dm, "dev.kdl"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// devRepo is a directory holding one declaration, which the verbs read from the
+// tests' working directory.
+func devRepo(t *testing.T, src string) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeDevDecl(t, dir, src)
+	return dir
+}
+
+// holdRecord creates a live record under root and returns its lock. The cleanup
+// releases the lock and removes the file, so the registry stays clean.
+func holdRecord(t *testing.T, root, name string, rec dev.Record) *dev.Lock {
+	t.Helper()
+	lk, err := dev.Create(root, name, rec)
+	if err != nil {
+		t.Fatalf("create a live record: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = lk.Release()
+		_ = dev.Remove(root, name)
+	})
+	return lk
+}
+
+// TestDevUpChoosesTheTask proves the choice rule: the argument, then
+// default-task, then the task called dev, then a refusal listing the file's
+// tasks.
+func TestDevUpChoosesTheTask(t *testing.T) {
+	decl := devenv.File{
+		Default: "api",
+		Tasks: []devenv.Task{
+			{Name: "dev"},
+			{Name: "api"},
+			{Name: "worker"},
+		},
+	}
+	tests := []struct {
+		name string
+		file devenv.File
+		arg  string
+		want string
+		err  string
+	}{
+		{name: "the argument wins", file: decl, arg: "worker", want: "worker"},
+		{name: "default-task next", file: decl, want: "api"},
+		{
+			name: "a task called dev next",
+			file: devenv.File{Tasks: []devenv.Task{{Name: "web"}, {Name: "dev"}}},
+			want: "dev",
+		},
+		{
+			name: "no default and no dev refuses with the list",
+			file: devenv.File{Tasks: []devenv.Task{{Name: "web"}, {Name: "api"}}},
+			err:  `"web", "api"`,
+		},
+		{
+			name: "an unknown name refuses with the list",
+			file: decl,
+			arg:  "nope",
+			err:  `no task "nope"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := devTaskChoice(tt.file, tt.arg)
+			if tt.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.err) {
+					t.Fatalf("devTaskChoice = %v, want an error carrying %q", err, tt.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("devTaskChoice: %v", err)
+			}
+			if got.Name != tt.want {
+				t.Fatalf("devTaskChoice = %q, want %q", got.Name, tt.want)
+			}
+		})
+	}
+}
+
+// TestDevUpRefusesTheDuplicateRun proves one live run per task per worktree: the
+// second up is refused by name, before a pane is asked for.
+func TestDevUpRefusesTheDuplicateRun(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("DM_STATE", root)
+	dir := devRepo(t, "task \"dev\" {\n    cmd \"sleep 30\"\n}\n")
+	t.Chdir(dir)
+	holdRecord(t, root, dev.RecordName(os.Getpid()), dev.Record{
+		PID: os.Getpid(), Task: "dev", Pane: "w1p7", Command: "sleep 30", Started: time.Now().UTC(),
+	})
+	err := Run([]string{"dev", "up", "dev"})
+	if err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Fatalf("dm dev up on a live run = %v, want the duplicate refusal", err)
+	}
+	if !strings.Contains(err.Error(), "w1p7") {
+		t.Fatalf("the refusal does not name the pane: %v", err)
+	}
+}
+
+// TestDevUpRefusesAPortAHeldRunHolds proves a live run in another worktree that
+// holds the ready port stops the start: the up names the worktree and the pane,
+// and never ends the run.
+func TestDevUpRefusesAPortAHeldRunHolds(t *testing.T) {
+	if _, known := dev.Ports(os.Getpid()); !known {
+		t.Skip("this platform cannot read listening sockets")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	port := ln.Addr().(*net.TCPAddr).Port
+	root := t.TempDir()
+	t.Setenv("DM_STATE", root)
+	dir := devRepo(t, "task \"web\" {\n    cmd \"sleep 30\"\n    ready { port "+strconv.Itoa(port)+" }\n}\n")
+	t.Chdir(dir)
+	holdRecord(t, root, "4242.json", dev.Record{
+		PID: os.Getpid(), Worktree: "/other/wt", Task: "web", Pane: "w9p1", Started: time.Now().UTC(),
+	})
+	err = Run([]string{"dev", "up", "web"})
+	if err == nil || !strings.Contains(err.Error(), "is held by") {
+		t.Fatalf("dm dev up on a held port = %v, want the port refusal", err)
+	}
+	for _, want := range []string{"w9p1", "/other/wt"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the port refusal does not name %q: %v", want, err)
+		}
+	}
+	// The run was not touched: its record still holds its lock.
+	entries, err := dev.List(root)
+	if err != nil || len(entries) != 1 || !entries[0].Live {
+		t.Fatalf("the refused up ended the foreign run: %v %+v", err, entries)
+	}
+}
+
+// TestDevUpRefusesARawPortHolder proves a port no run registered is still
+// refused, and named by its pid: dm never kills a process it did not start.
+func TestDevUpRefusesARawPortHolder(t *testing.T) {
+	if _, known := dev.Ports(os.Getpid()); !known {
+		t.Skip("this platform cannot read listening sockets")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	port := ln.Addr().(*net.TCPAddr).Port
+	t.Setenv("DM_STATE", t.TempDir())
+	dir := devRepo(t, "task \"web\" {\n    cmd \"sleep 30\"\n    ready { port "+strconv.Itoa(port)+" }\n}\n")
+	t.Chdir(dir)
+	err = Run([]string{"dev", "up", "web"})
+	if err == nil || !strings.Contains(err.Error(), "pid "+strconv.Itoa(os.Getpid())) {
+		t.Fatalf("dm dev up on a raw port holder = %v, want the pid named", err)
+	}
+}
+
+// TestDevUpSendsOneShelfSplit proves the start is the shelf split dev --shelf
+// sends, with the task's directory and the task in the pane's argv, and that
+// --no-wait answers with the pane id at once.
+func TestDevUpSendsOneShelfSplit(t *testing.T) {
+	t.Setenv("DM_SESSION", "main")
+	t.Setenv("DM_PANE", "w1p2")
+	var got wire.Msg
+	startFakeServer(t, "main", func(_ net.Conn, req wire.Msg) (wire.Msg, bool) {
+		got = req
+		return wire.Msg{OK: true, Res: json.RawMessage(`{"pane":"w1p9"}`)}, true
+	})
+	dir := devRepo(t, "task \"dev\" {\n    cmd \"npm run dev\"\n    cwd \".\"\n}\n")
+	t.Chdir(dir)
+	out := testutil.CaptureStdout(t, func() {
+		if err := Run([]string{"dev", "up", "dev", "--no-wait"}); err != nil {
+			t.Fatalf("dm dev up --no-wait: %v", err)
+		}
+	})
+	if strings.TrimSpace(out) != "w1p9" {
+		t.Fatalf("dm dev up --no-wait printed %q, want the pane id alone", out)
+	}
+	if got.Action != "split" || got.Target != "w1p2" || !got.Shelf || !got.NoFocus {
+		t.Fatalf("dm dev up sent %+v, want a shelf split of the caller's pane", got)
+	}
+	if want := filepath.Join(dir, "."); filepath.Clean(got.Cwd) != filepath.Clean(want) {
+		t.Fatalf("dm dev up sent cwd %q, want the task's directory %q", got.Cwd, want)
+	}
+	if got.Name != "dev: npm run dev" {
+		t.Fatalf("dm dev up sent name %q, want the task and its command", got.Name)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{exe, "dev", "--task", "dev", "sh", "-c", "npm run dev"}
+	if strings.Join(got.Argv, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("argv = %q, want %q", got.Argv, want)
+	}
+}
+
+// TestDevUpTimesOut leaves the run alive proves the readiness budget ends the
+// wait with exit 1 and the pane still printed: a slow start is not a stopped
+// run.
+func TestDevUpTimesOut(t *testing.T) {
+	// A port nobody listens on: the budget, not the probe, ends the wait.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	t.Setenv("DM_SESSION", "main")
+	t.Setenv("DM_PANE", "w1p2")
+	startFakeServer(t, "main", okHandler(`{"pane":"w1p8"}`))
+	dir := devRepo(t, "task \"dev\" {\n    cmd \"sleep 30\"\n    timeout \"300ms\"\n    ready { port "+strconv.Itoa(port)+" }\n}\n")
+	t.Chdir(dir)
+	var runErr error
+	out := testutil.CaptureStdout(t, func() {
+		runErr = Run([]string{"dev", "up", "dev"})
+	})
+	if runErr == nil || !strings.Contains(runErr.Error(), "not ready after 300ms") {
+		t.Fatalf("dm dev up on a slow task = %v, want the timeout refusal", runErr)
+	}
+	if !strings.Contains(runErr.Error(), "still up") {
+		t.Errorf("the timeout does not say the run is still up: %v", runErr)
+	}
+	if strings.TrimSpace(out) != "w1p8" {
+		t.Fatalf("dm dev up on a timeout printed %q, want the pane id", out)
+	}
+}
+
+// TestDevTasksListsTheDeclaration proves tasks reads the file from the working
+// directory and joins it with this worktree's live run.
+func TestDevTasksListsTheDeclaration(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("DM_STATE", root)
+	dir := devRepo(t, `default-task "dev"
+task "dev" {
+    cmd "npm run dev"
+}
+task "api" {
+    cmd "go run ./cmd/api"
+    ready { delay "2s" }
+    stop { signal "INT" }
+}
+`)
+	t.Chdir(dir)
+	holdRecord(t, root, dev.RecordName(os.Getpid()), dev.Record{
+		PID: os.Getpid(), Task: "dev", Pane: "w1p3", Command: "sh -c npm run dev", Started: time.Now().UTC(),
+	})
+	out := testutil.CaptureStdout(t, func() {
+		if err := Run([]string{"dev", "tasks", "--json"}); err != nil {
+			t.Fatalf("dm dev tasks --json: %v", err)
+		}
+	})
+	var rows []struct {
+		Task  string `json:"task"`
+		Cmd   string `json:"cmd"`
+		Cwd   string `json:"cwd"`
+		Live  bool   `json:"live"`
+		State string `json:"state"`
+		Pane  string `json:"pane"`
+		Ready struct {
+			Kind  string `json:"kind"`
+			Delay string `json:"delay"`
+		} `json:"ready"`
+	}
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatalf("dm dev tasks --json printed %q: %v", out, err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("dm dev tasks listed %d tasks, want 2: %s", len(rows), out)
+	}
+	if rows[0].Task != "dev" || rows[0].Cmd != "npm run dev" || !rows[0].Live || rows[0].Pane != "w1p3" {
+		t.Fatalf("the dev row = %+v, want the live run's pane", rows[0])
+	}
+	if rows[0].State != "running" {
+		t.Errorf("a task ready when its pane starts reads %q, want running", rows[0].State)
+	}
+	if rows[1].Task != "api" || rows[1].Live {
+		t.Fatalf("the api row = %+v, want no live run", rows[1])
+	}
+	if rows[1].Ready.Kind != "delay" || rows[1].Ready.Delay != "2s" {
+		t.Errorf("the api readiness = %+v, want the declared delay", rows[1].Ready)
+	}
+	table := testutil.CaptureStdout(t, func() {
+		if err := Run([]string{"dev", "tasks"}); err != nil {
+			t.Fatalf("dm dev tasks: %v", err)
+		}
+	})
+	for _, want := range []string{"TASK", "STATE", "READY", "PANE", "PORTS", "CMD", "npm run dev", "delay 2s", "w1p3"} {
+		if !strings.Contains(table, want) {
+			t.Errorf("dm dev tasks does not carry %q:\n%s", want, table)
+		}
+	}
+}
+
+// TestDevTasksNamesTheFile proves a repo with no declaration is an error naming
+// .dm/dev.kdl, not an empty table.
+func TestDevTasksNamesTheFile(t *testing.T) {
+	t.Setenv("DM_STATE", t.TempDir())
+	t.Chdir(t.TempDir())
+	err := Run([]string{"dev", "tasks"})
+	if err == nil || !strings.Contains(err.Error(), ".dm/dev.kdl") {
+		t.Fatalf("dm dev tasks with no declaration = %v, want the file named", err)
+	}
+}
+
+// TestDevTaskFlagWritesTheTask proves the pane's own form reaches the record:
+// the task name arrives through the command line, never an environment entry.
+func TestDevTaskFlagWritesTheTask(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("DM_STATE", root)
+	done := make(chan error, 1)
+	go func() { done <- Run([]string{"dev", "--task", "web", "sh", "-c", "sleep 1"}) }()
+	deadline := time.Now().Add(10 * time.Second)
+	var seen dev.Record
+	for time.Now().Before(deadline) && seen.Task == "" {
+		entries, err := dev.List(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if e.Live {
+				seen = e.Record
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if seen.Task != "web" {
+		t.Fatalf("the record task = %q, want web", seen.Task)
+	}
+	if seen.Command != "sh -c sleep 1" {
+		t.Fatalf("the record command = %q, want the command line", seen.Command)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("dm dev --task web: %v", err)
+	}
+}
+
+// TestDevTaskFlagNeedsACommand proves the pane's form refuses a task and no
+// command: a pane that runs nothing is not a run.
+func TestDevTaskFlagNeedsACommand(t *testing.T) {
+	t.Setenv("DM_STATE", t.TempDir())
+	err := Run([]string{"dev", "--task", "web"})
+	if err == nil || !strings.Contains(err.Error(), "needs a task name and a command") {
+		t.Fatalf("dm dev --task web = %v, want the refusal", err)
+	}
+}
+
+// gitRun runs one git command in dir and returns its output, skipping the test
+// when git is not there.
+func gitRun(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = testutil.GitEnv()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Skipf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// TestDevDownMatchesTheWorktree proves down stops this worktree's run and only
+// that run: a second live run of the same task in a linked worktree keeps
+// running, and the stopped one's record is freed.
+func TestDevDownMatchesTheWorktree(t *testing.T) {
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "repo")
+	wt := filepath.Join(parent, "wt")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repo, "init", "-q", "-b", "main")
+	gitRun(t, repo, "commit", "-q", "--allow-empty", "-m", "one")
+	gitRun(t, repo, "worktree", "add", "-q", wt)
+	repoTop := strings.TrimSpace(gitRun(t, repo, "rev-parse", "--show-toplevel"))
+	wtTop := strings.TrimSpace(gitRun(t, wt, "rev-parse", "--show-toplevel"))
+
+	writeDevDecl(t, repo, "task \"dev\" {\n    cmd \"sleep 30\"\n    stop { timeout \"100ms\" }\n}\n")
+	root := t.TempDir()
+	t.Setenv("DM_STATE", root)
+
+	// Two supervisors, one per worktree: each holds its record's lock for its
+	// command's life, and releases it when the command ends.
+	start := func(worktree string) (*exec.Cmd, string) {
+		cmd := exec.Command("sh", "-c", "sleep 30")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+		})
+		name := dev.RecordName(cmd.Process.Pid)
+		lk, err := dev.Create(root, name, dev.Record{
+			PID: cmd.Process.Pid, Repo: repoTop, Worktree: worktree,
+			Cwd: worktree, Command: "sh -c sleep 30",
+			Task: "dev", Started: time.Now().UTC(),
+		})
+		if err != nil {
+			t.Fatalf("create the record: %v", err)
+		}
+		go func() {
+			_ = cmd.Wait()
+			_ = lk.Release()
+			_ = dev.Remove(root, name)
+		}()
+		return cmd, name
+	}
+	ours, _ := start("")
+	theirs, theirsName := start(wtTop)
+
+	t.Chdir(repo)
+	out := testutil.CaptureStdout(t, func() {
+		if err := Run([]string{"dev", "down", "dev"}); err != nil {
+			t.Fatalf("dm dev down: %v", err)
+		}
+	})
+	if !strings.Contains(out, "stopped dev") || !strings.Contains(out, "pid "+strconv.Itoa(ours.Process.Pid)) {
+		t.Fatalf("dm dev down printed %q, want this worktree's run named", out)
+	}
+	// The other worktree's run is untouched: its record is still live.
+	entries, err := dev.List(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range entries {
+		if e.Name == theirsName && e.Live {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("dm dev down touched the other worktree's record: %+v", entries)
+	}
+	if err := theirs.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("dm dev down ended the other worktree's run: %v", err)
+	}
+}
+
+// TestDevDownWithoutARun proves down on a task with no live run says so and
+// exits 0: stopping nothing is not a failure.
+func TestDevDownWithoutARun(t *testing.T) {
+	t.Setenv("DM_STATE", t.TempDir())
+	dir := devRepo(t, "task \"dev\" {\n    cmd \"sleep 30\"\n}\n")
+	t.Chdir(dir)
+	out := testutil.CaptureStdout(t, func() {
+		if err := Run([]string{"dev", "down"}); err != nil {
+			t.Fatalf("dm dev down with no run: %v", err)
+		}
+	})
+	if !strings.Contains(out, "is not running in this worktree") {
+		t.Fatalf("dm dev down printed %q, want the one line", out)
+	}
+}
+
+// TestDevLsShowsTheTask proves a record's task reaches both ls forms beside the
+// run it belongs to.
+func TestDevLsShowsTheTask(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("DM_STATE", root)
+	holdRecord(t, root, "5151.json", dev.Record{
+		PID: 5151, Task: "web", Command: "sh -c npm run dev", Started: time.Now().UTC(),
+	})
+	out := testutil.CaptureStdout(t, func() {
+		if err := Run([]string{"dev", "ls"}); err != nil {
+			t.Fatalf("dm dev ls: %v", err)
+		}
+	})
+	if !strings.Contains(out, "TASK") || !strings.Contains(out, "web") {
+		t.Fatalf("dm dev ls does not show the task:\n%s", out)
+	}
+	raw := testutil.CaptureStdout(t, func() {
+		if err := Run([]string{"dev", "ls", "--json"}); err != nil {
+			t.Fatalf("dm dev ls --json: %v", err)
+		}
+	})
+	if !strings.Contains(raw, `"task":"web"`) {
+		t.Fatalf("dm dev ls --json does not carry the task: %s", raw)
 	}
 }

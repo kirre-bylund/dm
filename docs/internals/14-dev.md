@@ -1,7 +1,9 @@
 # Dev registry
 
-`dm dev` records a running command and the ports its process tree holds. Read
-this page to change the registry, the supervisor or the port evidence.
+`dm dev` records a running command and the ports its process tree holds. A repo
+also declares its dev tasks in one file, and the registry is what `dm dev up`
+drives. Read this page to change the registry, the declaration, the supervisor
+or the port evidence.
 
 ## The registry
 
@@ -19,7 +21,9 @@ command's process, not the supervisor's (`internal/dev/record.go#Record.PID`).
 `Worktree` is the linked worktree and stays empty in the main checkout
 (`internal/dev/record.go#Record.Worktree`). `Session` and `Pane` copy
 `DM_SESSION` and `DM_PANE` (`internal/dev/record.go#Record.Session`,
-`internal/dev/record.go#Record.Pane`).
+`internal/dev/record.go#Record.Pane`). `Task` names the declared task the run
+belongs to, and stays empty for an ad hoc run
+(`internal/dev/record.go#Record.Task`).
 
 `Identify` fills the git fields through `plan.GitRun`
 (`internal/dev/identity.go#Identify`). It asks for the top level and the common
@@ -122,13 +126,72 @@ An unreadable file or directory is skipped, never fatal. A missing table reports
 unknown instead of an empty list. `ports.go` imports only the standard library
 (`internal/dev/ports.go#package`), so the generated package graph stays current.
 
+## The declaration
+
+A repo declares its dev tasks in `.dm/dev.kdl` (`internal/devenv/parse.go#FilePath`).
+`Load` walks up from the caller's directory to the first file and parses it
+(`internal/devenv/load.go#Load`). `find` stops at the filesystem root and returns
+`os.ErrNotExist` when no file is there (`internal/devenv/load.go#find`). A
+rejected file comes back wrapped in its path and the line the reader refused.
+
+`File` carries the default task's name and the tasks in file order
+(`internal/devenv/devenv.go#File`). `Task` carries the name, the command line,
+the directory, the readiness, the budget and the stop policy
+(`internal/devenv/devenv.go#Task`).
+
+`parse` reads the nodes and rejects every one the schema does not name
+(`internal/devenv/parse.go#parse`). `parseTask` reads one task and fills the
+settings it leaves out (`internal/devenv/parse.go#parseTask`). Four constants
+hold the defaults, and one loader reads them
+(`internal/devenv/devenv.go#defaultCwd`,
+`internal/devenv/devenv.go#defaultTimeout`,
+`internal/devenv/devenv.go#defaultSignal`,
+`internal/devenv/devenv.go#defaultGrace`).
+
+`resolveCwd` joins a relative directory with the repo directory that holds the
+file (`internal/devenv/load.go#resolveCwd`). Every caller then starts the
+command without joining again.
+
+`Ready` names one check by `Kind` (`internal/devenv/devenv.go#Ready`). An
+absent block leaves the kind empty, and the pane's start is the answer
+(`internal/devenv/devenv.go#ReadyPane`). `Stop` holds the signal in its `SIG`
+form and the grace (`internal/devenv/devenv.go#Stop`). `normalizeSignal` maps
+TERM, INT, HUP, QUIT and KILL, with the prefix or without it and in any case,
+to that one name (`internal/devenv/parse.go#normalizeSignal`).
+
+`Task.Command` returns `["sh", "-c", cmd]` (`internal/devenv/devenv.go#Task.Command`).
+The schema owns the shell decision, so no caller builds the argv. A command line
+keeps its pipeline, its variables and its quoting.
+
+`internal/devenv` sits in the domain layer (`internal/arch/arch.go#Layers`). It
+reads the document through `internal/kdl`, a leaf package, and runs nothing.
+
+## The KDL reader
+
+`kdl.Parse` reads a document into `Node` values over the scanner the config
+already uses (`internal/kdl/parse.go#Parse`, `internal/kdl/parse.go#Node`). A
+node starts at an ident at the beginning of its line. The idents and strings on
+that line are its values, and a brace opens its children
+(`internal/kdl/parse.go#parser.node`).
+
+The reader rejects a value on the line below its node and an ident that carries
+`=` or `;` (`internal/kdl/parse.go#checkIdent`). This KDL has no attributes and
+no separators, so a stray one is a mistake and never a value.
+
+`kdl.Parse` is the shared document reader. The plan file moves to KDL next, so
+that migration adds a schema and reuses this reader. The plan model is
+`internal/plan/plan.go#Plan` today, read as YAML.
+
 ## The verbs
 
 `Run` routes `dev` to `runDevVerb` (`internal/cli/cli.go#Run`). `runDevVerb`
-reads the first word itself (`internal/cli/cli_dev.go#runDevVerb`). A known
-subverb goes to `devVerb`, and any other word goes to `dev.Run` verbatim.
+reads the first word itself (`internal/cli/cli_dev.go#runDevVerb`). A leading
+`--task <name>` is the pane's own form: it names the record's task and runs the
+rest as the command. A known subverb goes to `devVerb`, and any other word goes
+to `dev.Run` verbatim.
 
-`devVerb` routes `ls`, `port` and `rm` (`internal/cli/cli_dev.go#devVerb`).
+`devVerb` routes `tasks`, `up`, `down`, `ls`, `port` and `rm`
+(`internal/cli/cli_dev.go#devVerb`).
 `devListings` adds the port evidence when `ls` reads the records
 (`internal/cli/cli_dev.go#devListings`). The JSON shape is `devListingJSON`
 (`internal/cli/cli_dev.go#devListingJSON`).
@@ -139,6 +202,41 @@ no live record owns the port.
 
 `devRm` requires `--stale` and prints each dropped record
 (`internal/cli/cli_dev.go#devRm`).
+
+`devTasks`, `devUp` and `devDown` are the declared-task verbs
+(`internal/cli/cli_dev_tasks.go#devTasks`,
+`internal/cli/cli_dev_tasks.go#devUp`,
+`internal/cli/cli_dev_tasks.go#devDown`). `devTaskChoice` applies the choice
+rule: the argument, then `default-task`, then the task called `dev`
+(`internal/cli/cli_dev_tasks.go#devTaskChoice`).
+
+`devRefuseUp` holds the two refusals, and `devRefusePort` reads the port
+evidence behind the second one (`internal/cli/cli_dev_tasks.go#devRefuseUp`,
+`internal/cli/cli_dev_tasks.go#devRefusePort`). Each refusal names its holder: a
+duplicate names the live pane, and a held port names the run or the raw pid.
+
+`devStartRun` sends the same shelf split `--shelf` sends, with the task's
+directory as `wire.Msg.Cwd` and the pane's argv built from `Task.Command`
+(`internal/cli/cli_dev_tasks.go#devStartRun`, `internal/wire/wire.go#Msg.Cwd`).
+The argv starts with this binary under `dev --task`, so the pane's supervisor
+writes the task into the record.
+
+`devAwaitReady` polls `devProbe` every 250ms until the budget runs out
+(`internal/cli/cli_dev_tasks.go#devAwaitReady`,
+`internal/cli/cli_dev_tasks.go#devProbe`). A probe is a TCP dial, an HTTP GET
+below 500, or a delay that has passed. The loop also reads the registry, so a
+record that vanishes after it was seen ends the wait with the run named as
+exited.
+
+`devDown` finds the record on repo, worktree and task
+(`internal/cli/cli_dev_tasks.go#devRunEntry`). `devStopRun` closes the run's
+pane through the session, which ends the pane's process group
+(`internal/cli/cli_dev_tasks.go#devStopRun`). A shelved pane refuses
+`close-pane`, so `devCloseRun` asks for `pop-pane` first
+(`internal/cli/cli_dev_tasks.go#devCloseRun`). When the session does not answer,
+`dev.Stop` signals the recorded tree with the declared signal and the grace
+(`internal/dev/stop_unix.go#Stop`). `dev.WaitFree` then waits for the lock, so
+a stopped run reads stopped (`internal/dev/store.go#WaitFree`).
 
 `dm dev --shelf <command>` is the group's one split request
 (`internal/cli/cli_dev.go#devShelf`). It sets `wire.Msg.Shelf`
@@ -175,8 +273,9 @@ The table rows are `devCommands` (`internal/clidoc/commands_dev.go#devCommands`)
 `DevSubcommands` renders the bare verb's help
 (`internal/clidoc/commands_dev.go#DevSubcommands`).
 
-`internal/dev` sits in the domain layer (`internal/arch/arch.go#Layers`); the
-view is `internal/devview`, a presentation package, and the terminal runtime is
+`internal/dev` and `internal/devenv` sit in the domain layer
+(`internal/arch/arch.go#Layers`). `internal/kdl` is a leaf. The view is
+`internal/devview`, a presentation package, and the terminal runtime is
 `internal/tui`.
 
 ## Next change
@@ -189,6 +288,10 @@ view is `internal/devview`, a presentation package, and the terminal runtime is
   (`internal/cli/cli_dev.go#devVerb`).
 - A new port reader sits beside `readHolders` (`internal/dev/ports.go#readHolders`).
   Add a fake procfs test beside it (`internal/dev/ports_test.go#TestReadHoldersNamesOwner`).
+- A new declared node starts in `parse`, then reaches `Task`
+  (`internal/devenv/parse.go#parse`, `internal/devenv/devenv.go#Task`). A new
+  readiness kind starts in `Ready` and the probe
+  (`internal/devenv/devenv.go#Ready`, `internal/cli/cli_dev_tasks.go#devProbe`).
 - Another platform implements the lock files behind a build tag
   (`internal/dev/lock_other.go#claim`). The signals go in the same split
   (`internal/dev/signal_other.go#watchSignals`).

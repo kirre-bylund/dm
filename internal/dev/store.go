@@ -205,6 +205,34 @@ func Prune(root string) ([]Entry, error) {
 	return dropped, nil
 }
 
+// waitPoll is how often WaitFree looks for a released lock.
+const waitPoll = 25 * time.Millisecond
+
+// WaitFree waits until the record called name has no holder, or until timeout.
+// A record that is already gone is free: the supervisor removes the file and
+// drops the lock in the same breath.
+//
+// A caller that ended a run uses it to tell a stopped run from a stopped
+// process: the lock is the registry's own answer, and the file may outlive the
+// process by a moment.
+func WaitFree(root, name string, timeout time.Duration) error {
+	path := filepath.Join(DirAt(root), name)
+	deadline := time.Now().Add(timeout)
+	for {
+		live, err := held(path)
+		if err != nil {
+			return fmt.Errorf("dev: wait for %s: %w", path, err)
+		}
+		if !live {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("dev: %s is still held after %s", name, timeout)
+		}
+		time.Sleep(waitPoll)
+	}
+}
+
 // plainName reports whether name is one path component ending in .json, so a
 // record cannot be written outside the registry directory.
 func plainName(name string) bool {

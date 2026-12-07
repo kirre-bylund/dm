@@ -6,7 +6,7 @@ import (
 )
 
 // devRowNames are the rows the dev group carries, in table order.
-var devRowNames = []string{"dev", "dev ls", "dev fleet", "dev port", "dev rm"}
+var devRowNames = []string{"dev", "dev up", "dev down", "dev tasks", "dev ls", "dev fleet", "dev port", "dev rm"}
 
 // TestDevRowsCarryTheGroup proves every dev row sits in the dev group, and the
 // group sits after observe in cliGroups: the table renders it there.
@@ -38,7 +38,7 @@ func TestDevRowsCarryTheGroup(t *testing.T) {
 // subverbs and nothing else, the way MsgSubcommands does.
 func TestDevSubcommandsNamesEveryVerb(t *testing.T) {
 	text := DevSubcommands()
-	for _, want := range []string{"dm dev ls", "dm dev fleet", "dm dev port", "dm dev rm", "dm dev <verb> -h"} {
+	for _, want := range []string{"dm dev tasks", "dm dev up", "dm dev down", "dm dev ls", "dm dev fleet", "dm dev port", "dm dev rm", "dm dev <verb> -h"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("DevSubcommands does not carry %q", want)
 		}
@@ -61,7 +61,10 @@ func TestDevRowCarriesTheCommandShape(t *testing.T) {
 		t.Errorf("dev args = %q, want <command> [args...]", c.args)
 	}
 	want := map[string][]string{
-		"dev":       {"shelf"},
+		"dev":       {"shelf", "task"},
+		"dev up":    {"json", "no-wait"},
+		"dev down":  {},
+		"dev tasks": {"json"},
 		"dev ls":    {"json", "live"},
 		"dev fleet": {"s", "interval", "once"},
 		"dev port":  {"json", "check"},

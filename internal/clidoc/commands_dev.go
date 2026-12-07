@@ -2,9 +2,9 @@ package clidoc
 
 import "strings"
 
-// devCommands are the dev registry verbs, under dm dev: the running commands
-// a worktree started, the ports they hold, and a way to drop the records of
-// runs that are gone.
+// devCommands are the dev registry verbs, under dm dev: the tasks a repo
+// declares, the runs a worktree started, the ports they hold, and a way to drop
+// the records of runs that are gone.
 var devCommands = []cliCommand{
 	{
 		name:    "dev",
@@ -12,8 +12,37 @@ var devCommands = []cliCommand{
 		summary: "run a command and register it under its repo, worktree and branch",
 		flags: []cliFlag{
 			{"shelf", "", "run the command in its own shelved pane"},
+			{"task", "name", "the declared task this run belongs to, ahead of the command"},
 		},
 		example: `dm dev go run .`,
+		group:   groupDev,
+	},
+	{
+		name:    "dev up",
+		args:    "[task] [--no-wait] [--json]",
+		summary: "start a declared task in a shelf pane and wait for it",
+		flags: []cliFlag{
+			{"no-wait", "", "return as soon as the pane exists"},
+			{"json", "", "print JSON"},
+		},
+		example: `dm dev up`,
+		group:   groupDev,
+	},
+	{
+		name:    "dev down",
+		args:    "[task]",
+		summary: "stop the run this worktree registered for a task",
+		example: `dm dev down`,
+		group:   groupDev,
+	},
+	{
+		name:    "dev tasks",
+		args:    "[--json]",
+		summary: "list the tasks .dm/dev.kdl declares and their state",
+		flags: []cliFlag{
+			{"json", "", "print JSON"},
+		},
+		example: `dm dev tasks`,
 		group:   groupDev,
 	},
 	{
