@@ -70,6 +70,11 @@ type Msg struct {
 	BG      string   `json:"bg,omitempty"` // terminal background the client detected
 	Ratio   float64  `json:"ratio,omitempty"`
 	NoFocus bool     `json:"nofocus,omitempty"`
+	// Shelf is the split request's verdict that the new pane never lands in
+	// the grid: it keeps its id, its state and its PTY, and joins the shelf
+	// with no rect and no window. The split is one request, so no client can
+	// focus or type into the pane before it is set aside.
+	Shelf bool `json:"shelf,omitempty"`
 	// Argv is the program a new pane runs instead of a shell, program first.
 	// The split, new-window and new-workspace actions carry it. Empty means
 	// $SHELL -l.

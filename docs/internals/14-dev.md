@@ -140,6 +140,13 @@ no live record owns the port.
 `devRm` requires `--stale` and prints each dropped record
 (`internal/cli/cli_dev.go#devRm`).
 
+`dm dev --shelf <command>` is the group's one split request
+(`internal/cli/cli_dev.go#devShelf`). It sets `wire.Msg.Shelf`
+(`internal/wire/wire.go#Msg.Shelf`), and `server.splitSpec`
+(`internal/server/server_mutate_tree.go#splitSpec`) prunes the new pane out of
+the window's tree and adds it to the shelf in the same locked section, before
+the pane's PTY is ensured.
+
 The table rows are `devCommands` (`internal/clidoc/commands_dev.go#devCommands`).
 `DevSubcommands` renders the bare verb's help
 (`internal/clidoc/commands_dev.go#DevSubcommands`).

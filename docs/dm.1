@@ -380,6 +380,8 @@ print the box schema the server serves
 \fBdm dev <command> [args...]\fP
 run a command and register it under its repo, worktree and branch
 .br
+\fB--shelf\fP run the command in its own shelved pane
+.br
 Example: \fBdm dev go run .\fP
 .TP
 \fBdm dev ls [--json] [--live]\fP
@@ -702,6 +704,9 @@ split ratio, 0 to 1
 .TP
 \fBnofocus\fP
 do not move focus to the new pane
+.TP
+\fBshelf\fP
+split: leave the new pane on the shelf
 .TP
 \fBlayout\fP
 select-layout: even-horizontal, even-vertical, main-horizontal, main-vertical or tiled; next cycles the stored preset forward

@@ -12,6 +12,8 @@ import (
 
 	"dm/internal/clidoc"
 	"dm/internal/dev"
+	"dm/internal/transport"
+	"dm/internal/wire"
 )
 
 // runDevVerb is the dev group's front door: the registry of running dev
@@ -20,6 +22,12 @@ import (
 // flag meant for the command never reaches dm's own flag parser: `dm dev go
 // run . -v` must reach go unchanged.
 func runDevVerb(root string, args []string) error {
+	// The shelf flag comes before the subverb check, because it takes the
+	// whole group: `dm dev --shelf <command>` is one split request, not a
+	// command dm runs itself.
+	if len(args) > 0 && args[0] == devShelfFlag {
+		return devShelf(root, args[1:])
+	}
 	if len(args) == 0 {
 		fmt.Print(clidoc.DevSubcommands())
 		return nil
@@ -42,6 +50,55 @@ func runDevVerb(root string, args []string) error {
 		return err
 	}
 	return devVerb(c)
+}
+
+// devShelfFlag is the word that runs the command in its own shelved pane.
+const devShelfFlag = "--shelf"
+
+// devShelf opens one pane on the shelf and starts the command in it. The
+// request carries the pane to split and the program to run, and the server
+// prunes the new pane out of the window's tree before its PTY comes up, so the
+// grid never shows it.
+//
+// The shelf is a session surface: it refuses outside a pane, because there is
+// no session to split in and no pane to split. The pane runs this same binary,
+// so the record the run writes names the id this verb prints.
+func devShelf(root string, args []string) error {
+	session := os.Getenv("DM_SESSION")
+	pane := os.Getenv("DM_PANE")
+	if session == "" || pane == "" {
+		return fmt.Errorf("dev --shelf: DM_SESSION and DM_PANE must be set: the shelf is a session surface")
+	}
+	// An explicit -- strips the escape, so a command whose first word is
+	// --shelf still starts, the way `dm dev --` runs a subverb word.
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return fmt.Errorf("dev --shelf needs a command")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// The pane runs this build, so the record it writes has the id below.
+	argv := append([]string{exe, "dev"}, args...)
+	m, err := transport.RPCAt(root, session, wire.Msg{
+		Action: "split", Target: pane, Dir: "right",
+		Shelf: true, NoFocus: true, Argv: argv,
+	})
+	if err != nil {
+		return err
+	}
+	if !m.OK {
+		return fmt.Errorf("%s", m.Error)
+	}
+	var res struct {
+		Pane string `json:"pane"`
+	}
+	_ = json.Unmarshal(m.Res, &res)
+	fmt.Println(res.Pane)
+	return nil
 }
 
 // devVerb routes the subverbs. c.args[0] is the subverb the parse promoted,

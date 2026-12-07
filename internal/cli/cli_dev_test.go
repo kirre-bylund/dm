@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"dm/internal/dev"
 	"dm/internal/testutil"
+	"dm/internal/wire"
 )
 
 // TestDevWithNoSubcommandPrintsTheList proves dm dev prints the group's
@@ -207,5 +209,75 @@ func TestDevLsSortsByRepoThenStart(t *testing.T) {
 	last := strings.Index(out, "second")
 	if early < 0 || middle < 0 || last < 0 || early >= middle || middle >= last {
 		t.Fatalf("dm dev ls order is not repo then start:\n%s", out)
+	}
+}
+
+// TestDevShelfRefusesOutsideAPane proves the shelf is a session surface: with
+// no session or no pane there is nowhere to put the pane, and the refusal says
+// which two names it needs.
+func TestDevShelfRefusesOutsideAPane(t *testing.T) {
+	for _, tc := range []struct{ session, pane string }{
+		{"", "w1p1"},
+		{"main", ""},
+		{"", ""},
+	} {
+		t.Setenv("DM_SESSION", tc.session)
+		t.Setenv("DM_PANE", tc.pane)
+		err := Run([]string{"dev", "--shelf", "sleep", "1"})
+		if err == nil || !strings.Contains(err.Error(), "DM_SESSION and DM_PANE") {
+			t.Fatalf("dm dev --shelf with session %q and pane %q = %v, want the surface refusal", tc.session, tc.pane, err)
+		}
+	}
+}
+
+// TestDevShelfNeedsACommand proves the flag alone is an error: an empty pane
+// would run nothing.
+func TestDevShelfNeedsACommand(t *testing.T) {
+	t.Setenv("DM_SESSION", "main")
+	t.Setenv("DM_PANE", "w1p1")
+	err := Run([]string{"dev", "--shelf"})
+	if err == nil || !strings.Contains(err.Error(), "needs a command") {
+		t.Fatalf("dm dev --shelf with no command = %v, want the refusal", err)
+	}
+}
+
+// TestDevShelfSendsOneSplitRequest proves the verb is one split request: the
+// caller's pane, the shelf and no-focus marks, no cwd, and an argv that runs
+// this same binary under dm dev. The pane id answer prints bare, the way dm
+// split prints it. An explicit -- lets a command word be --shelf itself.
+func TestDevShelfSendsOneSplitRequest(t *testing.T) {
+	t.Setenv("DM_SESSION", "main")
+	t.Setenv("DM_PANE", "w1p2")
+	var got wire.Msg
+	startFakeServer(t, "main", func(_ net.Conn, req wire.Msg) (wire.Msg, bool) {
+		got = req
+		return wire.Msg{OK: true, Res: json.RawMessage(`{"pane":"w1p9"}`)}, true
+	})
+	out := captureStdout(t, func() {
+		if err := Run([]string{"dev", "--shelf", "--", "--shelf"}); err != nil {
+			t.Fatalf("dm dev --shelf -- --shelf: %v", err)
+		}
+	})
+	if strings.TrimSpace(out) != "w1p9" {
+		t.Fatalf("dm dev --shelf printed %q, want the pane id bare", out)
+	}
+	if got.Action != "split" || got.Target != "w1p2" || !got.Shelf || !got.NoFocus {
+		t.Fatalf("dm dev --shelf sent %+v, want a shelf split of the caller's pane", got)
+	}
+	if got.Cwd != "" {
+		t.Fatalf("dm dev --shelf sent cwd %q, want the pane's own folder", got.Cwd)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{exe, "dev", "--shelf"}
+	if len(got.Argv) != len(want) {
+		t.Fatalf("argv = %v, want %v", got.Argv, want)
+	}
+	for i := range want {
+		if got.Argv[i] != want[i] {
+			t.Fatalf("argv = %v, want %v", got.Argv, want)
+		}
 	}
 }

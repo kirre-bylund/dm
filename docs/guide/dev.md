@@ -42,6 +42,33 @@ dm dev -- ls
 The record carries `DM_SESSION` and `DM_PANE` from the environment. The
 registry needs no server, because the records are files under the state root.
 
+## Start a run on the shelf
+
+```sh
+dm dev --shelf go run .
+```
+
+The command runs in its own pane, already on the shelf: the layout does not
+change, the pane sits in no window, and the run registers the way any other run
+does. The verb prints the new pane id, the way `dm split` does:
+
+```sh
+$ dm dev --shelf go run .
+w1p7
+```
+
+Read the run with `dm read w1p7`. `dm list` marks the row as shelved, and the
+shelf float shows the pane when you want to watch it.
+
+The shelf is a session surface. `--shelf` needs `DM_SESSION` and `DM_PANE` and
+refuses outside a pane: there is no session to split in and no pane to split.
+`--shelf` with no command is an error. An explicit `--` after the flag is the
+escape, so a command whose first word is `--shelf` still starts.
+
+Blind spot: a shelved pane has no rect until the shelf opens it, so its PTY
+starts at a default size. A dev server that reads its columns sees that default
+until someone opens the shelf.
+
 ## List the runs
 
 ```sh

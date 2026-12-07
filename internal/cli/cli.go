@@ -393,6 +393,11 @@ func (c *cmdFlags) registerPlugin(name, desc string) bool {
 		c.fs.BoolVar(&c.live, "live", false, desc)
 	case "stale":
 		c.fs.BoolVar(&c.stale, "stale", false, desc)
+	case "shelf":
+		// The shelf flag is read before the parse, in runDevVerb: the dev row
+		// declares it so the help and the pages list it, and the set carries
+		// it so a declared flag always registers.
+		c.fs.Bool("shelf", false, desc)
 	case "print":
 		c.fs.BoolVar(&c.print, "print", false, desc)
 	case "uninstall":

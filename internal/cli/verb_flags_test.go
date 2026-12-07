@@ -130,7 +130,7 @@ var flagDefaults = map[string]string{
 	"addr": "127.0.0.1:8099", "token": "", "read-only": "false", "restart": "false",
 	"pane": "", "tool-call": "", "spec": "-",
 	"check": "false", "print": "false", "uninstall": "false",
-	"live": "false", "stale": "false",
+	"live": "false", "stale": "false", "shelf": "false",
 }
 
 // TestFlagDefaultsSurvivePerVerbRegistration proves the per-verb sets keep
