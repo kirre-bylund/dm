@@ -1,0 +1,157 @@
+# Dev runs
+
+`dm dev` records the commands you run, the worktree they run from and the ports
+they hold. Read this page to start a run, list what is running and find who
+holds a port.
+
+## The problem
+
+A dev server binds one port. A second checkout of the same app tries that port
+and fails. The server you started by hand in another pane is invisible to an
+agent that wants the same port.
+
+The registry answers three questions:
+
+- What runs, from which worktree?
+- Which run holds this port?
+- Which records describe a run that is gone?
+
+## Start a run
+
+Put `dm dev` in front of the command:
+
+```sh
+dm dev go run .
+dm dev npm run dev
+```
+
+`dm dev` stays the parent of the command. It writes a record before the command
+starts, and it removes the record when the command exits. It returns the
+command's exit code, so the shell reads `dm dev` as the command.
+
+Your keystrokes reach the command. The terminal sends `SIGINT` and `SIGQUIT` to
+the command directly, and `dm dev` ignores its own copy. A `SIGTERM` or a
+`SIGHUP` from outside the terminal goes on to the command.
+
+A command whose first word is `ls`, `port`, `rm` or `help` needs the escape:
+
+```sh
+dm dev -- ls
+```
+
+The record carries `DM_SESSION` and `DM_PANE` from the environment. The
+registry needs no server, because the records are files under the state root.
+
+## List the runs
+
+```sh
+dm dev ls
+dm dev ls --live
+dm dev ls --json
+```
+
+`dm dev ls` prints a table, sorted by repo and then by start time.
+
+| column | what it shows |
+| --- | --- |
+| `PID` | the command's process id, the one you kill |
+| `LIVE` | `yes` while the run holds its lock, `no` when the run is gone |
+| `PORTS` | the listening ports, `?` when the platform cannot answer, `-` when the run holds none |
+| `REPO` | the main checkout's top level |
+| `WORKTREE` | the linked worktree, `-` in the main checkout |
+| `BRANCH` | the checked out branch, `-` on a detached HEAD |
+| `COMMAND` | the command line you typed |
+
+The lock is the truth. A record whose process died holds no lock, so `LIVE`
+reads `no` even though the file is still there. The file is a claim, and the
+lock decides.
+
+`--live` hides the stale rows. `--json` prints one array, with one object per
+record. Its `ports` value is `null` when the platform cannot read sockets, and
+`[]` when the run holds none. A zero is a fact and an unknown is not.
+
+## Name a port
+
+```sh
+dm dev port 3000
+dm dev port 3000 --json
+dm dev port 3000 --check
+```
+
+`dm dev port` reads the listening socket. A server that binds a port its command
+line never named still answers.
+
+It names the registered run whose process tree holds the socket. When no record
+owns the port, it names the raw process: pid, command line, cwd, and the repo and
+worktree that cwd belongs to. That is the answer for a server you started by
+hand.
+
+`--check` turns the question into a test. It exits 1 when the port is held and 0
+when the port is free:
+
+```sh
+if dm dev port 3000 --check; then
+  echo 'port 3000 is free'
+fi
+```
+
+Check again after a build. A run can bind its port late, so an early free answer
+is not a promise.
+
+## Drop stale records
+
+```sh
+dm dev rm --stale
+```
+
+`dm dev rm` requires `--stale`. It removes every record whose lock is free, and
+prints each one. It never removes a live record.
+
+## The record
+
+The registry lives in `dev/` under the state root. Each run writes one file
+named for the pid of the `dm dev` process, which is the supervisor. The path is
+`dev/<supervisor pid>.json`. The file is mode 0600 and the directory 0700.
+
+| field | what it holds |
+| --- | --- |
+| `pid` | the command's process id |
+| `repo` | the main checkout's top level |
+| `worktree` | the linked worktree, empty in the main checkout |
+| `branch` | the checked out branch, empty on a detached HEAD |
+| `cwd` | the directory the command runs in |
+| `command` | the command line, joined with spaces |
+| `argv` | the command and its arguments as separate words |
+| `started` | the start time in UTC |
+| `session` | `DM_SESSION` when the command started |
+| `pane` | `DM_PANE` when the command started |
+
+The record stores no liveness and no ports. Both change while the command runs,
+so `dm dev ls` reads them when you ask.
+
+## Linux only
+
+Port evidence comes from `/proc`. Linux answers with the listening sockets of
+the run's process tree. Any other platform answers unknown, and the table prints
+`?`.
+
+`dm dev port` refuses to answer where it cannot read sockets. A held port never
+reads free on such a platform. Liveness works on any unix, because a file lock
+carries it.
+
+## What it does not do
+
+Registration is observational. `dm dev` does not reserve a port and does not
+refuse a second run. Two worktrees of one repo can both run, and `dm dev ls`
+says who was there first.
+
+A run started without `dm dev` is invisible to `dm dev ls`. `dm dev port` names
+it.
+
+## Where the rest is
+
+- [Durability](durability.md) explains the state root and what survives in it.
+- [Scripting](scripting.md) explains how a script or an agent drives dm.
+- [Plan](plan.md) explains how a parent splits work across worker agents.
+- [Dev registry](../internals/14-dev.md) explains how the code keeps the record.
+- `dm man` carries every flag. `dm llms` carries the same surface for an agent.

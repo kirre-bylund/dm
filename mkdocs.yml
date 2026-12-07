@@ -109,6 +109,7 @@ nav:
       - Web: docs/guide/web.md
       - Scripting: docs/guide/scripting.md
       - Durability: docs/guide/durability.md
+      - Dev runs: docs/guide/dev.md
       - Forms: docs/guide/forms.md
   - Plugin protocol: PLUGINS.md
   - Demos: docs/demos.md
@@ -127,6 +128,7 @@ nav:
       - Layers: docs/internals/11-layers.md
       - Shipping: docs/internals/12-release.md
       - Harnesses: docs/internals/13-harnesses.md
+      - Dev registry: docs/internals/14-dev.md
       - Package graph: docs/internals/generated/package-graph.md
   - Releases:
       - v0.10.0: docs/releases/v0.10.0.md
