@@ -41,9 +41,14 @@ func claim(path string) (*Lock, error) {
 	return &Lock{f: f, path: path, info: info}, nil
 }
 
-// held reports whether some process holds path's lock. It never creates the
-// file, so a listing leaves the registry as it found it. A missing file is not
-// held.
+// held reports whether a live run holds path's lock. It probes with a shared
+// lock: a probe holds the file shared too, and two shared holders coexist, so a
+// shared holder means free. The exclusive lock is Create's, so EWOULDBLOCK means
+// a live run. A reader therefore never reads another reader as live, and a
+// concurrent Create is never blocked by a listing.
+//
+// It never creates the file, so a listing leaves the registry as it found it. A
+// missing file is not held.
 func held(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -53,7 +58,7 @@ func held(path string) (bool, error) {
 		return false, fmt.Errorf("dev: open %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return true, nil
 		}
