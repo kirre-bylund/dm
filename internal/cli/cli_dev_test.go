@@ -214,6 +214,44 @@ func TestDevLsSortsByRepoThenStart(t *testing.T) {
 	}
 }
 
+// TestDevLsSortsLiveBeforeStale proves the table's two bands: a live row leads
+// even when its repo sorts last, and the stale rows keep repo then start.
+func TestDevLsSortsLiveBeforeStale(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("DM_STATE", root)
+	start := time.Date(2026, 12, 7, 19, 40, 0, 0, time.UTC)
+	lk, err := dev.Create(root, "2001.json", dev.Record{PID: 2001, Repo: "/z", Command: "live-run", Started: start})
+	if err != nil {
+		t.Fatalf("create the live record: %v", err)
+	}
+	defer func() { _ = lk.Release() }()
+	defer func() { _ = dev.Remove(root, "2001.json") }()
+	dir := dev.DirAt(root)
+	for name, rec := range map[string]dev.Record{
+		"3001.json": {PID: 3001, Repo: "/a", Command: "alpha-run", Started: start.Add(time.Minute)},
+		"3002.json": {PID: 3002, Repo: "/a", Command: "beta-run", Started: start},
+	} {
+		b, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := testutil.CaptureStdout(t, func() {
+		if err := Run([]string{"dev", "ls"}); err != nil {
+			t.Fatalf("dm dev ls: %v", err)
+		}
+	})
+	live := strings.Index(out, "live-run")
+	early := strings.Index(out, "beta-run")
+	late := strings.Index(out, "alpha-run")
+	if live < 0 || early < 0 || late < 0 || live >= early || early >= late {
+		t.Fatalf("dm dev ls order is not live then stale, repo then start:\n%s", out)
+	}
+}
+
 // TestDevShelfRefusesOutsideAPane proves the shelf is a session surface: with
 // no session or no pane there is nowhere to put the pane, and the refusal says
 // which two names it needs.

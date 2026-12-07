@@ -237,8 +237,9 @@ type devListing struct {
 }
 
 // devListings reads the registry under root, drops the files it cannot use
-// with a line on stderr, reads each run's live ports, and sorts by repo then
-// start time.
+// with a line on stderr, reads each run's live ports, and sorts live rows
+// before stale ones, then by repo, then by start time. A dead run never sits
+// above a live one.
 func devListings(root string) ([]devListing, error) {
 	entries, err := dev.List(root)
 	if err != nil {
@@ -260,6 +261,9 @@ func devListings(root string) ([]devListing, error) {
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i].entry, out[j].entry
+		if a.Live != b.Live {
+			return a.Live
+		}
 		if a.Repo != b.Repo {
 			return a.Repo < b.Repo
 		}

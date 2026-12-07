@@ -48,6 +48,23 @@ func Run(argv []string, stderr io.Writer) (int, error) {
 		Pane:     id.Pane,
 	}
 	root := paths.StateDir()
+	// The prune lines go to the caller's stderr, the stream the command would
+	// write them to. os.Stderr stands in when the caller passed nil.
+	errOut := stderr
+	if errOut == nil {
+		errOut = os.Stderr
+	}
+	// Stale records go before this run's own does: a supervisor that died left
+	// a file no lock guards, and the registry must not pile them up. A prune
+	// that fails names the failure and the run goes on: the record below
+	// belongs to this run, and a stale neighbour is no reason to refuse it.
+	dropped, pruneErr := Prune(root)
+	for _, e := range dropped {
+		fmt.Fprintf(errOut, "dm: dropped stale record %s\n", e.Name)
+	}
+	if pruneErr != nil {
+		fmt.Fprintf(errOut, "dm: prune stale records: %v\n", pruneErr)
+	}
 	name := RecordName(os.Getpid())
 	// The record is locked before the command starts, so the run is listed from
 	// its first moment. The command's pid is unknown until Start, and Update
@@ -64,16 +81,27 @@ func Run(argv []string, stderr io.Writer) (int, error) {
 	}
 	cmd.Env = os.Environ()
 	if err := cmd.Start(); err != nil {
-		// Create wrote a record, and Start failed. Leave the file for Prune and
-		// write nothing more: a record with pid 0 and no lock reads stale.
+		// Create wrote a record and Start failed, so the run never began and
+		// the record must not outlive the attempt: a pid 0 file with no lock
+		// reads stale. Remove needs the lock free, so release first.
 		_ = lk.Release()
-		return 1, fmt.Errorf("dev: start %s: %w", argv[0], err)
+		startErr := fmt.Errorf("dev: start %s: %w", argv[0], err)
+		if rmErr := Remove(root, name); rmErr != nil {
+			return 1, fmt.Errorf("%w (the record stays: %v)", startErr, rmErr)
+		}
+		return 1, startErr
 	}
 	rec.PID = cmd.Process.Pid
 	if err := lk.Update(rec); err != nil {
+		// The record cannot name the child, so the run is not kept: kill it,
+		// wait for it, then drop the record. Release before Remove, because a
+		// held file is never unlinked.
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		_ = lk.Release()
+		if rmErr := Remove(root, name); rmErr != nil {
+			return 1, fmt.Errorf("%w (the record stays: %v)", err, rmErr)
+		}
 		return 1, err
 	}
 	stop := watchSignals(cmd)
