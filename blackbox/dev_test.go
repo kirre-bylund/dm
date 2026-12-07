@@ -1,0 +1,233 @@
+package blackbox
+
+// The dev registry end to end: the binary runs a command under the registry,
+// lists what is running, names a port's holder and drops the records of runs
+// that are gone. Every test owns its DM_STATE through the harness, and no test
+// needs a server: the registry is files under the state root.
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"dm/internal/dev"
+)
+
+// devListRow is the part of one dm dev ls --json row these tests read.
+type devListRow struct {
+	Live    bool   `json:"live"`
+	PID     int    `json:"pid"`
+	Command string `json:"command"`
+	Ports   []int  `json:"ports"`
+}
+
+// devList runs dm dev ls --json and decodes the array, failing the test on a
+// nonzero exit so a broken verb never reads as an empty registry.
+func devList(t *testing.T, h *harness, args ...string) []devListRow {
+	t.Helper()
+	out, err := h.try(append([]string{"dev", "ls", "--json"}, args...)...)
+	if err != nil {
+		t.Fatalf("dm dev ls --json: %v\n%s", err, out)
+	}
+	var rows []devListRow
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatalf("dm dev ls --json printed %q: %v", out, err)
+	}
+	return rows
+}
+
+// devRecordFiles names the record files the registry holds.
+func devRecordFiles(t *testing.T, h *harness) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dev.DirAt(h.stateDir()))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		t.Fatalf("read the registry: %v", err)
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+// TestDevRunRegistersWhileItRuns proves a run is listed as live while the
+// command runs and is gone once it exits.
+func TestDevRunRegistersWhileItRuns(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	cmd := exec.Command(h.bin, "dev", "sh", "-c", "sleep 1")
+	cmd.Env = h.env
+	var logs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &logs, &logs
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start dm dev: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	var live devListRow
+	for time.Now().Before(deadline) {
+		if rows := devList(t, h); len(rows) == 1 && rows[0].Live && rows[0].PID > 0 {
+			live = rows[0]
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if live.PID == 0 {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("no live record while the command ran, logs:\n%s", logs.String())
+	}
+	if live.Command != "sh -c sleep 1" {
+		t.Errorf("record command = %q, want the command line", live.Command)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("dm dev sh -c 'sleep 1': %v\n%s", err, logs.String())
+	}
+	if rows := devList(t, h); len(rows) != 0 {
+		t.Fatalf("after the command exited ls still holds %d record(s): %+v", len(rows), rows)
+	}
+	if files := devRecordFiles(t, h); len(files) != 0 {
+		t.Fatalf("after the command exited the registry still holds %v", files)
+	}
+}
+
+// TestDevRunReturnsTheExitCode proves a failing command's code reaches the dm
+// process and leaves no record behind.
+func TestDevRunReturnsTheExitCode(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	out, err := h.try("dev", "sh", "-c", "exit 7")
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("dm dev sh -c 'exit 7' = %v, want an exit code\n%s", err, out)
+	}
+	if got := exitErr.ExitCode(); got != 7 {
+		t.Fatalf("dm dev exited %d, want the command's 7\n%s", got, out)
+	}
+	if rows := devList(t, h); len(rows) != 0 {
+		t.Fatalf("a failed command left %d record(s): %+v", len(rows), rows)
+	}
+}
+
+// TestDevStaleRecordShowsAndIsRemoved proves a record with no lock reads as
+// stale, --live hides it, and rm --stale drops it.
+func TestDevStaleRecordShowsAndIsRemoved(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	dir := dev.DirAt(h.stateDir())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A record written by hand, with no lock held: the run it describes is
+	// gone, and only the lock could say otherwise.
+	rec := dev.Record{
+		PID:      999999,
+		Repo:     "/tmp/repo",
+		Worktree: "/tmp/repo.worktrees/x",
+		Branch:   "x/w1",
+		Cwd:      "/tmp/repo.worktrees/x",
+		Command:  "go run .",
+		Argv:     []string{"go", "run", "."},
+		Started:  time.Now().UTC(),
+		Session:  "main",
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, dev.RecordName(999999)), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rows := devList(t, h)
+	if len(rows) != 1 {
+		t.Fatalf("stale record listed as %d rows, want 1", len(rows))
+	}
+	if rows[0].Live {
+		t.Fatal("a record with no lock reads live")
+	}
+	if rows[0].PID != 999999 {
+		t.Fatalf("stale record pid = %d, want 999999", rows[0].PID)
+	}
+	if live := devList(t, h, "--live"); len(live) != 0 {
+		t.Fatalf("--live listed %d stale record(s)", len(live))
+	}
+	out := h.run("dev", "rm", "--stale")
+	if !strings.Contains(out, "removed") {
+		t.Errorf("dm dev rm --stale printed %q, want the dropped record named", out)
+	}
+	if files := devRecordFiles(t, h); len(files) != 0 {
+		t.Fatalf("rm --stale left %v", files)
+	}
+	if rows := devList(t, h); len(rows) != 0 {
+		t.Fatalf("rm --stale left %d row(s): %+v", len(rows), rows)
+	}
+}
+
+// TestDevPortNamesTheRawHolder proves a port this test process listens on is
+// named as a raw holder, and --check reports it held.
+func TestDevPortNamesTheRawHolder(t *testing.T) {
+	t.Parallel()
+	if _, known := dev.Ports(os.Getpid()); !known {
+		t.Skip("this platform cannot read listening sockets")
+	}
+	h := newHarness(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	port := ln.Addr().(*net.TCPAddr).Port
+	out, err := h.try("dev", "port", strconv.Itoa(port), "--json")
+	if err != nil {
+		t.Fatalf("dm dev port %d --json: %v\n%s", port, err, out)
+	}
+	var rows []struct {
+		PID        int    `json:"pid"`
+		Registered bool   `json:"registered"`
+		Cwd        string `json:"cwd"`
+	}
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatalf("dm dev port --json printed %q: %v", out, err)
+	}
+	found := false
+	for _, r := range rows {
+		if r.PID == os.Getpid() && !r.Registered {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("dm dev port %d did not name pid %d as a raw holder: %s", port, os.Getpid(), out)
+	}
+	out, err = h.try("dev", "port", strconv.Itoa(port), "--check")
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("dm dev port %d --check = %v, want exit 1\n%s", port, err, out)
+	}
+}
+
+// TestDevLsEmpty proves ls with no records prints the header and exits 0.
+func TestDevLsEmpty(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	out := h.run("dev", "ls")
+	for _, want := range []string{"PID", "LIVE", "PORTS", "REPO", "WORKTREE", "BRANCH", "COMMAND"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dm dev ls does not carry the %q column:\n%s", want, out)
+		}
+	}
+	if rows := devList(t, h); len(rows) != 0 {
+		t.Fatalf("an empty registry listed %d row(s)", len(rows))
+	}
+}

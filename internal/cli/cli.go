@@ -60,6 +60,8 @@ type cmdFlags struct {
 	force        bool
 	trust        bool
 	check        bool
+	live         bool
+	stale        bool
 	print        bool
 	uninstall    bool
 	args         []string
@@ -111,7 +113,7 @@ func (c *cmdFlags) parse(args []string) error {
 	ordered := reorder(args)
 	_, pos, dangling := split(args)
 	verb := c.fs.Name()
-	if verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" || verb == "form" {
+	if verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" || verb == "form" || verb == "dev" {
 		// The subverb of a grouped verb is the first positional, read
 		// from the original argv order: reorder has moved a dangling
 		// value-taking flag in front of it, and reading the reordered
@@ -387,6 +389,10 @@ func (c *cmdFlags) registerPlugin(name, desc string) bool {
 		c.fs.StringVar(&c.spec, "spec", "-", desc)
 	case "check":
 		c.fs.BoolVar(&c.check, "check", false, desc)
+	case "live":
+		c.fs.BoolVar(&c.live, "live", false, desc)
+	case "stale":
+		c.fs.BoolVar(&c.stale, "stale", false, desc)
 	case "print":
 		c.fs.BoolVar(&c.print, "print", false, desc)
 	case "uninstall":
@@ -572,6 +578,8 @@ func Run(argv []string) error {
 		return runAskVerb(root, argv[0], argv[1:])
 	case "form":
 		return runFormVerb(root, argv[0], argv[1:])
+	case "dev":
+		return runDevVerb(root, argv[1:])
 	case "list":
 		return runListVerb(root, argv[0], argv[1:])
 	case "secret":

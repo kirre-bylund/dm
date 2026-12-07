@@ -28,5 +28,6 @@ A new reader takes [Sessions](sessions.md), then [Panes](panes.md), then
 | [Web](web.md) | How do I watch a session from a browser? |
 | [Scripting](scripting.md) | How do I drive dm from a script or an agent? |
 | [Durability](durability.md) | What does dm keep, and where does it live? |
+| [Dev runs](dev.md) | What is running, from which worktree, and who holds a port? |
 | [Forms](forms.md) | How does a program ask the reader for a value? |
 | [Plan](plan.md) | How do I split work into units and land the result? |

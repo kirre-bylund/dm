@@ -130,6 +130,7 @@ var flagDefaults = map[string]string{
 	"addr": "127.0.0.1:8099", "token": "", "read-only": "false", "restart": "false",
 	"pane": "", "tool-call": "", "spec": "-",
 	"check": "false", "print": "false", "uninstall": "false",
+	"live": "false", "stale": "false",
 }
 
 // TestFlagDefaultsSurvivePerVerbRegistration proves the per-verb sets keep
@@ -173,6 +174,7 @@ var fieldFlag = map[string]string{
 	"addr": "addr", "token": "token", "readOnly": "read-only",
 	"webRestart": "restart",
 	"check":      "check", "print": "print", "uninstall": "uninstall",
+	"live": "live", "stale": "stale",
 }
 
 // cmdFlagsMethods are the methods the walk recurses into. parse is missing on
@@ -196,7 +198,7 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 	for _, name := range []string{
 		"cli.go", "cli_verbs.go", "cli_verbs_io.go",
 		"cli_secret.go", "cli_box.go", "cli_ask.go", "cli_form.go",
-		"cli_reset.go", "cli_list.go", "cli_wait.go",
+		"cli_dev.go", "cli_reset.go", "cli_list.go", "cli_wait.go",
 	} {
 		f, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
@@ -304,7 +306,7 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 	// dispatches on args, so its rows are the union of its subverbs.
 	declaredOf := func(verb string) map[string]bool {
 		out := map[string]bool{}
-		grouped := verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" || verb == "plan"
+		grouped := verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" || verb == "dev" || verb == "plan"
 		for _, v := range clidoc.Verbs() {
 			if grouped && !strings.HasPrefix(v, verb+" ") {
 				continue
@@ -427,13 +429,13 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 			t.Errorf("verb %q routes to %s, which is not a run function", label, handler)
 			continue
 		}
-		if verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" || verb == "form" || verb == "plan" {
+		if verb == "msg" || verb == "secret" || verb == "plugin" || verb == "ask" || verb == "form" || verb == "dev" || verb == "plan" {
 			// The grouped verb dispatches on args[0], so each subverb is
 			// checked against its own row, and the handler itself against the
 			// union. The plan handler hands argv to internal/dungeon, which
 			// parses the flags, so its body reads no cmdFlags field at all.
 			reads := map[string]bool{}
-			walk(fn.Body, reads, map[string]bool{handler: true, "runBox": true, "runSecret": true, "runPlugin": true, "runAsk": true, "runForm": true})
+			walk(fn.Body, reads, map[string]bool{handler: true, "runBox": true, "runSecret": true, "runPlugin": true, "runAsk": true, "runForm": true, "devVerb": true})
 			for name := range reads {
 				if !declaredOf(verb)[name] {
 					t.Errorf("dm %s reads %q, which no %s row declares", verb, name, verb)
@@ -448,6 +450,8 @@ func TestEveryVerbReadsOnlyDeclaredFlags(t *testing.T) {
 				found += dispatch(readers["runAsk"], "ask ")
 			case "form":
 				found += dispatch(readers["runForm"], "form ")
+			case "dev":
+				found += dispatch(readers["devVerb"], "dev ")
 			case "plan":
 				// internal/dungeon routes the verbs, so the cli carries
 				// no switch here to check against the rows.

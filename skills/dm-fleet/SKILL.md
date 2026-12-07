@@ -40,6 +40,38 @@ dm list --json | jq -r '.snapshot.all[] | [.id, .cwd, .agent, .status] | @tsv'
 cheapest true fact about a worker agent, and reading it costs that agent no
 turn.
 
+## Before you run a server
+
+A server binds one port, and another worktree may already hold it. Check the
+registry before you start anything long-lived:
+
+```sh
+dm dev ls --json | jq -r '.[] | select(.live) | [.pid, (.ports // [] | join(",")), .worktree, .command] | @tsv'
+```
+
+A live row names a run you share the machine with. Start your server through
+`dm dev`, so the next agent sees it too:
+
+```sh
+dm dev npm run dev
+```
+
+Before you kill a process because a port is taken, ask who holds it:
+
+```sh
+dm dev port 3000
+dm dev port 3000 --check
+```
+
+`--check` exits 1 when the port is held and 0 when it is free. A run that owns
+the port belongs to another worker agent or to the operator. Do not kill it.
+Pick another port, or ask the owner on the message log.
+
+`ports` is `null` when the machine cannot report sockets. That is not the
+same as a run that holds none. On such a machine, `dm dev port` refuses to
+answer, so `--check` never reports a port free. Read the refusal as unknown,
+then find the holder another way before you kill anything.
+
 ## Shape the work
 
 Pick the smallest shape that holds the work. A split shares your window. A new

@@ -377,6 +377,36 @@ print the box schema the server serves
 .br
 \fB--s name\fP session name
 .TP
+\fBdm dev <command> [args...]\fP
+run a command and register it under its repo, worktree and branch
+.br
+Example: \fBdm dev go run .\fP
+.TP
+\fBdm dev ls [--json] [--live]\fP
+list the registered dev runs, live or stale
+.br
+\fB--json\fP print JSON
+.br
+\fB--live\fP hide stale rows
+.br
+Example: \fBdm dev ls --live\fP
+.TP
+\fBdm dev port <port> [--json] [--check]\fP
+name the run or process that holds a port
+.br
+\fB--json\fP print JSON
+.br
+\fB--check\fP exit 1 when the port is held, 0 when free
+.br
+Example: \fBdm dev port 3000 --check\fP
+.TP
+\fBdm dev rm --stale\fP
+drop the records of runs that are gone
+.br
+\fB--stale\fP remove every stale record
+.br
+Example: \fBdm dev rm --stale\fP
+.TP
 \fBdm ask list [--json]\fP
 print the questions the session lists, oldest first
 .br

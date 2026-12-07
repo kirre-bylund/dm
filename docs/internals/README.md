@@ -17,7 +17,7 @@ file, and nothing else. That split decides where a change belongs.
 
 The pages follow the code in the order the code runs: entry, state, protocol,
 server, pane, client, layout, surfaces and secrets, the CLI and config, the
-layer test, and shipping and harnesses.
+layer test, shipping and harnesses, and the dev registry.
 
 Four nouns sit under that split. A session is one state file. A workspace is a
 record in it, a window is a record in a workspace, and a window holds a split
@@ -101,6 +101,9 @@ before any change that crosses a process.
     check.
 13. [Harnesses](13-harnesses.md). What an agent harness must provide, and what
     a second one costs. Read it before you add one.
+14. [Dev registry](14-dev.md). Where a dev run keeps its record, and how the
+    lock decides it is live. Read it before you change `dm dev` or the port
+    evidence.
 
 Where a change lands follows the same split. 05 owns the bytes a pane produces
 and the screen model over them. 06 owns what the client paints, and the handler
@@ -126,6 +129,7 @@ which maps each action to its keys, and a handler in 06. A new binding lands in
 | [11 Layers](11-layers.md) | Which layer may import which, and what enforces it? |
 | [12 Shipping](12-release.md) | How is a release built and versioned, and how does a binary update itself? |
 | [13 Harnesses](13-harnesses.md) | What must an agent harness provide, and what does a second one cost? |
+| [14 Dev registry](14-dev.md) | Where does a dev run keep its record, and how does the lock decide it is live? |
 | [Generated package graph](generated/package-graph.md) | What is the package graph? Generated, not written by hand. |
 
 ## Page map
