@@ -90,6 +90,7 @@ var Layers = []Layer{
 			"dm/internal/ask",
 			"dm/internal/box",
 			"dm/internal/dev",
+			"dm/internal/devenv",
 			"dm/internal/form",
 			"dm/internal/keymap",
 			"dm/internal/layout",
