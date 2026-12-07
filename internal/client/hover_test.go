@@ -29,6 +29,43 @@ func TestURLMatchAtRow(t *testing.T) {
 	}
 }
 
+// TestURLAtRowTrimsPunctuation: the click and the underline cover the same
+// cells, so the trailing dot the pattern allows into the match is not
+// clickable even though the URL it trails is.
+func TestURLAtRowTrimsPunctuation(t *testing.T) {
+	t.Parallel()
+	vt := vt.NewTerm(20, 2)
+	vt.Write([]byte("see https://x.y/a."))
+	vt.Flush()
+	if got := urlAtRow(vt, 20, 0, 4); got != "https://x.y/a" {
+		t.Fatalf("urlAtRow = %q, want the URL under the first cell", got)
+	}
+	if got := urlAtRow(vt, 20, 0, 17); got != "" {
+		t.Fatalf("urlAtRow on the trailing dot = %q, want empty", got)
+	}
+}
+
+// TestURLMatchAtRowWideCells: the row is mapped back to the cells it was
+// written in, so a wide cluster before a URL does not move the run.
+func TestURLMatchAtRowWideCells(t *testing.T) {
+	t.Parallel()
+	term := vt.NewTerm(24, 2)
+	term.Write([]byte("日本 https://x.y/a"))
+	term.Flush()
+	// 日本 take cells 0 through 3 and the space is cell 4, so the URL
+	// starts at cell 5 and never at the rune offset.
+	url, rng := urlMatchAtRow(term, 24, 0, 6)
+	if url != "https://x.y/a" {
+		t.Fatalf("url = %q, want the URL after the wide cluster", url)
+	}
+	if rng == nil || rng.lo != 5 || rng.hi != 17 {
+		t.Fatalf("range = %+v, want lo 5 hi 17", rng)
+	}
+	if u, _ := urlMatchAtRow(term, 24, 0, 3); u != "" {
+		t.Fatalf("the wide cluster resolved %q", u)
+	}
+}
+
 // TestURLAtRowHyperlink checks a link whose label hides the URL. An app that
 // prints a markdown link leaves the URL only in the OSC 8 hyperlink, so the
 // row text never carries it and the click must read the hyperlink instead.

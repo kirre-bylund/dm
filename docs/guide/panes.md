@@ -130,6 +130,23 @@ where `0.5` is an even split:
 dm exec '{"action":"resize-split","target":"w1p1","other":"w1p2","ratio":0.5}'
 ```
 
+## Opening a link
+
+Hold `ctrl` and click a URL in a pane, in the command float or in the message
+box. dm opens it in the system default browser.
+
+dm reads the address two ways. It matches a URL in the row text, and a cell
+whose text holds no URL falls back to the OSC 8 hyperlink the cell carries. An
+app that prints a markdown link shows the label and keeps the address in the
+hyperlink, so the label opens even though no URL appears on the row.
+
+Only `http` and `https` open. A `file` target or a handler scheme stays
+closed.
+
+A `ctrl`-held pointer underlines the URL it would open, so the cell it takes
+is visible before the click. A click that opens a link stays in dm: the
+program in the pane never sees the press.
+
 ## Synchronized input
 
 `S` runs `synchronize-panes` and toggles the flag on the active window. Every key

@@ -154,6 +154,9 @@ type tui struct {
 	// clipboard is the harness's clipboard, nil when the terminal owns it and
 	// a copy rides OSC 52 or an external tool.
 	clipboard func(string) bool
+	// openLink opens a URL in the operator's browser, nil when the system
+	// opener does. A harness that owns the browser supplies its own.
+	openLink func(string) error
 
 	mode     string // "" or "sessions" or "scroll" or "menu" or "rename" or "box" or "help" or "ask" or "form"
 	sessions []transport.SessionInfo
