@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"dm/internal/kdl"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -414,7 +416,7 @@ func (r *kdlRender) item(name string, item *yaml.Node, outer kdlComment) error {
 	}
 	foot := head.foot
 	head.foot = nil
-	r.write(head, 0, name+" "+kdlString(idValue.Value)+" {")
+	r.write(head, 0, name+" "+kdl.RenderValue(idValue.Value, "")+" {")
 	for i := 0; i+1 < len(item.Content); i += 2 {
 		k, v := item.Content[i], item.Content[i+1]
 		if k.Value == "id" {
@@ -462,7 +464,8 @@ func (r *kdlRender) field(kind string, key, value *yaml.Node) error {
 	return lineError(nodeLine(key), "%s has no field %q", kind, key.Value)
 }
 
-// scalar writes one quoted string field.
+// scalar writes one string field through the writer the editor also uses, so a
+// goal reads as prose in both.
 func (r *kdlRender) scalar(key, value *yaml.Node, name string, indent int) error {
 	if value.Kind != yaml.ScalarNode {
 		return lineError(nodeLine(value), "%q is a plain value", key.Value)
@@ -471,7 +474,7 @@ func (r *kdlRender) scalar(key, value *yaml.Node, name string, indent int) error
 	if err != nil {
 		return err
 	}
-	r.write(c, indent, name+" "+kdlString(value.Value))
+	r.write(c, indent, name+" "+kdl.RenderValue(value.Value, indentStr(indent)))
 	return nil
 }
 
@@ -511,7 +514,7 @@ func (r *kdlRender) values(key, value *yaml.Node, name string, indent int) error
 		if item.Kind != yaml.ScalarNode {
 			return lineError(nodeLine(item), "a %s value is a plain value", key.Value)
 		}
-		parts = append(parts, kdlString(item.Value))
+		parts = append(parts, kdl.RenderValue(item.Value, indentStr(indent)))
 	}
 	r.write(c, indent, name+" "+strings.Join(parts, " "))
 	return nil
@@ -539,7 +542,7 @@ func (r *kdlRender) deps(key, value *yaml.Node, indent int) error {
 			if err != nil {
 				return lineError(nodeLine(item), "%v", err)
 			}
-			r.write(c, indent, "deps "+kdlString(item.Value))
+			r.write(c, indent, "deps "+kdl.RenderValue(item.Value, indentStr(indent)))
 		case yaml.MappingNode:
 			inner, err := r.take(item)
 			if err != nil {
@@ -808,30 +811,6 @@ func kdlKey(name string) string {
 		return "fix-goal"
 	}
 	return name
-}
-
-// kdlString quotes a value for KDL. The reader takes these five escapes.
-func kdlString(s string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for _, r := range s {
-		switch r {
-		case '"':
-			b.WriteString(`\"`)
-		case '\\':
-			b.WriteString(`\\`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\t':
-			b.WriteString(`\t`)
-		case '\r':
-			b.WriteString(`\r`)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	b.WriteByte('"')
-	return b.String()
 }
 
 // commentLines turns the YAML spelling of a comment into the KDL one.

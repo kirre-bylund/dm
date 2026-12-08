@@ -48,7 +48,10 @@ minion "r1" {
 unit "api-timeout" {
     minion "w1"
     paths "apps/api/**"              // every file this unit may touch
-    goal "Make the read timeout injectable."
+    goal """
+        Make the read timeout injectable.
+        Keep the default at 30 seconds.
+        """
     accept "go test ./apps/api/..."  // exit 0 is the only proof
 }
 
@@ -78,6 +81,15 @@ plan declares these top-level nodes:
 A unit names `minion`, `paths`, `deps`, `goal`, `accept`, `verdict` and an
 optional `split { role "worker"; count 2 }`. The `paths` and `deps` nodes repeat,
 and every value appends. A scalar field appears once.
+
+A value with a newline, or longer than 100 bytes, is a multi-line string:
+`"""` after the field's name, the text four spaces deeper than the field, and
+the closing `"""` on a line of its own at the field's indent. Write a goal that
+way and it reads as prose in the plan, the review and the diff.
+
+The reader strips the whitespace the block's lines share, so do not indent the
+first line deeper than the rest. A value that holds `"""` stays quoted, with
+`\n` for each line break.
 
 A dep names a unit in this plan, or a unit in another plan:
 

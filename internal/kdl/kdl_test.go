@@ -2,6 +2,7 @@ package kdl
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -353,5 +354,135 @@ func TestScanCarriesOffsets(t *testing.T) {
 	}
 	if src[toks[2].Offset:toks[4].End] != "{\n    role \"worker\"" {
 		t.Fatalf("offsets do not slice the source: %q", src[toks[2].Offset:toks[4].End])
+	}
+}
+
+// A `"""` value is read raw and dedented by KDL's rule. The EOF token's line
+// proves the block's lines are counted, because every later error cites them.
+func TestScanMultilineDedent(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			"opening newline dropped and the common indent stripped",
+			`"""
+    one
+    two
+    """`,
+			"one\ntwo",
+		},
+		{
+			"blank lines keep their place and do not narrow the indent",
+			`"""
+    one
+
+    two
+    """`,
+			"one\n\ntwo",
+		},
+		{
+			"the common indent is the longest one every line shares",
+			`"""
+            one
+            two
+            """`,
+			"one\ntwo",
+		},
+		{
+			"a line with no indent sets the common indent to nothing",
+			`"""
+    one
+no indent
+    two
+    """`,
+			"    one\nno indent\n    two",
+		},
+		{
+			"quotes and backslashes are bytes, so they stay raw",
+			`"""
+    a "quoted" \n and C:\tmp
+    """`,
+			"a \"quoted\" \\n and C:\\tmp",
+		},
+		{
+			"an extra blank line before the closing delimiter is a trailing newline",
+			`"""
+    one
+
+    """`,
+			"one\n",
+		},
+		{
+			"a value that starts on the opening line keeps that line",
+			`"""one
+    two"""`,
+			"one\ntwo",
+		},
+		{
+			"a block written on one line is the text it holds",
+			`"""one line"""`,
+			"one line",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := scanTokens(t, tt.src)
+			want := []Token{
+				{Kind: String, Value: tt.want, Line: 1, Bol: true},
+				{Kind: EOF, Line: strings.Count(tt.src, "\n") + 1},
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("Scan(%q) = %v, want %v", tt.src, got, want)
+			}
+		})
+	}
+}
+
+// The token carries the whole block's bytes, so an editor can replace them, and
+// the node after it keeps its own line number.
+func TestScanMultilineCarriesSpanAndLines(t *testing.T) {
+	src := "goal \"\"\"\n    one\n    two\n    \"\"\"\n    accept \"x\"\n"
+	got := scanTokens(t, src)
+	want := []Token{
+		{Kind: Ident, Value: "goal", Line: 1, Bol: true},
+		{Kind: String, Value: "one\ntwo", Line: 1},
+		{Kind: Ident, Value: "accept", Line: 5, Bol: true},
+		{Kind: String, Value: "x", Line: 5},
+		{Kind: EOF, Line: 6},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Scan = %v, want %v", got, want)
+	}
+	toks, err := Scan(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if toks[1].Offset != 5 || src[toks[1].Offset:toks[1].End] != "\"\"\"\n    one\n    two\n    \"\"\"" {
+		t.Errorf("the block token does not slice its bytes: %q", src[toks[1].Offset:toks[1].End])
+	}
+}
+
+func TestScanMultilineUnterminated(t *testing.T) {
+	tests := []struct {
+		name    string
+		src     string
+		wantErr string
+	}{
+		{"no closing delimiter", `"""abc`, "line 1: unterminated multi-line string"},
+		{"start line reported", "\n\n\"\"\"\nabc", "line 3: unterminated multi-line string"},
+		{"five quotes want a sixth", `"""""`, "line 1: unterminated multi-line string"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			toks, err := Scan(tt.src)
+			if err == nil || err.Error() != tt.wantErr {
+				t.Errorf("Scan(%q) error = %v, want %q", tt.src, err, tt.wantErr)
+			}
+			if toks != nil {
+				t.Errorf("Scan(%q) on error should return nil tokens, got %v", tt.src, toks)
+			}
+		})
 	}
 }

@@ -64,6 +64,11 @@ above it in KDL. A comment beside a node stays on its line. YAML spells a
 comment with `#` and KDL with `//`, so the writer translates the marker and
 keeps the text (`internal/plan/convert.go#commentLines`).
 
+Every value goes through one writer (`internal/kdl/render.go#RenderValue`), the
+same writer an edit renders through. A prose goal, focus, pass, review-goal or
+fix-goal converts as a `"""` block, so the KDL reads as prose instead of a line
+of `\n` escapes.
+
 The writer refuses an anchor or an alias. It refuses a comment it cannot place,
 such as a comment on one item of a list that KDL writes on one line.
 

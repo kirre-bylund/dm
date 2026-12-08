@@ -115,3 +115,84 @@ func TestRenderQuotesWhatTheReaderNeeds(t *testing.T) {
 		}
 	}
 }
+
+// A prose value renders as a multi-line string at the node's indent plus four,
+// with the closing delimiter on its own line at the node's indent.
+func TestRenderValueBlockAtTheNodesIndent(t *testing.T) {
+	nodes := []Node{{Name: "unit", Values: []string{"u"}, Children: []Node{
+		{Name: "goal", Values: []string{"one\ntwo"}},
+	}}}
+	want := `unit "u" {
+    goal """
+        one
+        two
+    """
+}
+`
+	if got := Render(nodes); got != want {
+		t.Fatalf("Render:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// Every value the block form can hold reads back as itself: the reader's dedent
+// is the writer's inverse.
+func TestRenderValueProseRoundTrip(t *testing.T) {
+	values := []string{
+		"a paragraph\nwith a second line",
+		"a paragraph\nwith a trailing newline\n",
+		"\nleading newline",
+		"blank\n\nline",
+		"  indented first line\nflat line",
+		"tabs\tand \"quotes\"\nand \\backslashes\\",
+		strings.TrimSpace(strings.Repeat("word ", 30) + "end"),
+	}
+	for _, v := range values {
+		t.Run(v, func(t *testing.T) {
+			rendered := Render([]Node{{Name: "goal", Values: []string{v}}})
+			if !strings.Contains(rendered, `"""`) {
+				t.Fatalf("a prose value should be a block:\n%s", rendered)
+			}
+			back, err := Parse(rendered)
+			if err != nil {
+				t.Fatalf("the rendered text does not parse: %v\n%s", err, rendered)
+			}
+			if len(back) != 1 || !reflect.DeepEqual(back[0].Values, []string{v}) {
+				t.Fatalf("value did not round trip: got %q, want %q\nrendered:\n%s", back[0].Values, v, rendered)
+			}
+		})
+	}
+}
+
+// A value that holds the closing delimiter cannot be a block: the reader would
+// end the string at the first `"""` inside it. It stays quoted.
+func TestRenderQuotesAValueThatHoldsTheDelimiter(t *testing.T) {
+	value := `a """ inside`
+	rendered := Render([]Node{{Name: "goal", Values: []string{value}}})
+	if want := "goal \"a \\\"\\\"\\\" inside\"\n"; rendered != want {
+		t.Fatalf("Render = %q, want %q", rendered, want)
+	}
+	back, err := Parse(rendered)
+	if err != nil {
+		t.Fatalf("the rendered text does not parse: %v\n%s", err, rendered)
+	}
+	if !reflect.DeepEqual(back[0].Values, []string{value}) {
+		t.Fatalf("value did not round trip: got %q, want %q", back[0].Values, value)
+	}
+}
+
+// Prose whose lines share leading whitespace cannot be a block either: the
+// reader strips that indent. It stays quoted.
+func TestRenderQuotesProseThatSharesAnIndent(t *testing.T) {
+	value := "  one\n  two"
+	rendered := Render([]Node{{Name: "goal", Values: []string{value}}})
+	if want := "goal \"  one\\n  two\"\n"; rendered != want {
+		t.Fatalf("Render = %q, want %q", rendered, want)
+	}
+	back, err := Parse(rendered)
+	if err != nil {
+		t.Fatalf("the rendered text does not parse: %v\n%s", err, rendered)
+	}
+	if !reflect.DeepEqual(back[0].Values, []string{value}) {
+		t.Fatalf("value did not round trip: got %q, want %q", back[0].Values, value)
+	}
+}

@@ -318,7 +318,9 @@ paints the built-in theme.
 ## The KDL scanner
 
 `internal/kdl` is a scanner, not a parser: `kdl.Scan`
-(`internal/kdl/kdl.go#Scan`) turns text into identifiers, strings and braces.
+(`internal/kdl/kdl.go#Scan`) turns text into identifiers, strings and braces. A
+value between `"""` is one string, read raw and dedented
+(`internal/kdl/kdl.go#scanner.scanMultiline`).
 The keymap parser, the theme parser and the secret mapping reader in
 `internal/server/server_sync.go` all read it. The subset is frozen at a node
 name, an optional quoted string and a `{ }` block. Each reader rejects what it

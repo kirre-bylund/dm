@@ -18,6 +18,10 @@ const (
 	EOF
 )
 
+// blockText is the delimiter of a multi-line string. Three quotes open it and
+// the next three close it, and the text between them is raw.
+const blockText = `"""`
+
 // Token is one KDL token with the line it started on and its bytes in the
 // source. Offset is the first byte and End is one past the last byte, so a
 // reader can slice a node's own text out of src. Bol reports whether the token
@@ -76,6 +80,10 @@ func (s *scanner) run() error {
 		case c == '}':
 			s.emit(Token{Kind: RBrace, Value: "}", Line: s.line, Offset: s.i, End: s.i + 1})
 			s.i++
+		case c == '"' && s.at(1) == '"' && s.at(2) == '"':
+			if err := s.scanMultiline(); err != nil {
+				return err
+			}
 		case c == '"':
 			if err := s.scanString(); err != nil {
 				return err
@@ -176,6 +184,98 @@ func (s *scanner) writeEscape(b *strings.Builder) {
 	default:
 		b.WriteByte(s.src[s.i])
 	}
+}
+
+// scanMultiline reads one `"""` string and emits it. The text between the
+// delimiters is raw: no escape stands for anything, so a backslash and a quote
+// inside it are the bytes written. It counts every line it spans, so the rest
+// of the file keeps its own line numbers.
+func (s *scanner) scanMultiline() error {
+	start := s.line
+	offset := s.i
+	s.i += len(blockText)
+	begin := s.i
+	for s.i < len(s.src) {
+		if s.src[s.i] == '"' && s.at(1) == '"' && s.at(2) == '"' {
+			raw := s.src[begin:s.i]
+			s.i += len(blockText)
+			s.emit(Token{Kind: String, Value: dedent(raw), Line: start, Offset: offset, End: s.i})
+			return nil
+		}
+		if s.src[s.i] == '\n' {
+			s.line++
+		}
+		s.i++
+	}
+	return fmt.Errorf("line %d: unterminated multi-line string", start)
+}
+
+// dedent reads the text between two `"""` delimiters as the value it means. It
+// drops the newline the opening delimiter ends, strips the longest leading
+// whitespace the lines with content share, and drops the blank last line the
+// closing delimiter sits under. A first line that began on the delimiter's own
+// line is left as it is, and a last line with content stays: a block written on
+// one line has neither a dedent nor a dropped line.
+func dedent(raw string) string {
+	lines := strings.Split(raw, "\n")
+	// The opening delimiter ends its line; the value starts on the next one.
+	// A value that starts on the delimiter's line keeps that line unindented.
+	keepFirst := lines[0] != ""
+	if !keepFirst {
+		lines = lines[1:]
+	}
+	pad := commonIndent(lines, keepFirst)
+	for i := range lines {
+		if keepFirst && i == 0 {
+			continue
+		}
+		lines[i] = stripIndent(lines[i], pad)
+	}
+	if n := len(lines); n > 0 && strings.TrimSpace(lines[n-1]) == "" {
+		lines = lines[:n-1]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// commonIndent is the longest leading whitespace every line with content
+// shares. A blank line does not narrow it, because a blank line carries no
+// content to dedent.
+func commonIndent(lines []string, keepFirst bool) string {
+	pad, found := "", false
+	for i, line := range lines {
+		if keepFirst && i == 0 {
+			continue
+		}
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		lead := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		if !found {
+			pad, found = lead, true
+			continue
+		}
+		pad = sharedPrefix(pad, lead)
+	}
+	return pad
+}
+
+// sharedPrefix is the bytes two strings start with.
+func sharedPrefix(a, b string) string {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	return a[:n]
+}
+
+// stripIndent drops the common indent from one line. A line too shallow to
+// carry it is blank, so it keeps only the whitespace the common indent did not
+// claim.
+func stripIndent(line, pad string) string {
+	if strings.HasPrefix(line, pad) {
+		return line[len(pad):]
+	}
+	return strings.TrimLeft(line, " \t")
 }
 
 // scanIdent reads one bare word up to a delimiter and emits it.

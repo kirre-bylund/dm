@@ -174,6 +174,10 @@ node starts at an ident at the beginning of its line. The idents and strings on
 that line are its values, and a brace opens its children
 (`internal/kdl/parse.go#parser.node`).
 
+A value that opens with `"""` is a multi-line string: the scanner takes its
+bytes raw and applies KDL's dedent, so prose reads back as the line breaks it was
+written with (`internal/kdl/kdl.go#dedent`).
+
 The reader rejects a value on the line below its node and an ident that carries
 `=` or `;` (`internal/kdl/parse.go#checkIdent`). This KDL has no attributes and
 no separators, so a stray one is a mistake and never a value.
