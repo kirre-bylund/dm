@@ -13,48 +13,118 @@ unit. You never open a source file to make a unit pass.
 
 ## The plan file
 
-A plan is one file, `.dungeon/plan.yaml`, beside the work it describes. It stays
-in git, so the split and the proof review like any other diff.
+A plan is one KDL file, `.dungeon/plan.kdl`, beside the work it describes. It
+stays in git, so the split and the proof review like any other diff.
 
 ```sh
-dm plan init     # write a starter .dungeon/plan.yaml
+dm plan init     # write a starter .dungeon/plan.kdl
 dm plan check    # refuse a plan that cannot dispatch
 ```
 
 `dm plan init` also writes `.dungeon/.gitignore`, which keeps the run out of
-git.
+git. It writes KDL only, and it refuses a `--plan` path ending `.yaml` or `.yml`.
 
-A plan names its branch prefix, its base branch, its sidebar group and its
-concurrency. Then it names the agents and the units:
+The plan names its branch prefix, its base branch, its sidebar group and its
+concurrency. Then it names the agents and the units.
 
-```yaml
-encounter: auth-timeouts     # the branch prefix for every worktree
-repo: /abs/path/to/repo
-base: main
-project: auth                # the sidebar group; defaults to the folder name
-concurrency: 2
+```kdl
+version 1
 
-minions:
-  - {id: w1, role: worker, worktree: w1}    # writes, in its own worktree
-  - {id: r1, role: reviewer, of: w1}        # reads w1 and returns a verdict
+encounter "auth-timeouts"    // the branch prefix for every worktree
+repo "/abs/path/to/repo"
+base "main"
+project "auth"               // the sidebar group; defaults to the folder name
+concurrency 2
 
-units:
-  - id: api-timeout
-    minion: w1
-    paths: [apps/api/**]              # every file this unit may touch
-    goal: Make the read timeout injectable.
-    accept: go test ./apps/api/...    # exit 0 is the only proof
-  - id: review-api
-    minion: r1
-    deps: [api-timeout]
-    verdict: "Verdict: PASS"          # this report line proves the unit
+minion "w1" {
+    role "worker"
+    worktree "w1"
+}
+minion "r1" {
+    role "reviewer"
+    of "w1"
+}
+
+unit "api-timeout" {
+    minion "w1"
+    paths "apps/api/**"              // every file this unit may touch
+    goal "Make the read timeout injectable."
+    accept "go test ./apps/api/..."  // exit 0 is the only proof
+}
+
+unit "review-api" {
+    minion "r1"
+    deps "api-timeout"
+    verdict "Verdict: PASS"          // this report line proves the unit
+}
 ```
+
+The node name carries the list item, and a node's children are its fields. A
+plan declares these top-level nodes:
+
+| node | what it declares |
+| --- | --- |
+| `version` | the schema. `1` is the only version this dm reads. |
+| `encounter` | the name. It becomes the branch prefix. |
+| `repo` | the checkout the worktrees are cut from. |
+| `base` | the branch the worktrees start from. |
+| `project` | the sidebar group. It defaults to the folder name. |
+| `concurrency` | how many units run at once. |
+| `split` | the pane direction: `right`, `down`, `left` or `up`. |
+| `minion` | one agent: `role`, `worktree`, `of`, `pane`, `tools`. |
+| `unit` | one reviewable change. |
+| `loop` | one review and fix cycle: `reviewer`, `fixer`, `rounds`, `focus`, `pass` or `accept`, `paths`, `deps`, `review-goal`, `fix-goal`. |
+
+A unit names `minion`, `paths`, `deps`, `goal`, `accept`, `verdict` and an
+optional `split { role "worker"; count 2 }`. The `paths` and `deps` nodes repeat,
+and every value appends. A scalar field appears once.
+
+A dep names a unit in this plan, or a unit in another plan:
+
+```kdl
+unit "rates-screen" {
+    minion "w2"
+    paths "apps/web/**"
+    deps "recon"
+    deps {
+        plan "../../api-core/.dungeon/billing-api/plan.kdl"
+        unit "rates-endpoint"
+    }
+}
+```
+
+A relative plan path resolves against the directory of the plan that names it.
+A dep naming a `.yaml` plan finds the `.kdl` beside it. A directory or a path
+with no extension resolves to `plan.kdl` then `plan.yaml`.
 
 `paths` is also the commit guard. A unit whose changed files leave its paths is
 refused, and the note names the field to widen.
 
 A unit with no `accept` and no `verdict` settles `unproven`. Nothing that
 depends on it starts.
+
+`dm plan edit` changes a field in place and keeps the comments around it. It
+converts a YAML plan first, so it edits KDL only.
+
+## YAML plans
+
+A plan written before the move is YAML. The first command that reads it
+converts it to `plan.kdl` and removes the YAML. The read prints one line naming
+both files.
+
+The conversion carries each comment above its node and at the end of its line.
+It refuses three things: a plan that does not validate, an anchor or an alias,
+and a comment it cannot place. The plan stays YAML until you fix it.
+
+A converted plan changes the checkout. `plan.yaml` is gone and `plan.kdl` is a
+new file, so commit the move.
+
+The state hash moves with the bytes when `state.json` records the YAML file's
+hash. An in-flight run does not read the conversion as an edit. A hash that
+already differs names a real edit, and the conversion leaves it alone.
+
+A directory holding both `plan.kdl` and `plan.yaml` is refused, naming both.
+Delete one. The next read converts the other.
 
 ## The loop
 

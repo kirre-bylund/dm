@@ -178,9 +178,9 @@ The reader rejects a value on the line below its node and an ident that carries
 `=` or `;` (`internal/kdl/parse.go#checkIdent`). This KDL has no attributes and
 no separators, so a stray one is a mistake and never a value.
 
-`kdl.Parse` is the shared document reader. The plan file moves to KDL next, so
-that migration adds a schema and reuses this reader. The plan model is
-`internal/plan/plan.go#Plan` today, read as YAML.
+`kdl.Parse` is the shared document reader. The plan reads its KDL file through
+the same package ([The plan](15-plan.md)). The plan model is
+`internal/plan/plan.go#Plan`.
 
 ## The verbs
 

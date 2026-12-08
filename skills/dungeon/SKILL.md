@@ -1,6 +1,6 @@
 ---
 name: dungeon
-description: 'Default mode for any task that needs decomposition: if it cannot be fixed inline in one pass, it becomes an encounter. A tracked plan of units, one minion per unit, a graph you watch. Orchestrate and delegate with dm plan, the plan-and-dispatch tool; `dungeon <verb>` is the same command under the old name. The parent lane writes the plan, spawns minions, reads the graph and lands the result, and never does the work itself. Use when asked to plan, dispatch, monitor or land work with dm plan or dungeon, when a .dungeon/plan.yaml exists, or when a task should be split across parallel lanes with a mechanical definition of done.'
+description: 'Default mode for any task that needs decomposition: if it cannot be fixed inline in one pass, it becomes an encounter. A tracked plan of units, one minion per unit, a graph you watch. Orchestrate and delegate with dm plan, the plan-and-dispatch tool; `dungeon <verb>` is the same command under the old name. The parent lane writes the plan, spawns minions, reads the graph and lands the result, and never does the work itself. Use when asked to plan, dispatch, monitor or land work with dm plan or dungeon, when a .dungeon/plan.kdl exists, or when a task should be split across parallel lanes with a mechanical definition of done.'
 ---
 
 # dungeon: the parent orchestrates
@@ -70,53 +70,78 @@ What dm gives you:
 ## Write the plan
 
 ```bash
-dm plan init                # writes .dungeon/plan.yaml and .dungeon/.gitignore
+dm plan init                # writes .dungeon/plan.kdl and .dungeon/.gitignore
 ```
+
+The plan is KDL. A plan written as `plan.yaml` before the move converts on the
+first read by any dm plan command. The read prints one line naming both files,
+and the YAML is gone, so commit the move.
 
 One unit is one reviewable change: one concern, one minion, one acceptance
 command. Units form a DAG through `deps`.
 
-```yaml
-encounter: fix-auth-timeouts      # lowercase: it becomes a branch prefix
-repo: /abs/path/to/repo
-base: main
-project: auth                     # dm rail group. Defaults to the repo folder name
-concurrency: 3
+```kdl
+version 1
 
-minions:
-  - {id: scout, role: scout, tools: "read,bash,grep,find,ls"}  # facts. no writes
-  - {id: w1, role: worker, worktree: w1}            # writes. own worktree
-  - {id: r1, role: reviewer, of: w1}                # reads w1. gives a verdict
+encounter "fix-auth-timeouts"     // lowercase: it becomes a branch prefix
+repo "/abs/path/to/repo"
+base "main"
+project "auth"                    // dm rail group. Defaults to the repo folder name
+concurrency 3
 
-units:
-  - id: recon
-    minion: scout
-    goal: Where is the read timeout set? Cite file:line.
-  - id: api-timeout
-    minion: w1
-    paths: [apps/api/**]              # required on a worker unit
-    deps: [recon]
-    goal: Make the read timeout injectable.
-    accept: go test ./apps/api/...    # the only path to done
-  - id: review-api
-    minion: r1
-    deps: [api-timeout]
-    verdict: "Verdict: PASS"          # the exact report line that proves it
+minion "scout" {
+    role "scout"
+    tools "read,bash,grep,find,ls"    // facts. no writes
+}
+minion "w1" {
+    role "worker"
+    worktree "w1"                     // writes. own worktree
+}
+minion "r1" {
+    role "reviewer"
+    of "w1"                           // reads w1. gives a verdict
+}
+
+unit "recon" {
+    minion "scout"
+    goal "Where is the read timeout set? Cite file:line."
+}
+unit "api-timeout" {
+    minion "w1"
+    paths "apps/api/**"               // required on a worker unit
+    deps "recon"
+    goal "Make the read timeout injectable."
+    accept "go test ./apps/api/..."   // the only path to done
+}
+unit "review-api" {
+    minion "r1"
+    deps "api-timeout"
+    verdict "Verdict: PASS"           // the exact report line that proves it
+}
 ```
+
+The node name carries the list item, and a node's children are its fields. A
+scalar field appears once. The `paths` and `deps` nodes repeat, and every value
+appends.
 
 A dep names a unit in this plan, or a unit in another plan:
 
-```yaml
-  - id: rates-screen
-    minion: w2
-    paths: [apps/web/**]
-    deps:
-      - recon
-      - {plan: ../../api-core/.dungeon/billing-api/plan.yaml, unit: rates-endpoint}
+```kdl
+unit "rates-screen" {
+    minion "w2"
+    paths "apps/web/**"
+    deps "recon"
+    deps {
+        plan "../../api-core/.dungeon/billing-api/plan.kdl"
+        unit "rates-endpoint"
+    }
+}
 ```
 
 A relative plan path resolves against the directory of the plan that names it.
-Keep it relative: an absolute path breaks every other checkout.
+Keep it relative: an absolute path breaks every other checkout. A dep naming a
+`.yaml` plan finds the `.kdl` beside it, and a directory or extensionless path
+resolves to `plan.kdl` then `plan.yaml`.
 
 `dm plan check` refuses `E_DEP_PLAN` for a plan that is missing, `E_DEP_UNIT`
 for a unit that is not there, `E_DEP_SELF` for a dep on its own plan, and a
@@ -163,16 +188,17 @@ from base and does not contain the other writers' work, so the gate can never pa
 `dm plan land` merges the done units and re-runs their accepts against the
 merged result. It is the merge gate.
 
-Change a plan with `dm plan edit`, never with a heredoc over the yaml. It edits
-one field of one unit or one minion in place, keeps the comments and the blank
-lines, prints the diff, and refuses a change that adds a finding:
+Change a plan with `dm plan edit`, never with a heredoc over the file. It edits
+one field of one unit or one minion in place, keeps the comments around it,
+prints the diff, and refuses a change that adds a finding. A YAML plan converts
+first, so the edit always lands in KDL:
 
 ```bash
 dm plan edit unit <id> --paths-add 'apps/api/**'      # widen what it owns
 dm plan edit unit <id> --accept 'go test ./apps/api/...'
 dm plan edit unit <id> --deps-add <unit>              # repeatable, local
 dm plan edit unit <id> --deps-add <plan>#<unit>       # a dep in another plan
-dm plan edit unit <id> --goal '...'                   # long text folds itself
+dm plan edit unit <id> --goal '...'                   # any text, one line
 dm plan edit unit <id> --verdict ''                   # empty deletes the field
 dm plan edit minion <w1> --tools 'read,bash,edit,write'
 dm plan edit unit <id> --paths-add 'x/**' --dry-run    # diff, write nothing
@@ -214,10 +240,6 @@ Good units, in the order that matters:
   `A_NEVER_SETTLES` advisory: once the parent has read a recon's report, it
   closes the unit with `dm plan set unit <id> canceled --note ...`, so the
   encounter reads settled.
-- **An accept at the unit's own indent.** YAML folds a multi-line `goal: >`
-  into one string. An `accept:` indented inside that block is goal text, not
-  a field, and the unit settles `unproven` with nothing that proves it. Keep
-  `accept:` and `verdict:` at the unit's own level.
 - **A small unit.** A unit a lane can finish in one sitting gets a report worth
   reading.
 
@@ -241,7 +263,7 @@ a check in this tool.
 
 More than one encounter under `.dungeon`: `dm plan view` opens a picker, and
 every other command needs `--plan`, or `--all` on `up`, `next` and `land` to
-sweep every encounter. Extra encounters live at `.dungeon/<name>/plan.yaml` with
+sweep every encounter. Extra encounters live at `.dungeon/<name>/plan.kdl` with
 their own state, briefs and reports. A lane passes the full path; there is no
 picker outside the view.
 
@@ -251,17 +273,17 @@ A loop: one review and fix cycle, declared once and expanded into units. Use it
 when a fix needs more than one pass and the reviewer decides when the work is
 good enough.
 
-```yaml
-loops:
-  - id: auth
-    reviewer: r1
-    fixer: w1
-    rounds: 2
-    focus: timeout handling and error paths
-    pass: "Verdict: PASS"
-    paths: [apps/api/**]
-    review_goal: Review the auth timeout fix. Cite file:line.
-    fix_goal: Fix what the review found. Read its report.
+```kdl
+loop "auth" {
+    reviewer "r1"
+    fixer "w1"
+    rounds 2
+    focus "timeout handling and error paths"
+    pass "Verdict: PASS"
+    paths "apps/api/**"
+    review-goal "Review the auth timeout fix. Cite file:line."
+    fix-goal "Fix what the review found. Read its report."
+}
 ```
 
 N rounds expand to 2N+1 units: review-1, fix-1, ..., review-N, fix-N,
@@ -271,13 +293,13 @@ That example expands to `auth-review-1`, `auth-fix-1`, `auth-review-2`,
 `auth-fix-2` and `auth-review-3`. Each fix depends on its review. Each review
 after the first depends on the fix before it.
 
-A loop may declare `deps` for its first review, for example `deps: [recon]`.
+A loop may declare `deps` for its first review, for example `deps "recon"`.
 The ids must be declared units. The loop then reviews work that has landed
 instead of racing it. Without `deps` the first review has no deps. A loop that reviews a writer's work must declare `deps` on that writer's first unit. Without them, round 1 reviews base, finds nothing real, and you cancel it.
 
 `rounds` is 1 to 9. `focus`, `pass` and `paths` are required. `reviewer` must be
 a reviewer and `fixer` must be a writer. `paths` are the files the fixer owns.
-`review_goal` and `fix_goal` are optional. The default review goal is
+`review-goal` and `fix-goal` are optional. The default review goal is
 adversarial: hostile senior reviewer, edge cases, races, malicious inputs,
 leaks, silent failures, one concrete counter-example or repro per finding, and
 the pass line only when the findings list is empty. The default fix goal names
@@ -383,7 +405,7 @@ saved as its plan's pass ends, so a crash loses nothing.
 encounter. With one encounter no flag is needed.
 
 `--only` names the encounters a sweep means, once or comma separated, by the
-plan's `encounter:` field else the directory holding `plan.yaml`. A name that
+plan's `encounter` field else the directory holding the plan. A name that
 matches no encounter, or a plan that failed to load, is exit 2 with that plan's
 finding; no target after filtering is exit 2; `--only` without `--all` is exit
 2. Every encounter is still loaded, so a broken plan out of scope cannot fail a
@@ -600,7 +622,7 @@ The lane owns the fix. Your moves, in order:
 ## Files worth knowing
 
 ```
-.dungeon/plan.yaml     the plan. belongs in git
+.dungeon/plan.kdl      the plan. belongs in git
 .dungeon/state.json    the run. ignored
 .dungeon/briefs/       what each lane was told
 .dungeon/reports/      what each lane said
@@ -733,8 +755,8 @@ touching anything. A plan with a live lane is refused: run `dm plan down` first.
 A task that reads like "fix the auth timeouts across the API and the web app":
 
 1. `recon` on a scout: where are the timeouts set? One lane, no writes.
-2. `api-timeout` on a worker, `deps: [recon]`, `paths: [apps/api/**]`.
-3. `web-timeout` on a second worker, `deps: [recon]`, `paths: [apps/web/**]`.
+2. `api-timeout` on a worker, `deps "recon"`, `paths "apps/api/**"`.
+3. `web-timeout` on a second worker, `deps "recon"`, `paths "apps/web/**"`.
 4. `review-api` and `review-web` on two reviewers, each paired with its worker.
 5. `dm plan land` after both verdicts: it merges the workers' branches and re-runs the repo gate.
 

@@ -129,6 +129,7 @@ nav:
       - Shipping: docs/internals/12-release.md
       - Harnesses: docs/internals/13-harnesses.md
       - Dev registry: docs/internals/14-dev.md
+      - The plan: docs/internals/15-plan.md
       - Package graph: docs/internals/generated/package-graph.md
   - Releases:
       - v0.10.0: docs/releases/v0.10.0.md
