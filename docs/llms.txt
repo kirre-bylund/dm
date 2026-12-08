@@ -86,11 +86,11 @@ A command is the first word after `dm`. With no command, `dm` attaches to a sess
 | `dm secret hydrate` | `<name> --to P` | fetch a secret and write it to a file at 0600 | `dm secret hydrate <name> --to P` |
 | `dm secret type` | `<name> --to PANE` | fetch a secret and type it into a pane | `dm secret type gh-cli --to w1p1` |
 | `dm secret sync` | `[--from M] [--trust]` | apply a .dm-secrets.kdl mapping: register its secrets, ingest its files, redact everywhere | `dm secret sync` |
-| `dm plan init` | `[--dir path] [--encounter name] [--base branch] [--force]` | write a starter .dungeon/plan.yaml and a .dungeon/.gitignore that keeps the run out of git | `dm plan init [--dir path] [--encounter name] [--base branch] [--force]` |
+| `dm plan init` | `[--dir path] [--encounter name] [--base branch] [--force]` | write a starter .dungeon/plan.kdl and a .dungeon/.gitignore that keeps the run out of git | `dm plan init [--dir path] [--encounter name] [--base branch] [--force]` |
 | `dm plan check` | `[--json] [--plan path] [path]` | validate a plan: exit 0 clean, 1 findings, 2 unreadable | `dm plan check [--json] [--plan path] [path]` |
 | `dm plan status` | `[--json] [--plan path] [--state path]` | who is working, who is not, and which pane they are in | `dm plan status [--json] [--plan path] [--state path]` |
 | `dm plan set` | `unit\|minion <id> <status> [--note text]` | record a change to a unit or a minion | `dm plan set unit\|minion <id> <status> [--note text]` |
-| `dm plan edit` | `unit\|minion <id> [--goal text] [--accept cmd] [--paths-add glob]...` | change the plan without hand-editing yaml, printing the diff | `dm plan edit unit\|minion <id> [--goal text] [--accept cmd] [--paths-add glob]...` |
+| `dm plan edit` | `unit\|minion <id> [--goal text] [--accept cmd] [--paths-add glob]...` | change the plan without hand-editing the file, printing the diff | `dm plan edit unit\|minion <id> [--goal text] [--accept cmd] [--paths-add glob]...` |
 | `dm plan view` | `[--once] [--interval 2s] [--plan path] [--state path]` | the live table: j/k move, g/G ends, d detail, space actions | `dm plan view [--once] [--interval 2s] [--plan path] [--state path]` |
 | `dm plan export` | `[-o path] [--plan path] [--state path] [--open]` | write one self contained HTML page for a finished encounter | `dm plan export [-o path] [--plan path] [--state path] [--open]` |
 | `dm plan fleet` | `[--once] [--json] [--interval 2s] [--all]` | every encounter in one pane; --all gathers every plan in the session | `dm plan fleet [--once] [--json] [--interval 2s] [--all]` |

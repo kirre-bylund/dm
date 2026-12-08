@@ -8,47 +8,67 @@ import (
 	"testing"
 )
 
-// planWithRoom is written the way an operator writes one: comments, blank lines
-// between units, folded goals, a flow list and a flow minion. Every edit test
-// asserts the whole file, so a reformatted plan fails the test.
-const planWithRoom = `# Two writers, one door.
-encounter: mount-the-door
-repo: ~/src/api
-base: main
+// editPlanKDL is written the way an operator writes one: comments above and
+// beside a node, blank lines between objects, and fields in the order a plan is
+// read. Every edit test asserts the whole file, so a reformatted plan fails the
+// test.
+const editPlanKDL = `version 1
 
-minions:
-  # A writer owns a worktree.
-  - {id: w1, role: worker, worktree: w1}
-  - {id: r1, role: reviewer, of: w1}
+// Two writers, one door.
+encounter "mount-the-door" // beside the encounter
+repo "~/src/api"
+base "main"
 
-units:
-  - id: admin-config
-    minion: w1
-    paths: [admin/**]
-    goal: >
-      Hold the admin-side login configuration.
+// A writer owns a worktree.
+minion "w1" {
+    role "worker"
+    worktree "w1"
+}
 
-  - id: mount-login-surface
-    minion: w1
-    deps: [admin-config]
-    paths:
-      - api/**
-    goal: >
-      Mount the login surface.
-    accept: go test ./api/...
+minion "r1" {
+    role "reviewer"
+    of "w1"
+}
 
-  - id: contract-confirm-403
-    minion: w1
-    deps: [mount-login-surface]
-    paths: [api/publisherauthhttp/**]
-    goal: >
-      A disabled login answers 403, and never says whether the account exists.
-    accept: go test ./api/publisherauthhttp/...
+unit "admin-config" {
+    minion "w1"
+    paths "admin/**"
+    // what it changes
+    goal "Hold the admin-side login configuration." // beside the goal
+}
+
+unit "mount-login-surface" {
+    minion "w1"
+    deps "admin-config"
+    // the files it owns
+    paths "api/**" // beside the paths
+    // what it changes
+    goal "Mount the login surface."
+    accept "go test ./api/..."
+}
+
+unit "contract-confirm-403" {
+    minion "w1"
+    deps "mount-login-surface"
+    paths "api/publisherauthhttp/**"
+    goal "A disabled login answers 403, and never says whether the account exists."
+    accept "go test ./api/publisherauthhttp/..."
+}
 `
+
+// editFixture writes a KDL plan under a fresh directory and returns its path.
+func editFixture(t *testing.T, src string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "plan.kdl")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
 
 func runEdit(t *testing.T, src string, args ...string) (file string, code int, stdout, stderr string) {
 	t.Helper()
-	path := writePlan(t, src)
+	path := editFixture(t, src)
 	code, stdout, stderr = runCLI(append([]string{"edit", "--plan", path}, args...)...)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -57,19 +77,19 @@ func runEdit(t *testing.T, src string, args ...string) (file string, code int, s
 	return string(data), code, stdout, stderr
 }
 
-func TestEditAddsAPathToAFlowList(t *testing.T) {
-	after, code, stdout, stderr := runEdit(t, planWithRoom, "unit", "contract-confirm-403", "--paths-add", "services/auth/**")
+func TestEditAddsAPathToList(t *testing.T) {
+	after, code, stdout, stderr := runEdit(t, editPlanKDL, "unit", "contract-confirm-403", "--paths-add", "services/auth/**")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	want := strings.Replace(planWithRoom,
-		"    paths: [api/publisherauthhttp/**]",
-		"    paths: [api/publisherauthhttp/**, services/auth/**]", 1)
+	want := strings.Replace(editPlanKDL,
+		`    paths "api/publisherauthhttp/**"`,
+		`    paths "api/publisherauthhttp/**" "services/auth/**"`, 1)
 	if after != want {
 		t.Fatalf("plan changed beyond the edit:\n%s",
 			unifiedDiff("plan", planLines([]byte(want)), planLines([]byte(after)), 3))
 	}
-	if !strings.Contains(stdout, "+    paths: [api/publisherauthhttp/**, services/auth/**]") {
+	if !strings.Contains(stdout, `+    paths "api/publisherauthhttp/**" "services/auth/**"`) {
 		t.Fatalf("the diff should show the new path: %s", stdout)
 	}
 	if !strings.Contains(stdout, "ok: mount-the-door, 2 minions, 3 units") {
@@ -77,74 +97,68 @@ func TestEditAddsAPathToAFlowList(t *testing.T) {
 	}
 }
 
-func TestEditAddsAPathToABlockList(t *testing.T) {
-	after, code, _, stderr := runEdit(t, planWithRoom, "unit", "mount-login-surface", "--paths-add", "config/**")
+func TestEditAddsAPathBesideAComment(t *testing.T) {
+	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "mount-login-surface", "--paths-add", "config/**")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	want := strings.Replace(planWithRoom, "      - api/**\n", "      - api/**\n      - config/**\n", 1)
+	want := strings.Replace(editPlanKDL,
+		`    paths "api/**" // beside the paths`,
+		`    paths "api/**" "config/**" // beside the paths`, 1)
 	if after != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", after, want)
 	}
 }
 
 func TestEditInsertsAFieldTheUnitLacks(t *testing.T) {
-	after, code, _, stderr := runEdit(t, planWithRoom, "unit", "admin-config", "--accept", "go test ./admin/...")
+	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "admin-config", "--accept", "go test ./admin/...")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	want := strings.Replace(planWithRoom,
-		"      Hold the admin-side login configuration.\n\n  - id: mount-login-surface",
-		"      Hold the admin-side login configuration.\n    accept: go test ./admin/...\n\n  - id: mount-login-surface", 1)
+	want := strings.Replace(editPlanKDL,
+		"    goal \"Hold the admin-side login configuration.\" // beside the goal\n}",
+		"    goal \"Hold the admin-side login configuration.\" // beside the goal\n    accept \"go test ./admin/...\"\n}", 1)
 	if after != want {
-		t.Fatalf("the new field should go last, before the blank line:\n%s", after)
+		t.Fatalf("the new field should go last, before the closing brace:\n%s", after)
 	}
 }
 
-func TestEditRefusesAVerdictOnAWorker(t *testing.T) {
-	after, code, stdout, stderr := runEdit(t, planWithRoom, "unit", "admin-config", "--verdict", "Verdict: PASS")
-	if code != 1 {
-		t.Fatalf("exit %d, want 1 (a refused edit)", code)
-	}
-	if !strings.Contains(stderr, "E_VERDICT_ROLE") || !strings.Contains(stderr, "unchanged") {
-		t.Fatalf("the refusal should name the finding: %q", stderr)
-	}
-	if after != planWithRoom || stdout != "" {
-		t.Fatal("a refused edit writes nothing and prints no diff")
-	}
-}
-
-func TestEditReplacesAScalar(t *testing.T) {
-	after, code, _, stderr := runEdit(t, planWithRoom, "unit", "mount-login-surface",
+// A scalar edit replaces the field's bytes only, so the comment above it and
+// the comment beside it both survive.
+func TestEditKeepsCommentsAroundAReplacedScalar(t *testing.T) {
+	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "mount-login-surface",
 		"--goal", "Mount the login surface and gate it on the configuration.")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	want := strings.Replace(planWithRoom,
-		"    goal: >\n      Mount the login surface.\n",
-		"    goal: Mount the login surface and gate it on the configuration.\n", 1)
+	want := strings.Replace(editPlanKDL,
+		"    // what it changes\n    goal \"Mount the login surface.\"\n",
+		"    // what it changes\n    goal \"Mount the login surface and gate it on the configuration.\"\n", 1)
 	if after != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", after, want)
 	}
+	for _, keep := range []string{
+		"// Two writers, one door.\n",
+		`encounter "mount-the-door" // beside the encounter`,
+		`    paths "api/**" // beside the paths`,
+		`    goal "Hold the admin-side login configuration." // beside the goal`,
+	} {
+		if !strings.Contains(after, keep) {
+			t.Fatalf("%q was lost:\n%s", keep, after)
+		}
+	}
 }
 
-func TestEditLongGoalFoldsAndRoundTrips(t *testing.T) {
+// A long goal is one KDL string, so it stays on one line and reads back whole.
+func TestEditLongGoalStaysOneLine(t *testing.T) {
 	long := strings.TrimSpace(strings.Repeat("word ", 30) + "end")
-	after, code, _, stderr := runEdit(t, planWithRoom, "unit", "mount-login-surface", "--goal", long)
+	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "mount-login-surface", "--goal", long)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if !strings.Contains(after, "    goal: >-\n") {
-		t.Fatalf("a long goal should be folded:\n%s", after)
-	}
-	for _, line := range strings.Split(after, "\n") {
-		if len(line) > 100 {
-			t.Fatalf("a folded goal keeps lines short, got %d: %q", len(line), line)
-		}
-	}
-	p, findings := plan.Decode([]byte(after))
-	if len(findings) > 0 {
-		t.Fatalf("decode: %v", findings)
+	p, findings, err := plan.DecodeKDL([]byte(after))
+	if err != nil || len(findings) > 0 {
+		t.Fatalf("the edited plan does not read: %v %v", err, findings)
 	}
 	unit, ok := plan.FindUnit(p, "mount-login-surface")
 	if !ok {
@@ -153,69 +167,123 @@ func TestEditLongGoalFoldsAndRoundTrips(t *testing.T) {
 	if unit.Goal != long {
 		t.Fatalf("goal round trip: got %q, want %q", unit.Goal, long)
 	}
+	if !strings.Contains(after, "\n    goal \""+long+"\"\n") {
+		t.Fatalf("the goal should be one line:\n%s", after)
+	}
+}
+
+// A value with a quote or a backslash is quoted and escaped, and reads back as
+// the same string.
+func TestEditQuotesAValueThatNeedsIt(t *testing.T) {
+	goal := `Say "hello" and pass C:\tmp`
+	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "mount-login-surface", "--goal", goal)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	p, findings, err := plan.DecodeKDL([]byte(after))
+	if err != nil || len(findings) > 0 {
+		t.Fatalf("the edited plan does not read: %v %v", err, findings)
+	}
+	unit, _ := plan.FindUnit(p, "mount-login-surface")
+	if unit.Goal != goal {
+		t.Fatalf("goal round trip: got %q, want %q", unit.Goal, goal)
+	}
 }
 
 func TestEditClearsAScalar(t *testing.T) {
-	after, code, _, stderr := runEdit(t, planWithRoom, "unit", "contract-confirm-403", "--goal", "")
+	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "contract-confirm-403", "--goal", "")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	if strings.Contains(after, "A disabled login answers 403") {
 		t.Fatalf("the goal survived:\n%s", after)
 	}
-	if !strings.Contains(after, "    paths: [api/publisherauthhttp/**]\n    accept: go test ./api/publisherauthhttp/...\n") {
+	want := strings.Replace(editPlanKDL,
+		"    goal \"A disabled login answers 403, and never says whether the account exists.\"\n", "", 1)
+	if after != want {
 		t.Fatalf("the field after the removed one moved:\n%s", after)
 	}
 }
 
-func TestEditFlowMinionStaysOnOneLine(t *testing.T) {
-	after, code, _, stderr := runEdit(t, planWithRoom, "minion", "r1", "--tools", "read,bash,grep")
+func TestEditInsertsAFieldOnAMinion(t *testing.T) {
+	after, code, _, stderr := runEdit(t, editPlanKDL, "minion", "r1", "--tools", "read,bash,grep")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	want := strings.Replace(planWithRoom,
-		"  - {id: r1, role: reviewer, of: w1}\n",
-		"  - {id: r1, role: reviewer, of: w1, tools: 'read,bash,grep'}\n", 1)
+	want := strings.Replace(editPlanKDL,
+		"minion \"r1\" {\n    role \"reviewer\"\n    of \"w1\"\n}",
+		"minion \"r1\" {\n    role \"reviewer\"\n    of \"w1\"\n    tools \"read,bash,grep\"\n}", 1)
 	if after != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", after, want)
 	}
 }
 
+func TestEditRefusesAVerdictOnAWorker(t *testing.T) {
+	after, code, stdout, stderr := runEdit(t, editPlanKDL, "unit", "admin-config", "--verdict", "Verdict: PASS")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1 (a refused edit)", code)
+	}
+	if !strings.Contains(stderr, "E_VERDICT_ROLE") || !strings.Contains(stderr, "unchanged") {
+		t.Fatalf("the refusal should name the finding: %q", stderr)
+	}
+	if after != editPlanKDL || stdout != "" {
+		t.Fatal("a refused edit writes nothing and prints no diff")
+	}
+}
+
 func TestEditRefusesAnEditThatAddsAFinding(t *testing.T) {
-	after, code, _, stderr := runEdit(t, planWithRoom, "unit", "mount-login-surface", "--deps-add", "ghost")
+	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "mount-login-surface", "--deps-add", "ghost")
 	if code != 1 {
 		t.Fatalf("exit %d, want 1 (a refused edit)", code)
 	}
 	if !strings.Contains(stderr, "E_MISSING_DEP") {
 		t.Fatalf("the refusal should name the finding: %q", stderr)
 	}
-	if after != planWithRoom {
+	if after != editPlanKDL {
 		t.Fatalf("a refused edit must not touch the plan:\n%s", after)
 	}
 }
 
 func TestEditNamesAnUnknownUnit(t *testing.T) {
-	after, code, _, stderr := runEdit(t, planWithRoom, "unit", "ghost", "--paths-add", "x/**")
+	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "ghost", "--paths-add", "x/**")
 	if code != 2 {
 		t.Fatalf("exit %d, want 2", code)
 	}
 	if !strings.Contains(stderr, "unit ghost is not in the plan") {
 		t.Fatalf("stderr %q", stderr)
 	}
-	if after != planWithRoom {
+	if after != editPlanKDL {
+		t.Fatal("the plan changed")
+	}
+}
+
+// Two nodes with the one id leave the editor no single span to change, so it
+// refuses rather than editing the first.
+func TestEditRefusesAnObjectFoundTwice(t *testing.T) {
+	src := strings.Replace(editPlanKDL,
+		`unit "contract-confirm-403"`,
+		"unit \"mount-login-surface\"", 1)
+	after, code, _, stderr := runEdit(t, src, "unit", "mount-login-surface", "--paths-add", "x/**")
+	if code != 2 {
+		t.Fatalf("exit %d, want 2", code)
+	}
+	if !strings.Contains(stderr, "mount-login-surface is in the plan twice") {
+		t.Fatalf("stderr %q", stderr)
+	}
+	if after != src {
 		t.Fatal("the plan changed")
 	}
 }
 
 func TestEditRefusesToRemoveAnEntryTheUnitLacks(t *testing.T) {
-	after, code, _, stderr := runEdit(t, planWithRoom, "unit", "mount-login-surface", "--paths-rm", "db/**")
+	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "mount-login-surface", "--paths-rm", "db/**")
 	if code != 2 {
 		t.Fatalf("exit %d, want 2", code)
 	}
 	if !strings.Contains(stderr, `paths does not list "db/**"`) {
 		t.Fatalf("stderr %q", stderr)
 	}
-	if after != planWithRoom {
+	if after != editPlanKDL {
 		t.Fatal("the plan changed")
 	}
 }
@@ -225,7 +293,7 @@ func TestEditRefusesAFlagForTheOtherKind(t *testing.T) {
 		{"unit", "mount-login-surface", "--role", "worker"},
 		{"minion", "w1", "--paths-add", "api/**"},
 	} {
-		_, code, _, stderr := runEdit(t, planWithRoom, c...)
+		_, code, _, stderr := runEdit(t, editPlanKDL, c...)
 		if code != 2 || !strings.Contains(stderr, "not a ") {
 			t.Fatalf("%v: exit %d, stderr %q", c, code, stderr)
 		}
@@ -233,31 +301,31 @@ func TestEditRefusesAFlagForTheOtherKind(t *testing.T) {
 }
 
 func TestEditNamesNoField(t *testing.T) {
-	_, code, _, stderr := runEdit(t, planWithRoom, "unit", "mount-login-surface")
+	_, code, _, stderr := runEdit(t, editPlanKDL, "unit", "mount-login-surface")
 	if code != 2 || !strings.Contains(stderr, "names no field to change") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
 }
 
 func TestEditDryRunWritesNothing(t *testing.T) {
-	after, code, stdout, stderr := runEdit(t, planWithRoom, "unit", "mount-login-surface", "--paths-add", "db/**", "--dry-run")
+	after, code, stdout, stderr := runEdit(t, editPlanKDL, "unit", "mount-login-surface", "--paths-add", "db/**", "--dry-run")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if after != planWithRoom {
+	if after != editPlanKDL {
 		t.Fatalf("--dry-run wrote the plan:\n%s", after)
 	}
-	if !strings.Contains(stdout, "+      - db/**") || !strings.Contains(stdout, "dry run: nothing written") {
+	if !strings.Contains(stdout, `+    paths "api/**" "db/**"`) || !strings.Contains(stdout, "dry run: nothing written") {
 		t.Fatalf("stdout %q", stdout)
 	}
 }
 
 func TestEditIsIdempotent(t *testing.T) {
-	after, code, stdout, stderr := runEdit(t, planWithRoom, "unit", "mount-login-surface", "--paths-add", "api/**")
+	after, code, stdout, stderr := runEdit(t, editPlanKDL, "unit", "mount-login-surface", "--paths-add", "api/**")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if after != planWithRoom {
+	if after != editPlanKDL {
 		t.Fatalf("an add that changes nothing must write nothing:\n%s", after)
 	}
 	if !strings.Contains(stdout, "nothing to change") {
@@ -266,15 +334,15 @@ func TestEditIsIdempotent(t *testing.T) {
 }
 
 func TestEditKeepsCommentsAndBlankLines(t *testing.T) {
-	after, code, _, stderr := runEdit(t, planWithRoom, "unit", "contract-confirm-403", "--paths-add", "db/**")
+	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "contract-confirm-403", "--paths-add", "db/**")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	for _, keep := range []string{
-		"# Two writers, one door.\n",
-		"  # A writer owns a worktree.\n",
-		"\n  - id: mount-login-surface\n",
-		"\nunits:\n",
+		"// Two writers, one door.\n",
+		"// A writer owns a worktree.\n",
+		"\n\nunit \"mount-login-surface\" {\n",
+		"    // the files it owns\n",
 	} {
 		if !strings.Contains(after, keep) {
 			t.Fatalf("%q was lost:\n%s", keep, after)
@@ -283,7 +351,7 @@ func TestEditKeepsCommentsAndBlankLines(t *testing.T) {
 }
 
 func TestEditWarnsWhenThePlanWasDispatched(t *testing.T) {
-	path := writePlan(t, planWithRoom)
+	path := editFixture(t, editPlanKDL)
 	state := plan.State{
 		Encounter: "mount-the-door",
 		PlanHash:  strings.Repeat("ab", 32),
@@ -302,26 +370,78 @@ func TestEditWarnsWhenThePlanWasDispatched(t *testing.T) {
 	}
 }
 
-func TestEditFindsTheOnlyEncounter(t *testing.T) {
+// A YAML plan is converted before the edit, so the operator edits one file and
+// the plan moves to KDL.
+func TestEditConvertsAYAMLPlanFirst(t *testing.T) {
 	dir := t.TempDir()
-	planPath := filepath.Join(dir, ".dungeon", "mount-the-door", "plan.yaml")
-	if err := os.MkdirAll(filepath.Dir(planPath), 0o755); err != nil {
+	yamlPath := filepath.Join(dir, ".dungeon", "mount-the-door", "plan.yaml")
+	if err := os.MkdirAll(filepath.Dir(yamlPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(planPath, []byte(planWithRoom), 0o644); err != nil {
+	src := `encounter: mount-the-door
+repo: ~/src/api
+base: main
+minions:
+  - {id: w1, role: worker, worktree: w1}
+units:
+  - id: mount-login-surface
+    minion: w1
+    paths: [api/**]
+    goal: Mount the login surface.
+`
+	if err := os.WriteFile(yamlPath, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
+
 	code, _, stderr := runCLI("edit", "unit", "mount-login-surface", "--paths-add", "db/**")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	data, err := os.ReadFile(planPath)
+	kdlPath := filepath.Join(dir, ".dungeon", "mount-the-door", "plan.kdl")
+	data, err := os.ReadFile(kdlPath)
 	if err != nil {
+		t.Fatalf("the YAML should have converted to KDL: %v", err)
+	}
+	if _, err := os.Stat(yamlPath); !os.IsNotExist(err) {
+		t.Fatalf("the YAML should be gone: %v", err)
+	}
+	if !strings.Contains(string(data), `paths "api/**" "db/**"`) {
+		t.Fatalf("the edit did not land in the KDL:\n%s", data)
+	}
+	p, findings, err := plan.DecodeKDL(data)
+	if err != nil || len(findings) > 0 {
+		t.Fatalf("the edited KDL does not read: %v %v", err, findings)
+	}
+	unit, _ := plan.FindUnit(p, "mount-login-surface")
+	if len(unit.Paths) != 2 || unit.Paths[1] != "db/**" {
+		t.Fatalf("paths %q", unit.Paths)
+	}
+}
+
+// A YAML plan the model refuses cannot convert, so the editor names the reason
+// instead of reading YAML as KDL.
+func TestEditNamesAYAMLPlanThatDoesNotConvert(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan.yaml")
+	src := `encounter: broken
+repo: ~/src/api
+base: main
+minions:
+  - {id: w1, role: worker, worktree: w1}
+units:
+  - id: u
+    minion: ghost
+    goal: Nothing owns this.
+`
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "- db/**") {
-		t.Fatal("the discovered encounter was not edited")
+	code, _, stderr := runCLI("edit", "--plan", path, "unit", "u", "--goal", "x")
+	if code != 2 {
+		t.Fatalf("exit %d, want 2", code)
+	}
+	if !strings.Contains(stderr, "must convert to KDL") || !strings.Contains(stderr, "ghost") {
+		t.Fatalf("stderr %q", stderr)
 	}
 }
 
@@ -347,33 +467,39 @@ func TestUnifiedDiffGroupsHunks(t *testing.T) {
 	}
 }
 
-// depEditPlan takes deps in both list forms. The plan it names is written beside
+// depEditPlan takes deps in both KDL forms. The plan it names is written beside
 // it, so a cross-plan dep resolves.
-const depEditPlan = `encounter: cross
-repo: ~/src/api
-base: main
+const depEditPlan = `version 1
 
-minions:
-  - {id: w1, role: worker, worktree: w1}
+encounter "cross"
+repo "~/src/api"
+base "main"
 
-units:
-  - id: block-unit
-    minion: w1
-    deps:
-      - local-one
-    paths: [a/**]
-    goal: Block deps.
+minion "w1" {
+    role "worker"
+    worktree "w1"
+}
 
-  - id: flow-unit
-    minion: w1
-    deps: [local-one]
-    paths: [b/**]
-    goal: Flow deps.
+unit "block-unit" {
+    minion "w1"
+    // the deps it waits on
+    deps "local-one"
+    paths "a/**"
+    goal "Block deps."
+}
 
-  - id: local-one
-    minion: w1
-    paths: [c/**]
-    goal: Local.
+unit "flow-unit" {
+    minion "w1"
+    deps "local-one"
+    paths "b/**"
+    goal "Flow deps."
+}
+
+unit "local-one" {
+    minion "w1"
+    paths "c/**"
+    goal "Local."
+}
 `
 
 const depEditOtherPlan = `encounter: other
@@ -389,8 +515,7 @@ units:
 `
 
 // depPlanFile writes the dep plan and the plan it names into one directory, so
-// a cross-plan dep has a file to resolve. A second edit reads what the first
-// wrote.
+// a cross-plan dep has a file to resolve.
 func depPlanFile(t *testing.T, src string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -401,7 +526,7 @@ func depPlanFile(t *testing.T, src string) string {
 	if err := os.WriteFile(other, []byte(depEditOtherPlan), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "plan.yaml")
+	path := filepath.Join(dir, "plan.kdl")
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -422,80 +547,59 @@ func readPlan(t *testing.T, path string) string {
 	return string(data)
 }
 
-// withDep is depEditPlan with one unit's deps line replaced, so a test states the
-// file it starts from.
+// withDep is depEditPlan with one unit's deps block replaced, so a test states
+// the file it starts from.
 func withDep(old, next string) string {
 	return strings.Replace(depEditPlan, old, next, 1)
 }
 
 const crossDepFlag = "other/plan.yaml#rates"
 
-func TestEditAddsACrossPlanDepToABlockList(t *testing.T) {
+// crossDepBlock is the two nodes a cross-plan dep writes: the local dep keeps
+// its line and the cross dep is its own block.
+const crossDepBlock = `    deps "local-one"
+    deps {
+        plan "other/plan.yaml"
+        unit "rates"
+    }`
+
+func TestEditAddsACrossPlanDep(t *testing.T) {
 	path := depPlanFile(t, depEditPlan)
 	code, stdout, stderr := editDepFile(t, path, "unit", "block-unit", "--deps-add", crossDepFlag)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	want := withDep("    deps:\n      - local-one\n",
-		"    deps:\n      - local-one\n      - {plan: other/plan.yaml, unit: rates}\n")
+	want := withDep(`    deps "local-one"`, crossDepBlock)
 	if got := readPlan(t, path); got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
-	if !strings.Contains(stdout, "+      - {plan: other/plan.yaml, unit: rates}") {
+	if !strings.Contains(stdout, "+    deps {") || !strings.Contains(stdout, `+        unit "rates"`) {
 		t.Fatalf("the diff should show the new dep: %s", stdout)
 	}
-}
-
-func TestEditAddsACrossPlanDepToAFlowList(t *testing.T) {
-	path := depPlanFile(t, depEditPlan)
-	code, _, stderr := editDepFile(t, path, "unit", "flow-unit", "--deps-add", crossDepFlag)
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
-	}
-	want := withDep("    deps: [local-one]",
-		"    deps: [local-one, {plan: other/plan.yaml, unit: rates}]")
-	if got := readPlan(t, path); got != want {
-		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	// The comment above the deps block stays above it.
+	if !strings.Contains(readPlan(t, path), "    // the deps it waits on\n    deps \"local-one\"") {
+		t.Fatalf("the comment above deps was lost:\n%s", readPlan(t, path))
 	}
 }
 
 func TestEditRemovesACrossPlanDep(t *testing.T) {
-	for _, c := range []struct {
-		name, unit, src string
-	}{
-		{
-			name: "block",
-			unit: "block-unit",
-			src: withDep("    deps:\n      - local-one\n",
-				"    deps:\n      - local-one\n      - {plan: other/plan.yaml, unit: rates}\n"),
-		},
-		{
-			name: "flow",
-			unit: "flow-unit",
-			src: withDep("    deps: [local-one]",
-				"    deps: [local-one, {plan: other/plan.yaml, unit: rates}]"),
-		},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			path := depPlanFile(t, c.src)
-			code, _, stderr := editDepFile(t, path, "unit", c.unit, "--deps-rm", crossDepFlag)
-			if code != 0 {
-				t.Fatalf("exit %d: %s", code, stderr)
-			}
-			if got := readPlan(t, path); got != depEditPlan {
-				t.Fatalf("removing the dep should restore the plan:\n%s", got)
-			}
-		})
+	src := withDep(`    deps "local-one"`, crossDepBlock)
+	path := depPlanFile(t, src)
+	code, _, stderr := editDepFile(t, path, "unit", "block-unit", "--deps-rm", crossDepFlag)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if got := readPlan(t, path); got != depEditPlan {
+		t.Fatalf("removing the dep should restore the plan:\n%s", got)
 	}
 }
 
-// An add that changes nothing writes nothing: the flag value and the mapping
+// An add that changes nothing writes nothing: the flag value and the block
 // entry must compare equal.
 func TestEditAddIsIdempotentForADep(t *testing.T) {
-	src := withDep("    deps: [local-one]",
-		"    deps: [local-one, {plan: other/plan.yaml, unit: rates}]")
+	src := withDep(`    deps "local-one"`, crossDepBlock)
 	path := depPlanFile(t, src)
-	code, stdout, stderr := editDepFile(t, path, "unit", "flow-unit", "--deps-add", crossDepFlag)
+	code, stdout, stderr := editDepFile(t, path, "unit", "block-unit", "--deps-add", crossDepFlag)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
@@ -507,17 +611,45 @@ func TestEditAddIsIdempotentForADep(t *testing.T) {
 	}
 }
 
-// A flow list that holds a mapping entry survives a set.
+// A dep list that holds a block entry survives a set.
 func TestEditSetsADepListThatHoldsAMapping(t *testing.T) {
-	src := withDep("    deps: [local-one]",
-		"    deps: [local-one, {plan: other/plan.yaml, unit: rates}]")
+	src := withDep(`    deps "local-one"`, crossDepBlock+`
+    deps "extra"`)
 	path := depPlanFile(t, src)
-	code, _, stderr := editDepFile(t, path, "unit", "flow-unit", "--deps-set", "local-one")
+	code, _, stderr := editDepFile(t, path, "unit", "block-unit", "--deps-set", "local-one")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	if got := readPlan(t, path); got != depEditPlan {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, depEditPlan)
+	}
+}
+
+// A comment inside the deps block sits inside the span, so rewriting the block
+// loses it. That is the one comment a list edit cannot keep, and the operator
+// keeps it by putting it above the block.
+func TestEditLosesACommentInsideARewrittenBlock(t *testing.T) {
+	src := strings.Replace(depEditPlan, `    deps "local-one"
+    paths "a/**"`, `    deps {
+        // the rates table comes from here
+        plan "other/plan.yaml"
+        unit "rates"
+    }
+    paths "a/**"`, 1)
+	path := depPlanFile(t, src)
+	code, _, stderr := editDepFile(t, path, "unit", "block-unit", "--deps-set", "local-one")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	got := readPlan(t, path)
+	if strings.Contains(got, "the rates table comes from here") {
+		t.Fatalf("a comment inside the rewritten block must be documented as lost:\n%s", got)
+	}
+	if !strings.Contains(got, "    // the deps it waits on\n    deps \"local-one\"") {
+		t.Fatalf("the comment above the block must survive:\n%s", got)
+	}
+	if _, findings, err := plan.DecodeKDL([]byte(got)); err != nil || len(findings) > 0 {
+		t.Fatalf("the edited plan does not read: %v %v", err, findings)
 	}
 }
 
@@ -553,7 +685,7 @@ func TestEditRefusesACrossPlanDepOnAMissingUnit(t *testing.T) {
 	path := depPlanFile(t, depEditPlan)
 	code, _, stderr := editDepFile(t, path, "unit", "block-unit", "--deps-add", "other/plan.yaml#nope")
 	if code != 1 {
-		t.Fatalf("exit %d, want 1 (a refused edit)", code)
+		t.Fatalf("exit %d, want 1", code)
 	}
 	if !strings.Contains(stderr, "E_DEP_UNIT") {
 		t.Fatalf("the refusal should name the finding: %q", stderr)
@@ -573,5 +705,63 @@ func TestEditRefusesADepWithAnEmptySide(t *testing.T) {
 		if got := readPlan(t, path); got != depEditPlan {
 			t.Fatalf("%q: the plan changed", v)
 		}
+	}
+}
+
+// --verdict ” removes the node: the empty value is the delete a scalar flag
+// carries.
+func TestEditRemovesAVerdictNode(t *testing.T) {
+	src := `version 1
+
+encounter "enc"
+repo "~/src/api"
+base "main"
+
+minion "w1" {
+    role "worker"
+    worktree "w1"
+}
+
+minion "r1" {
+    role "reviewer"
+    of "w1"
+}
+
+unit "u" {
+    minion "w1"
+    paths "a/**"
+    goal "Do it."
+}
+
+unit "review" {
+    minion "r1"
+    deps "u"
+    // the line the review must print
+    verdict "Verdict: PASS" // beside the verdict
+}
+`
+	after, code, _, stderr := runEdit(t, src, "unit", "review", "--verdict", "")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	// The node's line goes with its beside comment. The comment above it is
+	// outside the span, so it stays, as it did in the YAML editor.
+	want := strings.Replace(src,
+		"    verdict \"Verdict: PASS\" // beside the verdict\n", "", 1)
+	if after != want {
+		t.Fatalf("the verdict line should be gone, its head comment kept:\n%s", after)
+	}
+}
+
+func TestEditSetsAPathList(t *testing.T) {
+	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "contract-confirm-403", "--paths-set", "api/**")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	want := strings.Replace(editPlanKDL,
+		`    paths "api/publisherauthhttp/**"`,
+		`    paths "api/**"`, 1)
+	if after != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", after, want)
 	}
 }

@@ -7,11 +7,18 @@ import (
 
 // Node is one KDL node: the name it starts with, the values on its line, the
 // children its block holds, and the line its name sits on.
+//
+// Start and End are the node's bytes in the source: Start is the first byte of
+// the name, End is one past the last byte of the node's own code, after the
+// closing brace or the last value. A trailing comment is outside the span, so
+// an edit that replaces the span keeps it.
 type Node struct {
 	Name     string
 	Values   []string
 	Children []Node
 	Line     int
+	Start    int
+	End      int
 }
 
 // Parse reads src into the nodes of one document. It is the reader above Scan:
@@ -73,7 +80,7 @@ func (p *parser) node() (Node, error) {
 		return Node{}, err
 	}
 	p.i++
-	n := Node{Name: name.Value, Line: name.Line}
+	n := Node{Name: name.Value, Line: name.Line, Start: name.Offset, End: name.End}
 	for {
 		t := p.toks[p.i]
 		if t.Bol || t.Kind == LBrace || t.Kind == RBrace || t.Kind == EOF {
@@ -83,6 +90,7 @@ func (p *parser) node() (Node, error) {
 			return Node{}, err
 		}
 		n.Values = append(n.Values, t.Value)
+		n.End = t.End
 		p.i++
 	}
 	open := p.toks[p.i]
@@ -95,6 +103,7 @@ func (p *parser) node() (Node, error) {
 		return Node{}, err
 	}
 	n.Children = children
+	n.End = p.toks[p.i-1].End
 	return n, nil
 }
 

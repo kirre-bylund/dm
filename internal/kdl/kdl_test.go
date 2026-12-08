@@ -11,6 +11,11 @@ func scanTokens(t *testing.T, src string) []Token {
 	if err != nil {
 		t.Fatalf("Scan(%q) unexpected error: %v", src, err)
 	}
+	// A table of tokens states the scan's shape. The byte offsets have their
+	// own test, so they are cleared here.
+	for i := range toks {
+		toks[i].Offset, toks[i].End = 0, 0
+	}
 	return toks
 }
 
@@ -311,5 +316,42 @@ func TestScanBolMarksLineStarts(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Scan bol = %v, want %v", got, want)
+	}
+}
+
+// TestScanCarriesOffsets proves each token knows its own bytes, because a span
+// edit slices the source it parsed.
+func TestScanCarriesOffsets(t *testing.T) {
+	src := "minion \"w1\" {\n    role \"worker\" /* note */\n}\n"
+	toks, err := Scan(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct {
+		kind        Kind
+		offset, end int
+	}{
+		{Ident, 0, 6},
+		{String, 7, 11},
+		{LBrace, 12, 13},
+		{Ident, 18, 22},
+		{String, 23, 31},
+		{RBrace, 43, 44},
+		{EOF, 45, 45},
+	}
+	if len(toks) != len(want) {
+		t.Fatalf("Scan read %d tokens, want %d: %v", len(toks), len(want), toks)
+	}
+	for i, w := range want {
+		got := toks[i]
+		if got.Kind != w.kind || got.Offset != w.offset || got.End != w.end {
+			t.Fatalf("token %d = {%v %d..%d}, want {%v %d..%d}", i, got.Kind, got.Offset, got.End, w.kind, w.offset, w.end)
+		}
+		if src[got.Offset:got.End] == "" && got.Kind != EOF {
+			t.Fatalf("token %d has an empty span", i)
+		}
+	}
+	if src[toks[2].Offset:toks[4].End] != "{\n    role \"worker\"" {
+		t.Fatalf("offsets do not slice the source: %q", src[toks[2].Offset:toks[4].End])
 	}
 }

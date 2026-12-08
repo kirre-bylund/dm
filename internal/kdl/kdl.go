@@ -18,14 +18,18 @@ const (
 	EOF
 )
 
-// Token is one KDL token with the line it started on. Bol reports whether
-// the token is the first one on its line, so a reader can tell a node name
-// from a bare value on the line above it.
+// Token is one KDL token with the line it started on and its bytes in the
+// source. Offset is the first byte and End is one past the last byte, so a
+// reader can slice a node's own text out of src. Bol reports whether the token
+// is the first one on its line, so a reader can tell a node name from a bare
+// value on the line above it.
 type Token struct {
-	Kind  Kind
-	Value string
-	Line  int
-	Bol   bool
+	Kind   Kind
+	Value  string
+	Line   int
+	Bol    bool
+	Offset int
+	End    int
 }
 
 // Scan splits src into tokens. It accepts comments and blank lines. It is
@@ -35,7 +39,7 @@ func Scan(src string) ([]Token, error) {
 	if err := s.run(); err != nil {
 		return nil, err
 	}
-	s.toks = append(s.toks, Token{Kind: EOF, Line: s.line})
+	s.toks = append(s.toks, Token{Kind: EOF, Line: s.line, Offset: len(s.src), End: len(s.src)})
 	return s.toks, nil
 }
 
@@ -67,10 +71,10 @@ func (s *scanner) run() error {
 				return err
 			}
 		case c == '{':
-			s.emit(Token{Kind: LBrace, Value: "{", Line: s.line})
+			s.emit(Token{Kind: LBrace, Value: "{", Line: s.line, Offset: s.i, End: s.i + 1})
 			s.i++
 		case c == '}':
-			s.emit(Token{Kind: RBrace, Value: "}", Line: s.line})
+			s.emit(Token{Kind: RBrace, Value: "}", Line: s.line, Offset: s.i, End: s.i + 1})
 			s.i++
 		case c == '"':
 			if err := s.scanString(); err != nil {
@@ -127,6 +131,7 @@ func (s *scanner) skipBlockComment() error {
 // scanString reads one quoted string, honouring its escapes, and emits it.
 func (s *scanner) scanString() error {
 	start := s.line
+	offset := s.i
 	s.i++
 	var b strings.Builder
 	for s.i < len(s.src) {
@@ -139,7 +144,7 @@ func (s *scanner) scanString() error {
 		}
 		if ch == '"' {
 			s.i++
-			s.emit(Token{Kind: String, Value: b.String(), Line: start})
+			s.emit(Token{Kind: String, Value: b.String(), Line: start, Offset: offset, End: s.i})
 			return nil
 		}
 		if ch == '\n' {
@@ -190,6 +195,6 @@ func (s *scanner) scanIdent() error {
 	if s.i == start {
 		return fmt.Errorf("line %d: unexpected character %q", s.line, s.src[s.i])
 	}
-	s.emit(Token{Kind: Ident, Value: s.src[start:s.i], Line: line})
+	s.emit(Token{Kind: Ident, Value: s.src[start:s.i], Line: line, Offset: start, End: s.i})
 	return nil
 }

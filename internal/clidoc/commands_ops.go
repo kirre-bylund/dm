@@ -81,7 +81,7 @@ var opsCommands = []cliCommand{
 	{
 		name:    "plan init",
 		args:    "[--dir path] [--encounter name] [--base branch] [--force]",
-		summary: "write a starter .dungeon/plan.yaml and a .dungeon/.gitignore that keeps the run out of git",
+		summary: "write a starter .dungeon/plan.kdl and a .dungeon/.gitignore that keeps the run out of git",
 		group:   groupPlan,
 	},
 	{
@@ -105,7 +105,7 @@ var opsCommands = []cliCommand{
 	{
 		name:    "plan edit",
 		args:    "unit|minion <id> [--goal text] [--accept cmd] [--paths-add glob]...",
-		summary: "change the plan without hand-editing yaml, printing the diff",
+		summary: "change the plan without hand-editing the file, printing the diff",
 		group:   groupPlan,
 	},
 	{

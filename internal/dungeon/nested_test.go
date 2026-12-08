@@ -62,8 +62,10 @@ func TestNestedGuardRefusesALaneEnvironment(t *testing.T) {
 	if !strings.Contains(stderr, "DM_ENCOUNTER=enc") || !strings.Contains(stderr, "report blocked") {
 		t.Fatalf("the refusal must name the marker and the way out:\n%s", stderr)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".dungeon", "plan.yaml")); err == nil {
-		t.Fatal("a refused init must write no plan")
+	for _, name := range []string{"plan.kdl", "plan.yaml", "plan.yml"} {
+		if _, err := os.Stat(filepath.Join(dir, ".dungeon", name)); err == nil {
+			t.Fatalf("a refused init must write no plan, found %s", name)
+		}
 	}
 }
 
@@ -102,8 +104,10 @@ func TestNestedGuardRefusesARecordedLaneWorktree(t *testing.T) {
 	if !strings.Contains(stderr, "enc/w1") || !strings.Contains(stderr, "state.json") {
 		t.Fatalf("the refusal must name the lane and its state:\n%s", stderr)
 	}
-	if _, err := os.Stat(filepath.Join(lane, ".dungeon", "plan.yaml")); err == nil {
-		t.Fatal("a refused init must write no plan")
+	for _, name := range []string{"plan.kdl", "plan.yaml", "plan.yml"} {
+		if _, err := os.Stat(filepath.Join(lane, ".dungeon", name)); err == nil {
+			t.Fatalf("a refused init must write no plan, found %s", name)
+		}
 	}
 }
 
