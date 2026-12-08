@@ -135,11 +135,12 @@ func TestRenderValueBlockAtTheNodesIndent(t *testing.T) {
 }
 
 // Every value the block form can hold reads back as itself: the reader's dedent
-// is the writer's inverse.
+// is the writer's inverse. A trailing newline is the one exception, and
+// TestRenderValueBlockDropsOneTrailingNewline pins that.
 func TestRenderValueProseRoundTrip(t *testing.T) {
 	values := []string{
 		"a paragraph\nwith a second line",
-		"a paragraph\nwith a trailing newline\n",
+		"a paragraph\nwith a trailing space ",
 		"\nleading newline",
 		"blank\n\nline",
 		"  indented first line\nflat line",
@@ -194,5 +195,35 @@ func TestRenderQuotesProseThatSharesAnIndent(t *testing.T) {
 	}
 	if !reflect.DeepEqual(back[0].Values, []string{value}) {
 		t.Fatalf("value did not round trip: got %q, want %q", back[0].Values, value)
+	}
+}
+
+// The block carries no blank line before its closer. The writer drops the one
+// trailing newline a YAML block scalar keeps, so the value and the value with
+// one newline on its end render to the same bytes, and both read back without
+// the newline.
+func TestRenderValueBlockDropsOneTrailingNewline(t *testing.T) {
+	want := `unit "u" {
+    goal """
+        one
+        two
+    """
+}
+`
+	for _, value := range []string{"one\ntwo", "one\ntwo\n"} {
+		nodes := []Node{{Name: "unit", Values: []string{"u"}, Children: []Node{
+			{Name: "goal", Values: []string{value}},
+		}}}
+		got := Render(nodes)
+		if got != want {
+			t.Fatalf("Render(%q):\n%s\nwant:\n%s", value, got, want)
+		}
+		back, err := Parse(got)
+		if err != nil {
+			t.Fatalf("the rendered text does not parse: %v\n%s", err, got)
+		}
+		if got := back[0].Children[0].Values[0]; got != "one\ntwo" {
+			t.Fatalf("value read back %q, want %q", got, "one\ntwo")
+		}
 	}
 }

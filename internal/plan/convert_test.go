@@ -389,8 +389,10 @@ func TestDiscoveryRefusesBothFormats(t *testing.T) {
 	}
 }
 
-// A goal written as prose becomes a multi-line string, and reads back as the
-// same prose. The writer's block is the reader's block.
+// A goal written as prose becomes a multi-line string with no blank line before
+// its closer, and reads back as the same prose. A YAML block scalar keeps one
+// trailing newline the KDL block cannot write, so the goal reads back without
+// it and the conversion still accepts the plan.
 func TestConvertWritesAProseGoalAsABlock(t *testing.T) {
 	src := `encounter: enc
 repo: /repo
@@ -417,7 +419,6 @@ units:
 	want := `    goal """
         Hold the door open.
         Say why it stays open.
-
     """
 `
 	if !strings.Contains(string(data), want) {
@@ -427,7 +428,86 @@ units:
 	if err != nil || len(findings) > 0 {
 		t.Fatalf("the KDL does not read: %v %v", err, findings)
 	}
-	if got := p.Units[0].Goal; got != "Hold the door open.\nSay why it stays open.\n" {
+	if got := p.Units[0].Goal; got != "Hold the door open.\nSay why it stays open." {
 		t.Fatalf("goal round trip: got %q", got)
+	}
+}
+
+// A long plan header holds paragraphs, blank `#` separator lines and a Spec
+// line, and YAML gives the first paragraph to the document rather than to the
+// first field. Every line converts, in the order it was written, blank lines
+// included.
+func TestConvertCarriesAPlanHeader(t *testing.T) {
+	src := `# the encounter: one gate, two units
+
+# Why: the gate refuses what nothing proved.
+#
+# - land-strict: a done unit with no accept is unproved.
+#
+# Report: .dungeon/plan-gate-design/reports/design-questions.md
+# Spec: ~/.agents/store/plans/specs/dm/plan-gate/README.md
+encounter: enc
+repo: /repo
+base: main
+minions:
+  - {id: w1, role: worker, worktree: w1}
+units:
+  - id: A
+    minion: w1
+    paths: [src/**]
+    goal: Do the thing.
+    accept: true
+`
+	kdlPath, err := Convert(writeConvertFixture(t, src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(kdlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `// the encounter: one gate, two units
+version 1
+// Why: the gate refuses what nothing proved.
+//
+// - land-strict: a done unit with no accept is unproved.
+//
+// Report: .dungeon/plan-gate-design/reports/design-questions.md
+// Spec: ~/.agents/store/plans/specs/dm/plan-gate/README.md
+encounter "enc"
+`
+	if !strings.HasPrefix(string(data), want) {
+		t.Fatalf("the header did not survive in order:\n%s\nwant prefix:\n%s", data, want)
+	}
+	yamlModel, yamlFindings := Decode([]byte(src))
+	if len(yamlFindings) > 0 {
+		t.Fatalf("fixture does not decode: %v", yamlFindings)
+	}
+	kdlModel, findings, err := DecodeFile(kdlPath)
+	if err != nil || len(findings) > 0 {
+		t.Fatalf("KDL does not read: %v %v", err, findings)
+	}
+	if !equalPlans(yamlModel, kdlModel) {
+		t.Fatalf("models differ\nYAML: %+v\n KDL: %+v", yamlModel, kdlModel)
+	}
+}
+
+// A comment after the last field, separated by a blank line, belongs to the
+// document too. It converts after the plan, where it was written.
+func TestConvertCarriesATrailingComment(t *testing.T) {
+	src := convertPlanSource + `
+# a note after the plan
+`
+	kdlPath, err := Convert(writeConvertFixture(t, src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(kdlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if !strings.HasSuffix(got, "\n// a note after the plan\n") {
+		t.Fatalf("the trailing comment must close the plan:\n%s", got)
 	}
 }

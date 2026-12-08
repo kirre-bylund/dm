@@ -285,35 +285,93 @@ func movePlan(path, target string, yamlData, kdl []byte) error {
 	return nil
 }
 
-// normalizePlan makes zero-length lists nil, so a YAML empty list and the KDL
-// that writes nothing compare equal.
+// normalizePlan makes the two formats compare equal where they spell one model
+// two ways: a zero-length list is nil, and a value loses the one trailing
+// newline a YAML block scalar keeps. A KDL multi-line string has no blank line
+// before its closer, so that newline cannot be written and the reader never
+// reads it; the conversion trims it on both sides rather than refusing prose.
 func normalizePlan(p Plan) Plan {
+	p.Encounter = trimOneNewline(p.Encounter)
+	p.Repo = trimOneNewline(p.Repo)
+	p.Base = trimOneNewline(p.Base)
+	p.Project = trimOneNewline(p.Project)
+	p.Split = trimOneNewline(p.Split)
 	if len(p.Minions) == 0 {
 		p.Minions = nil
+	}
+	for i := range p.Minions {
+		m := &p.Minions[i]
+		m.ID = trimOneNewline(m.ID)
+		m.Role = trimOneNewline(m.Role)
+		m.Worktree = trimOneNewline(m.Worktree)
+		m.Of = trimOneNewline(m.Of)
+		m.Pane = trimOneNewline(m.Pane)
+		m.Tools = trimOneNewline(m.Tools)
 	}
 	if len(p.Units) == 0 {
 		p.Units = nil
 	}
+	for i := range p.Units {
+		u := &p.Units[i]
+		u.ID = trimOneNewline(u.ID)
+		u.Minion = trimOneNewline(u.Minion)
+		u.Goal = trimOneNewline(u.Goal)
+		u.Accept = trimOneNewline(u.Accept)
+		u.Verdict = trimOneNewline(u.Verdict)
+		u.Paths = trimEachNewline(u.Paths)
+		if len(u.Paths) == 0 {
+			u.Paths = nil
+		}
+		for j := range u.Deps {
+			u.Deps[j].Plan = trimOneNewline(u.Deps[j].Plan)
+			u.Deps[j].Unit = trimOneNewline(u.Deps[j].Unit)
+		}
+		if len(u.Deps) == 0 {
+			u.Deps = nil
+		}
+		if u.Split != nil {
+			u.Split.Role = trimOneNewline(u.Split.Role)
+		}
+	}
 	if len(p.Loops) == 0 {
 		p.Loops = nil
 	}
-	for i := range p.Units {
-		if len(p.Units[i].Paths) == 0 {
-			p.Units[i].Paths = nil
-		}
-		if len(p.Units[i].Deps) == 0 {
-			p.Units[i].Deps = nil
-		}
-	}
 	for i := range p.Loops {
-		if len(p.Loops[i].Paths) == 0 {
-			p.Loops[i].Paths = nil
+		l := &p.Loops[i]
+		l.ID = trimOneNewline(l.ID)
+		l.Reviewer = trimOneNewline(l.Reviewer)
+		l.Fixer = trimOneNewline(l.Fixer)
+		l.Focus = trimOneNewline(l.Focus)
+		l.Pass = trimOneNewline(l.Pass)
+		l.Accept = trimOneNewline(l.Accept)
+		l.ReviewGoal = trimOneNewline(l.ReviewGoal)
+		l.FixGoal = trimOneNewline(l.FixGoal)
+		l.Paths = trimEachNewline(l.Paths)
+		if len(l.Paths) == 0 {
+			l.Paths = nil
 		}
-		if len(p.Loops[i].Deps) == 0 {
-			p.Loops[i].Deps = nil
+		l.Deps = trimEachNewline(l.Deps)
+		if len(l.Deps) == 0 {
+			l.Deps = nil
 		}
 	}
 	return p
+}
+
+// trimOneNewline drops the one trailing newline a YAML block scalar keeps and
+// the multi-line writer does not write.
+func trimOneNewline(s string) string { return strings.TrimSuffix(s, "\n") }
+
+// trimEachNewline is trimOneNewline over every value of a list.
+func trimEachNewline(values []string) []string {
+	if values == nil {
+		return nil
+	}
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = trimOneNewline(v)
+	}
+	return out
 }
 
 // The writer. It renders the YAML tree one node at a time, so each comment
@@ -342,7 +400,18 @@ func renderKDLPlan(doc *yaml.Node) ([]byte, error) {
 		return nil, errors.New("the plan is not a mapping")
 	}
 	r := &kdlRender{used: map[*yaml.Node]bool{}}
-	r.write(kdlComment{}, 0, "version "+strconv.Itoa(PlanVersion))
+	// The first paragraph of a plan header sits above the file's first blank
+	// line, and YAML gives that group to the document node rather than to the
+	// first field. It has no KDL node of its own, so it rides on the version
+	// line, which is the plan's first line, and the group after the last node
+	// goes after the plan.
+	top, err := r.take(doc)
+	if err != nil {
+		return nil, err
+	}
+	head := top
+	head.foot = nil
+	r.write(head, 0, "version "+strconv.Itoa(PlanVersion))
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		if err := r.top(root.Content[i], root.Content[i+1]); err != nil {
 			return nil, err
@@ -351,6 +420,7 @@ func renderKDLPlan(doc *yaml.Node) ([]byte, error) {
 	if err := r.checkUnplaced(doc); err != nil {
 		return nil, err
 	}
+	r.writeFoot(top.foot, 0)
 	return []byte(r.b.String()), nil
 }
 
@@ -632,16 +702,8 @@ func (r *kdlRender) take(nodes ...*yaml.Node) (kdlComment, error) {
 			continue
 		}
 		r.used[n] = true
-		for _, h := range commentLines(n.HeadComment) {
-			if !containsLine(c.head, h) {
-				c.head = append(c.head, h)
-			}
-		}
-		for _, f := range commentLines(n.FootComment) {
-			if !containsLine(c.foot, f) {
-				c.foot = append(c.foot, f)
-			}
-		}
+		c.head = append(c.head, commentLines(n.HeadComment)...)
+		c.foot = append(c.foot, commentLines(n.FootComment)...)
 		if n.LineComment == "" {
 			continue
 		}
@@ -755,17 +817,9 @@ func walkYAML(n *yaml.Node, visit func(*yaml.Node) bool) {
 // refuses two line comments on one line.
 func mergeComments(outer, inner kdlComment) (kdlComment, error) {
 	c := kdlComment{head: append([]string(nil), outer.head...)}
-	for _, h := range inner.head {
-		if !containsLine(c.head, h) {
-			c.head = append(c.head, h)
-		}
-	}
+	c.head = append(c.head, inner.head...)
 	c.foot = append(c.foot, outer.foot...)
-	for _, f := range inner.foot {
-		if !containsLine(c.foot, f) {
-			c.foot = append(c.foot, f)
-		}
-	}
+	c.foot = append(c.foot, inner.foot...)
 	switch {
 	case outer.line == "":
 		c.line = inner.line
@@ -833,15 +887,6 @@ func kdlCommentText(c string) string {
 		return "//" + strings.TrimPrefix(c, "#")
 	}
 	return "// " + c
-}
-
-func containsLine(lines []string, want string) bool {
-	for _, l := range lines {
-		if l == want {
-			return true
-		}
-	}
-	return false
 }
 
 func indentStr(n int) string { return strings.Repeat("    ", n) }

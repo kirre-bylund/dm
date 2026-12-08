@@ -7,9 +7,10 @@ import "strings"
 const maxQuoted = 100
 
 // Render writes nodes as KDL: four spaces per level, and every value through
-// RenderValue, so a rendered node reads back to the bytes it came from and
-// matches the plans the converter writes. It is the writer an editor pairs with
-// Parse: the node it renders replaces the span that node came from.
+// RenderValue, so a rendered node reads back to what it came from and matches
+// the plans the converter writes. A multi-line value loses one trailing
+// newline, which the block form cannot write. It is the writer an editor pairs
+// with Parse: the node it renders replaces the span that node came from.
 //
 // Render carries no comments. A node's comments sit outside its span, so a
 // caller that replaces a span keeps the comments around it.
@@ -48,11 +49,16 @@ func writeNode(b *strings.Builder, n Node, indent int) {
 // delimiter sits on a line of its own at pad. Any other value is quoted with
 // the reader's escapes.
 //
+// One trailing newline is dropped before the block is written. The block has no
+// blank line before its closer, and the reader drops the last blank line, so
+// that newline could only be written as an empty line under the text.
+//
 // The block form cannot hold every value, and the quoted form holds all of
 // them. A value that itself holds `"""` is quoted. So is a value whose lines
 // share leading whitespace: the reader strips that indent, so the block would
 // read back shorter than what was written.
 func RenderValue(value, pad string) string {
+	value = strings.TrimSuffix(value, "\n")
 	if !blockValue(value) {
 		return quoteValue(value)
 	}
