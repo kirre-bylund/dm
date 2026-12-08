@@ -149,8 +149,9 @@ func TestEditKeepsCommentsAroundAReplacedScalar(t *testing.T) {
 	}
 }
 
-// A long goal is one KDL string, so it stays on one line and reads back whole.
-func TestEditLongGoalStaysOneLine(t *testing.T) {
+// A long goal is a KDL multi-line string, so it reviews as prose and reads back
+// whole. The replaced span covers the block.
+func TestEditWritesALongGoalAsABlock(t *testing.T) {
 	long := strings.TrimSpace(strings.Repeat("word ", 30) + "end")
 	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "mount-login-surface", "--goal", long)
 	if code != 0 {
@@ -167,8 +168,37 @@ func TestEditLongGoalStaysOneLine(t *testing.T) {
 	if unit.Goal != long {
 		t.Fatalf("goal round trip: got %q, want %q", unit.Goal, long)
 	}
-	if !strings.Contains(after, "\n    goal \""+long+"\"\n") {
-		t.Fatalf("the goal should be one line:\n%s", after)
+	want := "    // what it changes\n    goal \"\"\"\n        " + long + "\n    \"\"\"\n    accept"
+	if !strings.Contains(after, want) {
+		t.Fatalf("the goal should be a block at the field's indent:\n%s", after)
+	}
+}
+
+// An edit that sets a paragraph goal writes the whole span as one block, and the
+// field reads back as the paragraph.
+func TestEditSetsAParagraphGoal(t *testing.T) {
+	goal := "Mount the login surface.\nGate it on the configuration.\nRead it back whole."
+	after, code, _, stderr := runEdit(t, editPlanKDL, "unit", "mount-login-surface", "--goal", goal)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	want := strings.Replace(editPlanKDL,
+		"    goal \"Mount the login surface.\"\n",
+		"    goal \"\"\"\n"+
+			"        Mount the login surface.\n"+
+			"        Gate it on the configuration.\n"+
+			"        Read it back whole.\n"+
+			"    \"\"\"\n", 1)
+	if after != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", after, want)
+	}
+	p, findings, err := plan.DecodeKDL([]byte(after))
+	if err != nil || len(findings) > 0 {
+		t.Fatalf("the edited plan does not read: %v %v", err, findings)
+	}
+	unit, _ := plan.FindUnit(p, "mount-login-surface")
+	if unit.Goal != goal {
+		t.Fatalf("goal round trip: got %q, want %q", unit.Goal, goal)
 	}
 }
 
@@ -763,5 +793,29 @@ func TestEditSetsAPathList(t *testing.T) {
 		`    paths "api/**"`, 1)
 	if after != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", after, want)
+	}
+}
+
+// A block's span is the whole block, so the next edit replaces all of it and
+// leaves no closing delimiter behind.
+func TestEditReplacesAWholeBlock(t *testing.T) {
+	first, code, _, stderr := runEdit(t, editPlanKDL, "unit", "mount-login-surface", "--goal", "one\ntwo\nthree")
+	if code != 0 {
+		t.Fatalf("first edit: exit %d: %s", code, stderr)
+	}
+	second, code, _, stderr := runEdit(t, first, "unit", "mount-login-surface", "--goal", "Back to one line.")
+	if code != 0 {
+		t.Fatalf("second edit: exit %d: %s", code, stderr)
+	}
+	if strings.Contains(second, `"""`) {
+		t.Fatalf("the block left a delimiter behind:\n%s", second)
+	}
+	p, findings, err := plan.DecodeKDL([]byte(second))
+	if err != nil || len(findings) > 0 {
+		t.Fatalf("the edited plan does not read: %v %v", err, findings)
+	}
+	unit, _ := plan.FindUnit(p, "mount-login-surface")
+	if unit.Goal != "Back to one line." {
+		t.Fatalf("goal round trip: got %q", unit.Goal)
 	}
 }

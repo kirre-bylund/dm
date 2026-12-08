@@ -2,10 +2,14 @@ package kdl
 
 import "strings"
 
-// Render writes nodes as KDL: four spaces per level, and every value quoted, so
-// a rendered node reads back to the bytes it came from and matches the plans
-// the converter writes. It is the writer an editor pairs with Parse: the node it
-// renders replaces the span that node came from.
+// maxQuoted is the longest value that stays on one line. A longer one is a
+// block: a thousand-byte line of escapes does not review.
+const maxQuoted = 100
+
+// Render writes nodes as KDL: four spaces per level, and every value through
+// RenderValue, so a rendered node reads back to the bytes it came from and
+// matches the plans the converter writes. It is the writer an editor pairs with
+// Parse: the node it renders replaces the span that node came from.
 //
 // Render carries no comments. A node's comments sit outside its span, so a
 // caller that replaces a span keeps the comments around it.
@@ -24,7 +28,7 @@ func writeNode(b *strings.Builder, n Node, indent int) {
 	b.WriteString(n.Name)
 	for _, v := range n.Values {
 		b.WriteByte(' ')
-		b.WriteString(quoteValue(v))
+		b.WriteString(RenderValue(v, pad))
 	}
 	if len(n.Children) == 0 {
 		b.WriteByte('\n')
@@ -36,6 +40,47 @@ func writeNode(b *strings.Builder, n Node, indent int) {
 	}
 	b.WriteString(pad)
 	b.WriteString("}\n")
+}
+
+// RenderValue writes one value as KDL at pad, the indentation of the node that
+// carries it. A value with a newline, or longer than maxQuoted bytes, is a
+// multi-line string: its lines sit four spaces deeper than pad, and the closing
+// delimiter sits on a line of its own at pad. Any other value is quoted with
+// the reader's escapes.
+//
+// The block form cannot hold every value, and the quoted form holds all of
+// them. A value that itself holds `"""` is quoted. So is a value whose lines
+// share leading whitespace: the reader strips that indent, so the block would
+// read back shorter than what was written.
+func RenderValue(value, pad string) string {
+	if !blockValue(value) {
+		return quoteValue(value)
+	}
+	body := pad + "    "
+	var b strings.Builder
+	b.WriteString(blockText)
+	b.WriteByte('\n')
+	for _, line := range strings.Split(value, "\n") {
+		if line != "" {
+			b.WriteString(body)
+			b.WriteString(line)
+		}
+		b.WriteByte('\n')
+	}
+	b.WriteString(pad)
+	b.WriteString(blockText)
+	return b.String()
+}
+
+// blockValue reports whether value can be written as a multi-line string.
+func blockValue(value string) bool {
+	if !strings.Contains(value, "\n") && len(value) <= maxQuoted {
+		return false
+	}
+	if strings.Contains(value, blockText) {
+		return false
+	}
+	return commonIndent(strings.Split(value, "\n"), false) == ""
 }
 
 // quoteValue writes a value as a KDL string, with the reader's escapes.

@@ -388,3 +388,46 @@ func TestDiscoveryRefusesBothFormats(t *testing.T) {
 		t.Fatalf("the refusal must name both: %q", msg)
 	}
 }
+
+// A goal written as prose becomes a multi-line string, and reads back as the
+// same prose. The writer's block is the reader's block.
+func TestConvertWritesAProseGoalAsABlock(t *testing.T) {
+	src := `encounter: enc
+repo: /repo
+base: main
+minions:
+  - {id: w1, role: worker, worktree: w1}
+units:
+  - id: A
+    minion: w1
+    paths: [src/**]
+    goal: |
+      Hold the door open.
+      Say why it stays open.
+    accept: true
+`
+	kdlPath, err := Convert(writeConvertFixture(t, src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(kdlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `    goal """
+        Hold the door open.
+        Say why it stays open.
+
+    """
+`
+	if !strings.Contains(string(data), want) {
+		t.Fatalf("the goal should be a multi-line block:\n%s", data)
+	}
+	p, findings, err := DecodeFile(kdlPath)
+	if err != nil || len(findings) > 0 {
+		t.Fatalf("the KDL does not read: %v %v", err, findings)
+	}
+	if got := p.Units[0].Goal; got != "Hold the door open.\nSay why it stays open.\n" {
+		t.Fatalf("goal round trip: got %q", got)
+	}
+}
