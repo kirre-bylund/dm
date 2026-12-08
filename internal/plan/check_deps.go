@@ -9,12 +9,48 @@ import (
 
 // ResolveDepPlan is the plan file a dep names. An absolute plan is used as it
 // is. A relative one resolves against the plan that names it, because a
-// committed plan should carry a relative path.
+// committed plan should carry a relative path. Either extension is accepted: a
+// .yaml dep finds the plan.kdl beside it once it is converted, and a directory
+// or extensionless path resolves to plan.kdl then plan.yaml.
 func ResolveDepPlan(planPath string, d Dep) string {
-	if filepath.IsAbs(d.Plan) {
-		return filepath.Clean(d.Plan)
+	path := d.Plan
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(filepath.Dir(planPath), path)
 	}
-	return filepath.Clean(filepath.Join(filepath.Dir(planPath), d.Plan))
+	return resolveDepPlanPath(filepath.Clean(path))
+}
+
+// resolveDepPlanPath is the file a named dep path actually reads.
+func resolveDepPlanPath(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".kdl":
+		return path
+	case ".yaml", ".yml":
+		if sibling := kdlSibling(path); exists(sibling) {
+			return sibling
+		}
+		return path
+	case "":
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path
+		}
+	}
+	if filepath.Ext(path) != "" {
+		return path
+	}
+	for _, name := range []string{planKDLName, planYAMLName, planYMLName} {
+		candidate := filepath.Join(path, name)
+		if exists(candidate) {
+			return candidate
+		}
+	}
+	return filepath.Join(path, planKDLName)
+}
+
+// exists reports whether path is on disk.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // AbsPath is the key a plan is cached and compared by: one file, one key.
@@ -41,16 +77,13 @@ func (c depPlans) get(path string) depPlan {
 		return d
 	}
 	var d depPlan
-	data, err := os.ReadFile(path)
+	p, f, err := DecodeFile(path)
 	switch {
 	case err != nil:
 		d.err = err
+	case len(f) > 0:
+		d.findings = f
 	default:
-		p, f := Decode(data)
-		if len(f) > 0 {
-			d.findings = f
-			break
-		}
 		d.plan, _ = ExpandLoops(p)
 	}
 	c[path] = d
@@ -63,7 +96,7 @@ func (c depPlans) get(path string) depPlan {
 // one plan.
 func ValidateDeps(planPath string, p Plan) []Finding {
 	var f []Finding
-	self := AbsPath(planPath)
+	self := AbsPath(resolveDepPlanPath(filepath.Clean(planPath)))
 	cache := depPlans{}
 	local, _ := ExpandLoops(p)
 	cache[self] = depPlan{plan: local}

@@ -256,7 +256,7 @@ func sweepTargets(force bool, only []string, out, stderr io.Writer) (dispatch.Fl
 }
 
 // filterFleet keeps the encounters an operator named and nothing else. A name
-// is the plan's encounter: field, else the directory holding plan.yaml, which is
+// is the plan's encounter: field, else the directory holding the plan file, which is
 // the name the view, the digest and duplicate already use.
 //
 // It runs after loadFleet and never before: an encounter the operator did not

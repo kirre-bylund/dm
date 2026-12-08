@@ -211,14 +211,18 @@ func parseLoopUnit(p Plan, unitID string) (string, int, string, bool) {
 // LoadPlan decodes, validates and expands a plan. Every command goes through it
 // so a loop is one unit list everywhere: check, status, view, up, next, land.
 func LoadPlan(path string) (Plan, []Finding, error) {
-	p, findings, err := DecodeFile(path)
+	resolved, _, err := Resolve(path)
+	if err != nil {
+		return Plan{}, nil, err
+	}
+	p, findings, err := DecodeFile(resolved)
 	if err != nil || len(findings) > 0 {
 		return p, findings, err
 	}
 	if findings = Validate(p); len(findings) > 0 {
 		return p, findings, nil
 	}
-	if findings = ValidateDeps(path, p); len(findings) > 0 {
+	if findings = ValidateDeps(resolved, p); len(findings) > 0 {
 		return p, findings, nil
 	}
 	p, findings = ExpandLoops(p)

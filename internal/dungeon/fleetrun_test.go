@@ -40,20 +40,26 @@ func writeFleetPlan(t *testing.T, root, rel string, at time.Time, repl map[strin
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	plan := fleetUnitPlan
+	src := fleetUnitPlan
 	for k, v := range repl {
-		plan = strings.ReplaceAll(plan, k, v)
+		src = strings.ReplaceAll(src, k, v)
 	}
 	if _, ok := repl["%ACCEPT%"]; !ok {
 		// A plan that names no accept gets the file check, so a dispatch-only
 		// test does not have to write one.
-		plan = strings.ReplaceAll(plan, "%ACCEPT%", "test -f "+repl["%FILE%"])
+		src = strings.ReplaceAll(src, "%ACCEPT%", "test -f "+repl["%FILE%"])
 	}
-	if err := os.WriteFile(path, []byte(plan), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	touchEncounter(t, path, at)
-	return path
+	// Convert now, so a later read does not rewrite the file after the test
+	// pinned its mtime.
+	kdl, err := plan.Convert(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	touchEncounter(t, kdl, at)
+	return kdl
 }
 
 // fleetRoot builds one repo and one encounter per name under one .dungeon root
@@ -112,7 +118,7 @@ func fleetStatePath(root, name string) string {
 }
 
 func fleetPlanPath(root, name string) string {
-	return filepath.Join(root, ".dungeon", name, "plan.yaml")
+	return filepath.Join(root, ".dungeon", name, "plan.kdl")
 }
 
 func editAFile(t *testing.T, path, old, new string) {
@@ -133,7 +139,7 @@ func editAFile(t *testing.T, path, old, new string) {
 // a minion the plan does not declare.
 func breakUnitMinion(t *testing.T, path string) {
 	t.Helper()
-	editAFile(t, path, "minion: w1\n    paths", "minion: w9\n    paths")
+	editAFile(t, path, `minion "w1"`, `minion "w9"`)
 }
 
 func stateExists(t *testing.T, path string) bool {
@@ -160,7 +166,7 @@ func TestLoadFleetResolvesZeroOneAndMany(t *testing.T) {
 			encounters:  []string{"one"},
 			broken:      true,
 			want:        []string{"one"},
-			wantSkipped: "skipped .dungeon/broken/plan.yaml: units[0].minion E_UNKNOWN_MINION",
+			wantSkipped: "skipped .dungeon/broken/plan.kdl: units[0].minion E_UNKNOWN_MINION",
 		},
 	}
 	for _, tc := range cases {
@@ -224,7 +230,7 @@ func TestLoadingAFleetWritesNoState(t *testing.T) {
 	}
 
 	// The edit is legal: nothing was dispatched, so nothing may refuse it.
-	editAFile(t, fleetPlanPath(root, "one"), "goal: Touch one.txt.", "goal: Touch one.txt, and more.")
+	editAFile(t, fleetPlanPath(root, "one"), `goal "Touch one.txt."`, `goal "Touch one.txt, and more."`)
 	code, stdout, stderr := runCLI("up", "--all", "--no-dispatch")
 	if code != 0 {
 		t.Fatalf("up --all exit %d: %s", code, stderr)
@@ -246,7 +252,7 @@ func TestNextAllRecordsTheHashOnlyUnderForce(t *testing.T) {
 	if code, _, stderr := runCLI("up", "--all", "--no-dispatch"); code != 0 {
 		t.Fatalf("up --all: %s", stderr)
 	}
-	editAFile(t, fleetPlanPath(root, "one"), "goal: Touch one.txt.", "goal: Touch one.txt, and more.")
+	editAFile(t, fleetPlanPath(root, "one"), `goal "Touch one.txt."`, `goal "Touch one.txt, and more."`)
 
 	code, stdout, stderr := runCLI("next", "--all", "--dry-run")
 	if code != 1 {
@@ -296,7 +302,7 @@ func TestNextAllRefusesAnEmptySweep(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("only a broken plan: exit %d, want 2: %s", code, stderr)
 	}
-	if !strings.Contains(stdout, "skipped .dungeon/broken/plan.yaml") {
+	if !strings.Contains(stdout, "skipped .dungeon/broken/plan.kdl") {
 		t.Fatalf("the broken plan must be named:\n%s", stdout)
 	}
 }
@@ -313,7 +319,7 @@ func TestNextAllSkipsABrokenPlanAndSweepsTheRest(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit %d, want 1: %s", code, stderr)
 	}
-	if !strings.Contains(stdout, "skipped .dungeon/broken/plan.yaml: units[0].minion") {
+	if !strings.Contains(stdout, "skipped .dungeon/broken/plan.kdl: units[0].minion") {
 		t.Fatalf("the broken plan must be named:\n%s", stdout)
 	}
 	if !strings.Contains(stdout, "one\n") || !strings.Contains(stdout, "no lane: A") {
@@ -508,7 +514,7 @@ func TestFleetRefusesTwoPlansWithOneEncounterName(t *testing.T) {
 		if code != 2 {
 			t.Fatalf("%s exit %d, want 2: %s", name, code, stderr)
 		}
-		for _, want := range []string{`declare encounter "dup"`, ".dungeon/a/plan.yaml", ".dungeon/b/plan.yaml", "rename one"} {
+		for _, want := range []string{`declare encounter "dup"`, ".dungeon/a/plan.kdl", ".dungeon/b/plan.kdl", "rename one"} {
 			if !strings.Contains(stderr, want) {
 				t.Fatalf("%s stderr missing %q:\n%s", name, want, stderr)
 			}
@@ -669,8 +675,8 @@ func TestLandAllStopsOnACombinedConflict(t *testing.T) {
 	// Both plans own the same file: their integration branches merge cleanly on
 	// their own and collide on the combined branch.
 	for _, name := range []string{"one", "two"} {
-		editAFile(t, fleetPlanPath(root, name), "paths: ["+name+".txt]", "paths: [shared.txt]")
-		editAFile(t, fleetPlanPath(root, name), "accept: test -f "+name+".txt", "accept: test -f shared.txt")
+		editAFile(t, fleetPlanPath(root, name), `paths "`+name+`.txt"`, `paths "shared.txt"`)
+		editAFile(t, fleetPlanPath(root, name), `accept "test -f `+name+`.txt"`, `accept "test -f shared.txt"`)
 	}
 	if code, _, stderr := runCLI("up", "--all", "--no-dispatch"); code != 0 {
 		t.Fatalf("up --all: %s", stderr)

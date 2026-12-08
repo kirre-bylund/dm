@@ -400,3 +400,24 @@ func TestPingCommandQuotesForTheShell(t *testing.T) {
 		t.Fatalf("the shell delivered %q, want %q", out, message)
 	}
 }
+
+// rewritePlan replaces a plan with new YAML source and converts it, so a test
+// can edit a plan after a read has moved it to KDL.
+func rewritePlan(t *testing.T, planPath, src string) {
+	t.Helper()
+	tmp := filepath.Join(t.TempDir(), "plan.yaml")
+	if err := os.WriteFile(tmp, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kdl, err := plan.Convert(tmp)
+	if err != nil {
+		t.Fatalf("convert the new plan: %v", err)
+	}
+	data, err := os.ReadFile(kdl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(planPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

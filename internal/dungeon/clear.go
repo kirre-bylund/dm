@@ -179,6 +179,18 @@ func (o *clearOpts) summary(n clearTally) {
 // explicit --plan turns a plan that cannot be judged into an exit code rather
 // than a skipped line.
 func (o *clearOpts) clearPlan(path string, explicit bool) (clearOutcome, int) {
+	// The read converts a YAML plan, so every line below and the remove itself
+	// name the file that is actually there.
+	resolved, _, rerr := plan.Resolve(path)
+	if rerr != nil {
+		if explicit {
+			fmt.Fprintf(o.errOut, "dungeon: %v\n", rerr)
+			return clearOutcome{}, 2
+		}
+		fmt.Fprintf(o.out, "skipped %s: %v\n", plan.ShortPath(path), rerr)
+		return clearOutcome{finding: true}, 0
+	}
+	path = resolved
 	p, planFindings, err := plan.LoadPlan(path)
 	if err != nil {
 		if explicit {
@@ -348,7 +360,7 @@ func (o *clearOpts) removeLanes(p plan.Plan, lanes []string) bool {
 }
 
 // sweepRuns removes the runs that cleared plans left behind: a directory under
-// the encounter root that holds a run and no plan.yaml.
+// the encounter root that holds a run and no plan.
 func (o *clearOpts) sweepRuns(root string, kept, findings int) (removed, keptOut, findingsOut int) {
 	for _, dir := range orphanRuns(root) {
 		ok, live, why := settledRun(dir, o.agents)
@@ -377,13 +389,15 @@ func (o *clearOpts) sweepRuns(root string, kept, findings int) (removed, keptOut
 }
 
 // orphanRuns lists the run directories no plan claims: the encounter root
-// itself when its plan is gone, and every subdirectory without a plan.yaml that
+// itself when its plan is gone, and every subdirectory without a plan that
 // still holds what a run wrote.
 func orphanRuns(root string) []string {
 	var out []string
 	add := func(dir string) {
-		if _, err := os.Stat(filepath.Join(dir, "plan.yaml")); err == nil {
-			return // a plan claims this directory
+		for _, name := range []string{"plan.kdl", "plan.yaml", "plan.yml"} {
+			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+				return // a plan claims this directory
+			}
 		}
 		if hasRun(dir) {
 			out = append(out, dir)

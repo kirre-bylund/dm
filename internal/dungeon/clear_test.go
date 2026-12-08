@@ -47,7 +47,7 @@ func TestClearDeletesAFinishedPlanAndKeepsTheRun(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, stderr, stdout)
 	}
-	if !strings.Contains(stdout, "cleared .dungeon/plan.yaml (enc)") {
+	if !strings.Contains(stdout, "cleared .dungeon/plan.kdl (enc)") {
 		t.Fatalf("output:\n%s", stdout)
 	}
 	if _, err := os.Stat(planPath); !os.IsNotExist(err) {
@@ -73,7 +73,7 @@ func TestClearKeepsAPlanWithOpenUnits(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, stderr, stdout)
 	}
-	if !strings.Contains(stdout, "kept .dungeon/plan.yaml: 1 unit not settled: B blocked") {
+	if !strings.Contains(stdout, "kept .dungeon/plan.kdl: 1 unit not settled: B blocked") {
 		t.Fatalf("output:\n%s", stdout)
 	}
 	if _, err := os.Stat(planPath); err != nil {
@@ -97,7 +97,7 @@ units: []
 	if !strings.Contains(stdout, "no units, so nothing was done") {
 		t.Fatalf("output:\n%s", stdout)
 	}
-	if _, err := os.Stat(path); err != nil {
+	if _, err := os.Stat(strings.TrimSuffix(path, ".yaml") + ".kdl"); err != nil {
 		t.Fatalf("an untouched plan must stay: %v", err)
 	}
 }
@@ -160,7 +160,7 @@ func TestClearRemoveLeavesTheSharedDungeon(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, stderr, stdout)
 	}
-	for _, name := range []string{"state.json", "briefs", "reports", "sessions", "plan.yaml"} {
+	for _, name := range []string{"state.json", "briefs", "reports", "sessions", "plan.kdl"} {
 		if _, err := os.Stat(filepath.Join(dir, ".dungeon", name)); !os.IsNotExist(err) {
 			t.Fatalf(".dungeon/%s should be gone after --remove: %v", name, err)
 		}
@@ -178,7 +178,7 @@ func TestClearDryRunTouchesNothing(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, stderr, stdout)
 	}
-	if !strings.Contains(stdout, "would clear .dungeon/plan.yaml (enc)") {
+	if !strings.Contains(stdout, "would clear .dungeon/plan.kdl (enc)") {
 		t.Fatalf("output:\n%s", stdout)
 	}
 	if !strings.Contains(stdout, "dry run: nothing was deleted") {

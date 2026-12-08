@@ -20,6 +20,17 @@ const PlanVersion = 1
 // A broken declaration is an error that names the line. A declaration that
 // reads but violates a rule is a finding, exactly as Decode gives one.
 func DecodeKDL(data []byte) (Plan, []Finding, error) {
+	p, findings, err := decodeKDL(data)
+	if err != nil || len(findings) > 0 {
+		return p, findings, err
+	}
+	return p, Validate(p), nil
+}
+
+// decodeKDL reads the declarations and leaves the semantic checks to the
+// caller. DecodeFile reads through it, so LoadPlan runs one check pass for both
+// formats.
+func decodeKDL(data []byte) (Plan, []Finding, error) {
 	nodes, err := kdl.Parse(string(data))
 	if err != nil {
 		return Plan{}, nil, err
@@ -31,7 +42,7 @@ func DecodeKDL(data []byte) (Plan, []Finding, error) {
 	if err != nil {
 		return Plan{}, nil, err
 	}
-	return p, Validate(p), nil
+	return p, nil, nil
 }
 
 // decodeKDLPlan reads the top-level nodes: the plan-wide scalars, and the

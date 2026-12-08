@@ -76,8 +76,9 @@ type FleetLeft struct {
 // accepts the edit. A plan that fails a guard is printed as skipped and left
 // out, because a fleet is never dispatched from a half-loaded state.
 //
-// Loading writes nothing. Looking at a fleet must not arm the edit guard, create
-// a state file or reorder discovery.
+// Loading arms no edit guard and creates no state file. It does read each plan,
+// so a YAML plan converts on the first sweep that sees it, as it would on any
+// other read.
 func LoadFleet(force bool, out io.Writer) FleetLoad {
 	var load FleetLoad
 	seen := map[string]string{}
@@ -133,6 +134,13 @@ func ReleaseAll(locks []*plan.Lock) {
 // LoadFleetTarget loads one encounter. It returns the reason it was left out
 // instead of a target, so every guard fails the same way.
 func LoadFleetTarget(planPath string, force bool) (*FleetTarget, string) {
+	// The read resolves the plan first, so a converted encounter is named by the
+	// file the sweep actually holds.
+	resolved, _, err := plan.Resolve(planPath)
+	if err != nil {
+		return nil, err.Error()
+	}
+	planPath = resolved
 	p, findings, err := plan.LoadPlan(planPath)
 	if err != nil {
 		return nil, err.Error()

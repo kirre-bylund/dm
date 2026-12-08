@@ -135,9 +135,7 @@ func TestLandReportsAFailedGate(t *testing.T) {
 	// B never lands, so only A's gate runs, and it fails.
 	p := strings.Replace(twoWorkerPlan, "accept: test -f a.txt", "accept: false", 1)
 	p = strings.Replace(p, "%REPO%", repo, 1)
-	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	rewritePlan(t, planPath, p)
 
 	code, stdout, _ := runCLI("land", "--force", "--plan", planPath)
 	if code != 1 {
@@ -166,9 +164,7 @@ func TestAChangeOutsideTheDeclaredPathsBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := strings.Replace(planFor(repo), "paths: [src/**]", "paths: [src/**]", 1)
-	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	rewritePlan(t, planPath, p)
 
 	code, stdout, stderr := runCLI("next", "--poll", "10ms", "--timeout", "5s", "--force", "--plan", planPath)
 	if code != 0 {
@@ -421,9 +417,7 @@ func TestLandGateIsBoundedAndKillsItsChildren(t *testing.T) {
 	commitIn(t, plan.WorktreePath(repo, "enc", "w1"), "a.txt", "one\n", "A")
 	p := strings.Replace(twoWorkerPlan, "accept: test -f a.txt", "accept: sleep 4; true", 1)
 	p = strings.Replace(p, "%REPO%", repo, 1)
-	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	rewritePlan(t, planPath, p)
 	if code, _, stderr := runCLI("set", "unit", "A", "done", "--plan", planPath); code != 0 {
 		t.Fatalf("set: %s", stderr)
 	}
