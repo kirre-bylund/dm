@@ -350,7 +350,7 @@ func upCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if code := resolvePlanIn(fs, planPath, stderr, true); code != 0 {
 		return code
 	}
-	p, code := loadValidPlan(*planPath, stderr)
+	p, code := loadValidPlan(planPath, stderr)
 	if code != 0 {
 		return code
 	}
@@ -490,7 +490,7 @@ func nextCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if code := resolvePlanIn(fs, planPath, stderr, true); code != 0 {
 		return code
 	}
-	p, code := loadValidPlan(*planPath, stderr)
+	p, code := loadValidPlan(planPath, stderr)
 	if code != 0 {
 		return code
 	}

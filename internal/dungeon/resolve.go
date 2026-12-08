@@ -69,7 +69,7 @@ func loadPlanFor(fs *flag.FlagSet, planPath *string, stderr io.Writer) (plan.Pla
 	if code := resolvePlan(fs, planPath, stderr); code != 0 {
 		return plan.Plan{}, code
 	}
-	return loadValidPlan(*planPath, stderr)
+	return loadValidPlan(planPath, stderr)
 }
 
 // lockState takes the encounter's write lock and turns a refusal into the exit
@@ -86,9 +86,17 @@ func lockState(statePath, verb string, stderr io.Writer) (*plan.Lock, int) {
 }
 
 // loadValidPlan refuses to work on a plan that does not validate: a status
-// table over a broken plan is a lie with columns.
-func loadValidPlan(path string, stderr io.Writer) (plan.Plan, int) {
-	p, findings, err := plan.LoadPlan(path)
+// table over a broken plan is a lie with columns. The path is resolved first, so
+// a YAML plan converts and every later message and hash names the KDL the
+// command reads.
+func loadValidPlan(planPath *string, stderr io.Writer) (plan.Plan, int) {
+	resolved, _, err := plan.Resolve(*planPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "dungeon: %v\n", err)
+		return plan.Plan{}, 2
+	}
+	*planPath = resolved
+	p, findings, err := plan.LoadPlan(resolved)
 	if err != nil {
 		fmt.Fprintf(stderr, "dungeon: %v\n", err)
 		return plan.Plan{}, 2
@@ -97,7 +105,7 @@ func loadValidPlan(path string, stderr io.Writer) (plan.Plan, int) {
 		for _, f := range findings {
 			fmt.Fprintln(stderr, f)
 		}
-		fmt.Fprintf(stderr, "dungeon: %d findings in %s\n", len(findings), path)
+		fmt.Fprintf(stderr, "dungeon: %d findings in %s\n", len(findings), resolved)
 		return plan.Plan{}, 1
 	}
 	return p, 0

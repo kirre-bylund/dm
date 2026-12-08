@@ -41,12 +41,18 @@ func gitRepo(t *testing.T) string {
 func encounter(t *testing.T, repo, p string) (planPath, statePath, dir string) {
 	t.Helper()
 	dir = t.TempDir()
-	planPath = filepath.Join(dir, ".dungeon", "plan.yaml")
-	if err := os.MkdirAll(filepath.Dir(planPath), 0o755); err != nil {
+	yamlPath := filepath.Join(dir, ".dungeon", "plan.yaml")
+	if err := os.MkdirAll(filepath.Dir(yamlPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
+	if err := os.WriteFile(yamlPath, []byte(p), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	// The fixture starts on the one format every command reads, so a test that
+	// reads it twice does not convert it twice.
+	planPath, _, err := plan.Resolve(yamlPath)
+	if err != nil {
+		t.Fatalf("resolve the fixture: %v", err)
 	}
 	statePath = plan.StatePath(planPath)
 	t.Setenv("FAKE_ENCOUNTER", filepath.Dir(planPath))
@@ -741,9 +747,7 @@ func TestDungeonCommitsLaneWorkOnTheLaneBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := strings.Replace(planFor(repo), "paths: [src/**]", "paths: [NOTES.md]", 1)
-	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	rewritePlan(t, planPath, p)
 
 	code, stdout, stderr := runCLI("next", "--poll", "10ms", "--timeout", "5s", "--force", "--plan", planPath)
 	if code != 0 {

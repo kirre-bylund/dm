@@ -376,9 +376,15 @@ func laneWorktreeReason(dir string) string {
 // or "". The plan path is only how the state beside it is found: the state is
 // the proof that the lane is this checkout's.
 func recordedLane(main, branch string) string {
-	plans := []string{filepath.Join(main, ".dungeon", "plan.yaml")}
-	if extra, err := filepath.Glob(filepath.Join(main, ".dungeon", "*", "plan.yaml")); err == nil {
-		plans = append(plans, extra...)
+	plans := []string{filepath.Join(main, ".dungeon", "plan.kdl"), filepath.Join(main, ".dungeon", "plan.yaml")}
+	for _, pattern := range []string{
+		filepath.Join(main, ".dungeon", "*", "plan.kdl"),
+		filepath.Join(main, ".dungeon", "*", "plan.yaml"),
+		filepath.Join(main, ".dungeon", "*", "plan.yml"),
+	} {
+		if extra, err := filepath.Glob(pattern); err == nil {
+			plans = append(plans, extra...)
+		}
 	}
 	for _, planPath := range plans {
 		st, err := plan.LoadState(plan.StatePath(planPath))

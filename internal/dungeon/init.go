@@ -40,8 +40,8 @@ func gitOutput(dir string, args ...string) string {
 }
 
 func initPlan(planPath, encounter, base string, force bool) error {
-	if _, err := os.Stat(planPath); err == nil && !force {
-		return fmt.Errorf("%s already exists. Edit it, or pass --force to replace it", planPath)
+	if existing := existingPlan(planPath); existing != "" && !force {
+		return fmt.Errorf("%s already exists. Edit it, or pass --force to replace it", existing)
 	}
 	dir := filepath.Dir(planPath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -68,38 +68,50 @@ func initPlan(planPath, encounter, base string, force bool) error {
 		encounter = "encounter"
 	}
 
-	plan := fmt.Sprintf(`# dungeon plan. Edit this, then:
-#   dm plan check          # validates
-#   dm plan up             # spawns the lanes and dispatches
-#   dm plan view           # the live graph
-encounter: %s
-repo: %s
-base: %s
-# project: the dm rail group the encounter workspace joins. Defaults to the
-# repo folder name.
-concurrency: 1
+	plan := fmt.Sprintf(`version 1
 
-minions:
-  # A writer owns a worktree, may edit files, and must declare the paths it owns.
-  - {id: w1, role: worker, worktree: w1}
-  # A reviewer reads and returns a verdict. It owns no paths and gets no worktree.
-  # - {id: r1, role: reviewer, of: w1}
+// dungeon plan. Edit this, then:
+//   dm plan check          // validates
+//   dm plan up             // spawns the lanes and dispatches
+//   dm plan view           // the live graph
+encounter %s
+repo %s
+base %s
+// project: the dm rail group the encounter workspace joins. Defaults to the
+// repo folder name.
+concurrency 1
 
-# One unit is one reviewable change: one concern, one minion, one acceptance
-# command. Uncomment the block below and drop the empty list.
-#
-# units:
-#   - id: first-change
-#     minion: w1
-#     paths: [src/**]
-#     deps: []
-#     goal: What changes, in one sentence.
-#     accept: make test
-units: []
-`, encounter, repo, base)
+// A writer owns a worktree, may edit files, and must declare the paths it owns.
+minion "w1" {
+    role "worker"
+    worktree "w1"
+}
+// A reviewer reads and returns a verdict. It owns no paths and gets no worktree.
+// minion "r1" {
+//     role "reviewer"
+//     of "w1"
+// }
+
+// One unit is one reviewable change: one concern, one minion, one acceptance
+// command. Uncomment the block below.
+// unit "first-change" {
+//     minion "w1"
+//     paths "src/**"
+//     goal "What changes, in one sentence."
+//     accept "make test"
+// }
+`, kdlQuote(encounter), kdlQuote(repo), kdlQuote(base))
 
 	if err := os.WriteFile(planPath, []byte(plan), 0o644); err != nil {
 		return err
+	}
+	if force {
+		// Replace a plan in another format too. Two plans in one directory is
+		// refused by every read, so --force that left the old YAML would leave
+		// a directory no command can read.
+		if err := removePlanSiblings(planPath); err != nil {
+			return err
+		}
 	}
 	ignore := filepath.Join(dir, ".gitignore")
 	if _, err := os.Stat(ignore); os.IsNotExist(err) {
@@ -113,7 +125,7 @@ units: []
 func initCmd(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("init", stderr)
 	dir := fs.String("dir", ".", "directory to hold .dungeon")
-	planPath := fs.String("plan", "", "path to write (default: <dir>/.dungeon/plan.yaml)")
+	planPath := fs.String("plan", "", "path to write (default: <dir>/.dungeon/plan.kdl)")
 	encounter := fs.String("encounter", "", "encounter name (default: the repo directory name)")
 	base := fs.String("base", "", "branch to cut worktrees from (default: the current branch)")
 	force := fs.Bool("force", false, "replace an existing plan")
@@ -125,7 +137,12 @@ func initCmd(args []string, stdout, stderr io.Writer) int {
 		*dir = rest[0]
 	}
 	if *planPath == "" {
-		*planPath = filepath.Join(*dir, ".dungeon", "plan.yaml")
+		*planPath = filepath.Join(*dir, ".dungeon", "plan.kdl")
+	}
+	if ext := strings.ToLower(filepath.Ext(*planPath)); ext == ".yaml" || ext == ".yml" {
+		fmt.Fprintf(stderr, "dungeon: a new plan is KDL, not YAML: write %s.kdl\n",
+			strings.TrimSuffix(*planPath, filepath.Ext(*planPath)))
+		return 2
 	}
 
 	if err := initPlan(*planPath, *encounter, *base, *force); err != nil {
@@ -135,4 +152,69 @@ func initCmd(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "wrote %s\n\nnext:\n  edit it\n  dm plan check %s\n  dm plan up %s\n",
 		*planPath, *planPath, *planPath)
 	return 0
+}
+
+// existingPlan is the plan already at the target or beside it under the same
+// stem in another format: a new plan must not land next to one, because two
+// plans in one directory is an ambiguity every read refuses.
+func existingPlan(planPath string) string {
+	if _, err := os.Stat(planPath); err == nil {
+		return planPath
+	}
+	for _, other := range planSiblings(planPath) {
+		if _, err := os.Stat(other); err == nil {
+			return other
+		}
+	}
+	return ""
+}
+
+// removePlanSiblings deletes the other format's file at the same stem, so a
+// forced init replaces a plan instead of leaving two.
+func removePlanSiblings(planPath string) error {
+	for _, other := range planSiblings(planPath) {
+		if _, err := os.Stat(other); err == nil {
+			if err := os.Remove(other); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// planSiblings is the same plan name in each format the reader takes.
+func planSiblings(planPath string) []string {
+	stem := strings.TrimSuffix(planPath, filepath.Ext(planPath))
+	out := make([]string, 0, 2)
+	for _, ext := range []string{".kdl", ".yaml", ".yml"} {
+		if path := stem + ext; path != planPath {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
+// kdlQuote writes one value as a KDL string. The plan reader takes these five
+// escapes; a repo path is the one value init does not control.
+func kdlQuote(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\r':
+			b.WriteString(`\r`)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }

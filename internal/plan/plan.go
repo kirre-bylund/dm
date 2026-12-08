@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -23,8 +24,15 @@ import (
 
 // PlanHash is the sha256 of the plan file as dispatched. Any edit changes it,
 // including a comment, because any edit changes what the lanes were told.
+//
+// The hash is taken over the file Resolve picks, so a path that still says
+// .yaml after a conversion hashes the plan.kdl the run now reads.
 func PlanHash(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	resolved, _, err := Resolve(path)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(resolved)
 	if err != nil {
 		return "", err
 	}
@@ -217,11 +225,32 @@ func Decode(data []byte) (Plan, []Finding) {
 	return p, nil
 }
 
+// DecodeFile reads the plan a path names. A YAML plan converts first, so the
+// file read is the KDL every later command sees. The decoder is chosen by
+// extension: .kdl reads as KDL, .yaml and .yml read as the YAML the conversion
+// left in place.
 func DecodeFile(path string) (Plan, []Finding, error) {
+	resolved, _, err := Resolve(path)
+	if err != nil {
+		return Plan{}, nil, err
+	}
+	return decodePlanFile(resolved)
+}
+
+// decodePlanFile reads one existing plan file by extension and converts
+// nothing. Discovery uses it to name an encounter without moving the file: only
+// a command that acts on the plan converts it.
+func decodePlanFile(path string) (Plan, []Finding, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Plan{}, nil, err
 	}
-	p, f := Decode(data)
-	return p, f, nil
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".kdl":
+		return decodeKDL(data)
+	case ".yaml", ".yml":
+		p, f := Decode(data)
+		return p, f, nil
+	}
+	return Plan{}, nil, fmt.Errorf("%s is not a plan file: a plan is .kdl, .yaml or .yml", path)
 }

@@ -13,7 +13,7 @@ func usage(w io.Writer) {
   dungeon <verb> is still the same command: it is an alias for dm plan <verb>.
 
   dm plan init   [--dir path] [--encounter name] [--base branch] [--force]
-      Write a starter .dungeon/plan.yaml, and a .dungeon/.gitignore that keeps
+      Write a starter .dungeon/plan.kdl, and a .dungeon/.gitignore that keeps
       the run out of git while the plan stays in it.
 
   dm plan check  [--json] [--plan path] [path]
@@ -32,7 +32,7 @@ func usage(w io.Writer) {
                            [--verdict line] [--paths-add glob]...
                            [--deps-add id|plan#unit]...
   dm plan edit minion <id> [--role r] [--tools list] [--of id] [--worktree name]
-      Change the plan without hand-editing yaml. An empty value deletes the
+      Change the plan without hand-editing the file. An empty value deletes the
       field. --paths-set and --deps-set replace a list; --paths-rm and
       --deps-rm remove an entry, and refuse one the unit never had. A dep is
       a bare id in this plan, or plan#unit for a unit in another plan, and
@@ -133,11 +133,12 @@ DM_MINION and DM_UNIT, and a lane worktree is recognised from its branch and
 the state that records it. A lane reports blocked, not a second plan.
 
 The plan defaults to `+plan.DefaultPlanPath+`. Extra encounters live at
-.dungeon/<name>/plan.yaml, each with its own state. With more than one,
+.dungeon/<name>/plan.kdl, each with its own state. A plan.yaml from before the
+move is converted by the first command that reads it. With more than one,
 view opens a picker and the other commands require --plan, or --all on up, next
 and land to sweep every encounter. --only takes a name once or comma separated
 to sweep only the encounters named: the plan's encounter: field, else the
-directory holding plan.yaml. It needs --all.
+directory holding the plan. It needs --all.
 
 `)
 }

@@ -170,7 +170,7 @@ func (c *FleetCache) store(repo string, entry fleetWTCacheEntry) {
 
 // BuildFleetModel reads every encounter the options name and returns one
 // snapshot. An unreadable encounter is named in Encounters and contributes no
-// rows; the rest still load. A lane worktree carries the tracked plan.yaml, so
+// rows; the rest still load. A lane worktree carries the tracked plan file, so
 // the same encounter is discovered under the main checkout and under every
 // lane: the plan's repo and the encounter name make it one.
 func BuildFleetModel(ctx context.Context, opts FleetOptions) FleetModel {
@@ -219,7 +219,7 @@ type fleetLoad struct {
 }
 
 // outranks reports whether a is the copy of an encounter to keep when two roots
-// hold the same one. A lane worktree carries the tracked plan.yaml and no state
+// hold the same one. A lane worktree carries the tracked plan file and no state
 // file, so the checkout that has a state is the one with the run, however fresh
 // the lane's checkout is. Between two that both have one, the fresher touch
 // wins, and the path breaks a tie so the answer does not depend on root order.

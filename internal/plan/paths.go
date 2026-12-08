@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-// DefaultPlanPath is where an encounter keeps its plan when no path is named.
-const DefaultPlanPath = ".dungeon/plan.yaml"
+// DefaultPlanPath is where a new encounter keeps its plan when no path is
+// named.
+const DefaultPlanPath = ".dungeon/" + planKDLName
 
 // EncounterDir is absolute, always. A lane runs in a worktree where a relative
 // .dungeon/ would be created inside the checkout, so nothing handed to a lane
@@ -24,17 +25,20 @@ func EncounterDir(planPath string) string {
 }
 
 // DefaultPlan finds the encounter from wherever the command runs: the plan is
-// .dungeon/plan.yaml, searched up from the working directory the way git finds
-// its root. A multiplexer pane or a subdirectory of the repo then needs no flag.
+// .dungeon/plan.kdl, else .dungeon/plan.yaml, searched up from the working
+// directory the way git finds its root. A multiplexer pane or a subdirectory of
+// the repo then needs no flag.
 func DefaultPlan() string {
 	dir, err := os.Getwd()
 	if err != nil {
 		return DefaultPlanPath
 	}
 	for {
-		candidate := filepath.Join(dir, ".dungeon", "plan.yaml")
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate
+		for _, name := range []string{planKDLName, planYAMLName, planYMLName} {
+			candidate := filepath.Join(dir, ".dungeon", name)
+			if _, err := os.Stat(candidate); err == nil {
+				return candidate
+			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -73,9 +77,11 @@ func EncounterRoot() (string, bool) {
 }
 
 // DiscoverPlans lists every encounter under the nearest .dungeon directory: the
-// default plan.yaml and one plan.yaml per subdirectory, newest touch first so the
-// picker opens on the plan the operator last worked. Extra encounters live in
-// their own fold, so each keeps its own state, briefs and reports.
+// default plan and one plan per subdirectory, each resolved to plan.kdl when it
+// exists, else plan.yaml, newest touch first so the picker opens on the plan the
+// operator last worked. Extra encounters live in their own fold, so each keeps
+// its own state, briefs and reports. A directory with both formats is listed as
+// unreadable, naming both.
 func DiscoverPlans() []Encounter {
 	root, ok := EncounterRoot()
 	if !ok {
@@ -95,12 +101,35 @@ func DiscoverPlansIn(root string) []Encounter {
 // rail uses it for a pane whose cwd is not the rail's cwd.
 func discoverPlansFrom(root string) []Encounter {
 	var out []Encounter
-	add := func(path string) {
-		if _, err := os.Stat(path); err != nil {
+	add := func(dir string) {
+		kdl := filepath.Join(dir, planKDLName)
+		yamlPath := ""
+		for _, name := range []string{planYAMLName, planYMLName} {
+			candidate := filepath.Join(dir, name)
+			if _, err := os.Stat(candidate); err == nil {
+				yamlPath = candidate
+				break
+			}
+		}
+		kdlFound := false
+		if _, err := os.Stat(kdl); err == nil {
+			kdlFound = true
+		}
+		if kdlFound && yamlPath != "" {
+			out = append(out, Encounter{Path: kdl, Name: filepath.Base(dir), Err: bothFormats(kdl, yamlPath)})
 			return
 		}
+		path := kdl
+		if !kdlFound {
+			path = yamlPath
+		}
+		if path == "" {
+			return
+		}
+		// Discovery names the plan; it does not convert it. A command that
+		// acts on the plan converts it, so a bare listing never moves a file.
 		e := Encounter{Path: path}
-		p, findings, err := DecodeFile(path)
+		p, findings, err := decodePlanFile(path)
 		switch {
 		case err != nil:
 			e.Err = err
@@ -109,15 +138,17 @@ func discoverPlansFrom(root string) []Encounter {
 		}
 		e.Name = p.Encounter
 		if e.Name == "" {
-			e.Name = filepath.Base(filepath.Dir(path))
+			e.Name = filepath.Base(dir)
 		}
 		out = append(out, e)
 	}
-	add(filepath.Join(root, "plan.yaml"))
-	plans, _ := filepath.Glob(filepath.Join(root, "*", "plan.yaml"))
-	sort.Strings(plans)
-	for _, path := range plans {
-		add(path)
+	add(root)
+	subs, _ := filepath.Glob(filepath.Join(root, "*"))
+	sort.Strings(subs)
+	for _, sub := range subs {
+		if info, err := os.Stat(sub); err == nil && info.IsDir() {
+			add(sub)
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		ti, tj := lastTouched(out[i].Path), lastTouched(out[j].Path)

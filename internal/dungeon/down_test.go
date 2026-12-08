@@ -45,7 +45,7 @@ func TestDownStopsIdleLanesAndLeavesTheRun(t *testing.T) {
 	if st.MinionStatus("w1") != "absent" {
 		t.Fatalf("minion %q, want absent", st.MinionStatus("w1"))
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(statePath), "plan.yaml")); err != nil {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(statePath), "plan.kdl")); err != nil {
 		t.Fatalf("the plan must survive: %v", err)
 	}
 }

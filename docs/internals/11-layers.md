@@ -103,9 +103,11 @@ Domain holds the state, the data types and the rules that need no screen:
 `internal/wire`, `internal/session`, `internal/layout`, `internal/layoutdoc`,
 `internal/vt`, `internal/theme`, `internal/keymap`, `internal/box`,
 `internal/form`, `internal/notify`, `internal/osc`, `internal/plan`,
-`internal/provision` and `internal/secrets`. `internal/plan` is the plan file,
-its checks, its deps, its run state and its encounter paths: it reads a
-`.dungeon` tree and imports no multiplexer, no terminal and no command line.
+`internal/provision` and `internal/secrets`. `internal/plan` is the KDL plan
+model, its decoder and converter, its checks, its deps, its run state and its
+encounter paths: it reads a `.dungeon` tree and imports no multiplexer, no
+terminal and no command line. [The plan](15-plan.md) says where each part
+lives.
 `internal/provision` plans and installs the teaching kit into a harness: the
 extensions and skills the binary carries, or links to this checkout. It reads
 `internal/version` for the stamp it writes, and keeps the link rules

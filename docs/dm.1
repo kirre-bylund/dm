@@ -599,7 +599,7 @@ apply a .dm-secrets.kdl mapping: register its secrets, ingest its files, redact 
 Example: \fBdm secret sync\fP
 .TP
 \fBdm plan init [--dir path] [--encounter name] [--base branch] [--force]\fP
-write a starter .dungeon/plan.yaml and a .dungeon/.gitignore that keeps the run out of git
+write a starter .dungeon/plan.kdl and a .dungeon/.gitignore that keeps the run out of git
 .TP
 \fBdm plan check [--json] [--plan path] [path]\fP
 validate a plan: exit 0 clean, 1 findings, 2 unreadable
@@ -611,7 +611,7 @@ who is working, who is not, and which pane they are in
 record a change to a unit or a minion
 .TP
 \fBdm plan edit unit|minion <id> [--goal text] [--accept cmd] [--paths-add glob]...\fP
-change the plan without hand-editing yaml, printing the diff
+change the plan without hand-editing the file, printing the diff
 .TP
 \fBdm plan view [--once] [--interval 2s] [--plan path] [--state path]\fP
 the live table: j/k move, g/G ends, d detail, space actions

@@ -274,9 +274,7 @@ func TestLandLeavesAFailedGateUnlanded(t *testing.T) {
 	}
 	p := strings.Replace(twoWorkerPlan, "accept: test -f a.txt", "accept: false", 1)
 	p = strings.Replace(p, "%REPO%", repo, 1)
-	if err := os.WriteFile(planPath, []byte(p), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	rewritePlan(t, planPath, p)
 
 	if code, stdout, _ := runCLI("land", "--force", "--plan", planPath); code != 1 {
 		t.Fatalf("exit %d, want 1\n%s", code, stdout)

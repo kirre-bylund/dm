@@ -1,39 +1,155 @@
 package dungeon
 
 import (
-	"dm/internal/plan"
 	"fmt"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"dm/internal/kdl"
+	"dm/internal/plan"
 )
 
-// Dependencies are a list field like paths, but an entry is a unit id locally
-// and {plan, unit} across plans.
+// A list field is one place a plan writes many values: paths holds strings;
+// deps holds a unit id locally and {plan; unit} across plans. The editor reads
+// and writes them through one seam, so set/add/rm is written once for every
+// list, and a second plan format would only add an implementation.
 
-// listSpec is how one list field is read, compared and written. A paths list
-// holds strings; a deps list holds Dep, so an entry is a unit id locally and
-// {plan, unit} across plans. Both work on a canonical string form, so the edit
-// machinery compares entries by value.
-type listSpec struct {
-	parse func(string) (string, error)                        // a flag value, in canonical form
-	read  func(*yaml.Node) ([]string, error)                  // the plan.yaml list, in canonical form
-	node  func([]string) (*yaml.Node, error)                  // canonical forms as a flow sequence
-	lines func(string, []string, int, bool) ([]string, error) // canonical forms as list lines
+// listEditor reads one list field's current values in canonical form and writes
+// canonical values back as the nodes the plan format takes.
+type listEditor interface {
+	parse(value string) (string, error)
+	read(nodes []kdl.Node) ([]string, error)
+	write(values []string) ([]kdl.Node, error)
 }
 
-var stringListSpec = listSpec{
-	parse: func(v string) (string, error) { return v, nil },
-	read:  stringSeq,
-	node:  func(vs []string) (*yaml.Node, error) { return seqNode(vs), nil },
-	lines: listLines,
+// listEditorFor is the editor one list field uses.
+func listEditorFor(key string) (listEditor, error) {
+	switch key {
+	case "paths":
+		return pathsEditor{}, nil
+	case "deps":
+		return depsEditor{}, nil
+	}
+	return nil, fmt.Errorf("no list field %q", key)
 }
 
-var depListSpec = listSpec{
-	parse: canonicalDep,
-	read:  depSeq,
-	node:  depSeqNode,
-	lines: depLines,
+// pathsEditor reads and writes a paths list: one node, many values.
+type pathsEditor struct{}
+
+func (pathsEditor) parse(v string) (string, error) { return v, nil }
+
+func (pathsEditor) read(nodes []kdl.Node) ([]string, error) {
+	var out []string
+	for _, n := range nodes {
+		if len(n.Children) > 0 {
+			return nil, fmt.Errorf("paths is a list of values, not a block")
+		}
+		out = append(out, n.Values...)
+	}
+	return out, nil
+}
+
+func (pathsEditor) write(values []string) ([]kdl.Node, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	return []kdl.Node{{Name: "paths", Values: values}}, nil
+}
+
+// depsEditor reads and writes a deps list. A bare node's values are local deps;
+// a block is one cross-plan dep.
+type depsEditor struct{}
+
+func (depsEditor) parse(v string) (string, error) { return canonicalDep(v) }
+
+func (depsEditor) read(nodes []kdl.Node) ([]string, error) {
+	var out []string
+	for i := range nodes {
+		n := &nodes[i]
+		if len(n.Children) == 0 {
+			for _, v := range n.Values {
+				if strings.TrimSpace(v) == "" {
+					return nil, fmt.Errorf("a dep names no unit")
+				}
+				out = append(out, plan.Dep{Unit: v}.String())
+			}
+			continue
+		}
+		if len(n.Values) > 0 {
+			return nil, fmt.Errorf("a dep is a unit id or a {plan; unit} block, not both")
+		}
+		d, err := depFromNode(n)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d.String())
+	}
+	return out, nil
+}
+
+// depFromNode reads one cross-plan dep block.
+func depFromNode(n *kdl.Node) (plan.Dep, error) {
+	var d plan.Dep
+	seen := map[string]bool{}
+	for i := range n.Children {
+		c := &n.Children[i]
+		if seen[c.Name] {
+			return plan.Dep{}, fmt.Errorf("a dep declares %q twice", c.Name)
+		}
+		seen[c.Name] = true
+		if len(c.Children) > 0 || len(c.Values) > 1 {
+			return plan.Dep{}, fmt.Errorf("dep %q takes one value", c.Name)
+		}
+		v := ""
+		if len(c.Values) == 1 {
+			v = c.Values[0]
+		}
+		switch c.Name {
+		case "plan":
+			d.Plan = v
+		case "unit":
+			d.Unit = v
+		default:
+			return plan.Dep{}, fmt.Errorf("a dep has no key %q: it is {plan; unit}", c.Name)
+		}
+	}
+	if strings.TrimSpace(d.Unit) == "" {
+		return plan.Dep{}, fmt.Errorf("a dep names no unit")
+	}
+	if strings.TrimSpace(d.Plan) == "" {
+		return plan.Dep{}, fmt.Errorf("a dep names no plan: write %q as a value for a local dep", d.Unit)
+	}
+	return d, nil
+}
+
+// write regroups the canonical values the way the plan reads them: consecutive
+// local deps share one line, and each cross-plan dep is its own block.
+func (depsEditor) write(values []string) ([]kdl.Node, error) {
+	var out []kdl.Node
+	var local []string
+	flush := func() {
+		if len(local) == 0 {
+			return
+		}
+		out = append(out, kdl.Node{Name: "deps", Values: append([]string(nil), local...)})
+		local = nil
+	}
+	for _, v := range values {
+		d, err := parseDep(v)
+		if err != nil {
+			return nil, err
+		}
+		if d.Local() {
+			local = append(local, d.Unit)
+			continue
+		}
+		flush()
+		out = append(out, kdl.Node{Name: "deps", Children: []kdl.Node{
+			{Name: "plan", Values: []string{d.Plan}},
+			{Name: "unit", Values: []string{d.Unit}},
+		}})
+	}
+	flush()
+	return out, nil
 }
 
 // parseDep reads one dep value: <unit> is local, <plan>#<unit> crosses plans.
@@ -55,83 +171,4 @@ func canonicalDep(v string) (string, error) {
 		return "", err
 	}
 	return d.String(), nil
-}
-
-// depSeq reads a deps list in canonical form. A scalar entry is a local dep and
-// a mapping entry is {plan, unit}; Dep's own unmarshaler refuses anything else.
-func depSeq(n *yaml.Node) ([]string, error) {
-	if n == nil || isNull(n) {
-		return nil, nil
-	}
-	out := make([]string, 0, len(n.Content))
-	for _, item := range n.Content {
-		var d plan.Dep
-		if err := item.Decode(&d); err != nil {
-			return nil, err
-		}
-		out = append(out, d.String())
-	}
-	return out, nil
-}
-
-func depSeqNode(values []string) (*yaml.Node, error) {
-	n := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
-	for _, v := range values {
-		d, err := parseDep(v)
-		if err != nil {
-			return nil, err
-		}
-		n.Content = append(n.Content, depEntryNode(d))
-	}
-	return n, nil
-}
-
-// depEntryNode writes a dep the way a plan writes it: a bare scalar locally, a
-// flow mapping across plans.
-func depEntryNode(d plan.Dep) *yaml.Node {
-	if d.Local() {
-		return scalarNode(d.Unit)
-	}
-	return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle, Content: []*yaml.Node{
-		scalarNode("plan"), scalarNode(d.Plan),
-		scalarNode("unit"), scalarNode(d.Unit),
-	}}
-}
-
-// depText is one dep as a single list entry.
-func depText(d plan.Dep) (string, error) {
-	out, err := marshalNode(&yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
-		scalarNode("v"), depEntryNode(d),
-	}})
-	if err != nil {
-		return "", err
-	}
-	head, rest, _ := strings.Cut(out, "\n")
-	if !strings.HasPrefix(head, "v: ") || rest != "" {
-		return "", fmt.Errorf("cannot write %s as a dep", d)
-	}
-	return strings.TrimPrefix(head, "v: "), nil
-}
-
-func depLines(key string, values []string, indent int, flow bool) ([]string, error) {
-	entries := make([]string, 0, len(values))
-	for _, v := range values {
-		d, err := parseDep(v)
-		if err != nil {
-			return nil, err
-		}
-		text, err := depText(d)
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, text)
-	}
-	if flow {
-		return []string{spaces(indent) + key + ": [" + strings.Join(entries, ", ") + "]"}, nil
-	}
-	out := []string{spaces(indent) + key + ":"}
-	for _, e := range entries {
-		out = append(out, spaces(indent+2)+"- "+e)
-	}
-	return out, nil
 }

@@ -5,6 +5,7 @@ import (
 	"dm/internal/plan"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,11 @@ func editPlan(t *testing.T, planPath string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(planPath, append(data, []byte("# edited after dispatch\n")...), 0o644); err != nil {
+	marker := "# edited after dispatch\n"
+	if filepath.Ext(planPath) == ".kdl" {
+		marker = "// edited after dispatch\n"
+	}
+	if err := os.WriteFile(planPath, append(data, []byte(marker)...), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

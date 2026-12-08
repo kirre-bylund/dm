@@ -12,7 +12,17 @@ func parseNodes(t *testing.T, src string) []Node {
 	if err != nil {
 		t.Fatalf("Parse(%q) unexpected error: %v", src, err)
 	}
+	// A table of nodes states the tree's shape. The byte spans have their own
+	// test, so they are cleared here.
+	clearSpans(nodes)
 	return nodes
+}
+
+func clearSpans(nodes []Node) {
+	for i := range nodes {
+		nodes[i].Start, nodes[i].End = 0, 0
+		clearSpans(nodes[i].Children)
+	}
 }
 
 func TestParseSiblings(t *testing.T) {
@@ -176,5 +186,46 @@ func TestParseErrors(t *testing.T) {
 				t.Errorf("Parse(%q) error = %q, want it to contain %q", tt.src, err, tt.want)
 			}
 		})
+	}
+}
+
+// TestParseSpans proves a node's span is its own code: the name through the
+// last value, or through the closing brace of its block, and never the comment
+// that follows it.
+func TestParseSpans(t *testing.T) {
+	src := `minion "w1" { // the writer
+    role "worker"
+    split {
+        count 2
+    }
+}
+top value // beside
+`
+	nodes, err := Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := src[nodes[0].Start:nodes[0].End], `minion "w1" { // the writer
+    role "worker"
+    split {
+        count 2
+    }
+}`; got != want {
+		t.Fatalf("minion span = %q, want %q", got, want)
+	}
+	children := nodes[0].Children
+	if got, want := src[children[0].Start:children[0].End], `role "worker"`; got != want {
+		t.Fatalf("role span = %q, want %q", got, want)
+	}
+	if got, want := src[children[1].Start:children[1].End], `split {
+        count 2
+    }`; got != want {
+		t.Fatalf("split span = %q, want %q", got, want)
+	}
+	if got, want := src[children[1].Children[0].Start:children[1].Children[0].End], "count 2"; got != want {
+		t.Fatalf("count span = %q, want %q", got, want)
+	}
+	if got, want := src[nodes[1].Start:nodes[1].End], "top value"; got != want {
+		t.Fatalf("top span = %q, want it to stop before the comment", got)
 	}
 }
