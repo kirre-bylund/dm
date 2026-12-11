@@ -149,12 +149,15 @@ func (s *server) openFloat(cl *client, spec floatSpec) error {
 }
 
 // readFloat hands the child's output to the owner and retires the float when
-// the child goes away.
+// the child goes away. A float's lane is direct, not a broadcast, so it carries
+// the same scope every other lane does: an owner whose role can no longer see
+// this pane gets nothing. The check is the last word, so a float revoked at
+// attach cannot slip one frame out before it is stopped.
 func (s *server) readFloat(f *floatProc) {
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := f.pty.Read(buf)
-		if n > 0 {
+		if n > 0 && f.owner.seesPane(f.id) {
 			f.owner.deliver(wire.Msg{Type: "bytes", Target: f.id, Data: append([]byte(nil), buf[:n]...)})
 		}
 		if err != nil {
@@ -179,7 +182,9 @@ func (s *server) retireFloat(f *floatProc) {
 	s.mu.Unlock()
 	f.signalGroup()
 	_ = f.pty.Close()
-	f.owner.deliver(wire.Msg{Type: "exit", Target: f.id})
+	if f.owner.seesPane(f.id) {
+		f.owner.deliver(wire.Msg{Type: "exit", Target: f.id})
+	}
 }
 
 // stopFloat ends the child and closes the pty. It delivers nothing: the read
