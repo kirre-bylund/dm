@@ -20,7 +20,7 @@ import (
 func (s *server) fitToClientsLocked() bool {
 	cols, rows := 0, 0
 	for cl := range s.clients {
-		if cl.role == wire.RoleViewer {
+		if subscribes(cl.role) {
 			continue
 		}
 		if cl.cols > cols {

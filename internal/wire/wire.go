@@ -109,6 +109,10 @@ type Msg struct {
 	// allows a size: the bare resize, a pane claim and resize-split stay
 	// refused for every viewer.
 	Control bool `json:"control,omitempty"`
+	// Pane rides the attach frame beside the agent role: the one pane the
+	// connection may reach. Every request that names a pane must name this
+	// one, and the pane is fixed for the connection the way the role is.
+	Pane string `json:"pane,omitempty"`
 	// WebAddr and WebToken ride the web-restart request: the address and the
 	// token the daemon rebinds its own web listener with. Empty means the
 	// daemon's configured web-addr and the session's web.token, the way
@@ -237,6 +241,12 @@ const CloseRestart = "restart"
 // receives the session and never sizes it. An empty role is the sizing client,
 // which is the TUI's role and keeps the behaviour it always had.
 const RoleViewer = "viewer"
+
+// RoleAgent is the attach frame's role for a program that acts for one pane:
+// it reads and types like a viewer with input rights, and reaches no pane but
+// the one its frame names. It never controls the layout and never sizes the
+// session.
+const RoleAgent = "agent"
 
 // StreamVersion is the version of the session stream: the shape one attach
 // snapshot and every frame after it speak. Additive fields are allowed inside a

@@ -29,11 +29,26 @@ const (
 		"it stays with the sizing client and the CLI"
 	// refuseRoleUnknown keeps a mistyped role from becoming a sizing client:
 	// an unknown role would otherwise size the session as the empty one does.
-	refuseRoleUnknown = "role refused: empty is the sizing client, " + wire.RoleViewer + " is a subscription"
+	refuseRoleUnknown = "role refused: empty is the sizing client, " + wire.RoleViewer +
+		" is a subscription and " + wire.RoleAgent + " is one pane"
 	// refuseRoleChange keeps a conn's role fixed, so a sizing client cannot
 	// re-attach as a viewer and hold a claim the role no longer allows.
 	refuseRoleChange   = "role refused: the role is fixed for the connection, reconnect to change it"
 	refuseRightsChange = "rights refused: the input and control rights are fixed for the connection, reconnect to change them"
+	// refuseAgentScope answers an agent whose request names a pane that is not
+	// its own: the role reaches one pane and no other.
+	refuseAgentScope = "agent refused the request: an agent reaches only its own pane, " +
+		"attach as a viewer for the session"
+	// refuseAgentControl answers an agent that asked for a topology or
+	// selection action: the role never carries the control right.
+	refuseAgentControl = "agent refused the request: an agent does not change the layout, " +
+		"it stays with the sizing client and the CLI"
+	// refuseAgentPaneChange keeps an agent's pane fixed, so a re-attach cannot
+	// widen the one pane the role was minted for.
+	refuseAgentPaneChange = "pane refused: the agent's pane is fixed for the connection, reconnect to change it"
+	// refuseAgentNoPane refuses an agent attach that names no pane: the role is
+	// a scope, and a scope with no pane is the whole session.
+	refuseAgentNoPane = "agent refused: the agent role names one pane, and this attach frame named none"
 )
 
 // viewerReads are the request actions a viewer may run: the reads, the pictures
@@ -80,11 +95,61 @@ func (s *server) refuseViewer(cl *client, m wire.Msg, line string) {
 	s.reply(cl, m, nil, errors.New(line))
 }
 
+// subscribes reports whether a role is a subscription: a viewer or an agent.
+// Both read the session through pictures, neither sizes it, and neither wins
+// the sizing role. The agent is a viewer with input rights and one pane.
+func subscribes(role string) bool {
+	return role == wire.RoleViewer || role == wire.RoleAgent
+}
+
+// seesPane reports whether a subscription's lane carries this pane. A viewer
+// subscribes to the whole session; an agent sees the one pane its role names,
+// so its lane never carries another pane's screen or bytes.
+func (cl *client) seesPane(id string) bool {
+	return cl.role != wire.RoleAgent || cl.pane == id
+}
+
+// roleRights is the input and control rights an attach frame's role carries.
+// The sizing client has both. A viewer has the ones its frame names. An agent
+// has input and never control: it types into its own pane and changes no
+// topology.
+func roleRights(role string, input, control bool) (bool, bool) {
+	switch role {
+	case wire.RoleViewer:
+		return input, control
+	case wire.RoleAgent:
+		return true, false
+	}
+	return true, true
+}
+
+// agentScopeRefused answers a frame whose target is not the agent's pane and
+// reports whether it was refused. An empty target names no pane, so it is not
+// a scope escape and is left to the action.
+func (s *server) agentScopeRefused(cl *client, m wire.Msg) bool {
+	if cl.role != wire.RoleAgent || m.Target == "" || m.Target == cl.pane {
+		return false
+	}
+	s.refuseViewer(cl, m, refuseAgentScope)
+	return true
+}
+
+// layoutRefusal is the line a role reads when it may not change the layout.
+func layoutRefusal(role string) string {
+	if role == wire.RoleAgent {
+		return refuseAgentControl
+	}
+	return refuseViewerLayout
+}
+
 // viewerReqRefused answers a request action the viewer role does not allow and
 // reports whether it was refused. The default is refusal: an action no list
 // names is not run by a viewer, so a new request action cannot quietly hand one
 // the layout or the session's size.
 func (s *server) viewerReqRefused(cl *client, m wire.Msg) bool {
+	if s.agentScopeRefused(cl, m) {
+		return true
+	}
 	if viewerReads[m.Action] {
 		return false
 	}
@@ -99,23 +164,32 @@ func (s *server) viewerReqRefused(cl *client, m wire.Msg) bool {
 		if cl.control {
 			return false
 		}
-		s.refuseViewer(cl, m, refuseViewerLayout)
+		s.refuseViewer(cl, m, layoutRefusal(cl.role))
 		return true
 	}
-	s.refuseViewer(cl, m, refuseViewerLayout)
+	s.refuseViewer(cl, m, layoutRefusal(cl.role))
 	return true
 }
 
 // viewerAttachRefused answers an attach frame whose role the server cannot take
-// and reports whether it was refused. Only two roles exist, the empty one and
-// RoleViewer, and a conn keeps the role its first attach frame gave it.
+// and reports whether it was refused. Three roles exist, the empty one,
+// RoleViewer and RoleAgent, and a conn keeps the role and the pane its first
+// attach frame gave it.
 func (s *server) viewerAttachRefused(cl *client, m wire.Msg) bool {
-	if m.Role != "" && m.Role != wire.RoleViewer {
+	if m.Role != "" && m.Role != wire.RoleViewer && m.Role != wire.RoleAgent {
 		s.refuseViewer(cl, m, refuseRoleUnknown)
+		return true
+	}
+	if m.Role == wire.RoleAgent && m.Pane == "" {
+		s.refuseViewer(cl, m, refuseAgentNoPane)
 		return true
 	}
 	if cl.attached && m.Role != cl.role {
 		s.refuseViewer(cl, m, refuseRoleChange)
+		return true
+	}
+	if cl.attached && m.Role == wire.RoleAgent && m.Pane != cl.pane {
+		s.refuseViewer(cl, m, refuseAgentPaneChange)
 		return true
 	}
 	if cl.attached && m.Role == wire.RoleViewer && (m.Input != cl.input || m.Control != cl.control) {
@@ -259,8 +333,12 @@ func (s *server) broadcastBytes(m wire.Msg) {
 			// A client that asked for records reads its content as records.
 			continue
 		}
-		if cl.role != wire.RoleViewer {
+		if !subscribes(cl.role) {
 			cl.deliver(m)
+			continue
+		}
+		if !cl.seesPane(m.Target) {
+			// An agent's lane carries its own pane and no other.
 			continue
 		}
 		s.byteToViewerLocked(cl, m)
@@ -358,7 +436,7 @@ func (s *server) broadcastViewerScreens(ids []string) {
 	s.mu.Lock()
 	attached := false
 	for cl := range s.clients {
-		if cl.role == wire.RoleViewer {
+		if subscribes(cl.role) {
 			attached = true
 			break
 		}
@@ -370,7 +448,7 @@ func (s *server) broadcastViewerScreens(ids []string) {
 	s.sendScreens(ids, func(m wire.Msg) {
 		s.mu.Lock()
 		for cl := range s.clients {
-			if cl.role == wire.RoleViewer {
+			if subscribes(cl.role) && cl.seesPane(m.Target) {
 				s.deliverPictureLocked(cl, m)
 			}
 		}
@@ -384,8 +462,10 @@ func (s *server) broadcastViewerScreens(ids []string) {
 // holds s.mu.
 func (s *server) broadcastPictureLocked(m wire.Msg) {
 	for cl := range s.clients {
-		if cl.role == wire.RoleViewer {
-			s.deliverPictureLocked(cl, m)
+		if subscribes(cl.role) {
+			if cl.seesPane(m.Target) {
+				s.deliverPictureLocked(cl, m)
+			}
 			continue
 		}
 		cl.deliver(m)
@@ -457,7 +537,7 @@ func (s *server) flushBufferedLocked(cl *client, id string) {
 // The caller holds s.mu.
 func (s *server) resetPaneSeqLocked(id string) {
 	for cl := range s.clients {
-		if cl.role != wire.RoleViewer {
+		if !subscribes(cl.role) || !cl.seesPane(id) {
 			continue
 		}
 		for _, f := range cl.buffered[id] {

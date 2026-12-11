@@ -127,6 +127,21 @@ The envelope has forty five fields.
 | `Exit` (`exit`) | the pane's exit code. |
 | `WaitReason` (`waitReason`) | how a `wait` ended: `mark`, `children` or `dead`. |
 | `Sizing` (`sizing`) | whether this client sizes the layout panes. |
+| `Role` (`role`) | the attach frame's role: empty for the sizing client, `viewer` for a subscription, `agent` for one pane. |
+| `Input`, `Control` (`input`, `control`) | a viewer's input and topology rights. |
+| `Pane` (`pane`) | the one pane an `agent` attach frame names. |
+
+## The roles
+
+The attach frame's `role` fixes what a connection may do for its whole life, and a second attach frame that moves it is refused.
+
+| role | reads | types | changes the layout | sizes the session | reaches |
+| --- | --- | --- | --- | --- | --- |
+| empty | yes | yes | yes | yes | every pane |
+| `viewer` | yes | with `input` | with `control` | never | every pane |
+| `agent` | yes | yes | never | never | the one pane in `pane` |
+
+The default is refusal: an action no allowlist names is not run by a subscription, so a new request action cannot quietly hand one the layout or the session's size. An `agent` is a viewer with input rights and one pane: every request whose `target` is set must name that pane, and the pane is fixed for the connection the way the role is.
 
 ## The action matrix
 

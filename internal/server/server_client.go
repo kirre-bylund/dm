@@ -54,6 +54,10 @@ type client struct {
 	// without it may read and, with input, type, but not split, close or
 	// select. It never allows a size.
 	control bool
+	// pane is the agent role's one pane from the attach frame. Every request
+	// that names a pane must name this one, and it is fixed for the conn's
+	// life the way the role is. Empty for every other role.
+	pane string
 	// recs is true once this client asked for the record lane. It then draws
 	// from records: no bytes frame and no picture is sent to it, and a queue
 	// that cannot take the next record evicts it instead of dropping into a
