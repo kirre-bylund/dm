@@ -141,7 +141,9 @@ func (s *server) serveKeys(cl *client, m wire.Msg) {
 	// target is the pane the active window has focus, or, for an agent,
 	// the one pane its role reaches. A target that names a float takes
 	// the keys instead: the client is typing into its own floating
-	// command.
+	// command. An agent never takes that branch: a float id is the
+	// caller's, so another client can open one under the agent's pane
+	// id, and the lookup would route the agent's own keys into it.
 	s.mu.Lock()
 	id := m.Target
 	if id == "" {
@@ -150,7 +152,10 @@ func (s *server) serveKeys(cl *client, m wire.Msg) {
 			id = cl.pane
 		}
 	}
-	f := s.floats[id]
+	var f *floatProc
+	if cl.role != wire.RoleAgent {
+		f = s.floats[id]
+	}
 	pc := s.panes[id]
 	s.mu.Unlock()
 	if f != nil {

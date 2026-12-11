@@ -188,18 +188,18 @@ func (s *server) paneInfoLocked(id string, rect layout.Rect) wire.PaneInfo {
 	return info
 }
 
-// paneHomeLocked locates the workspace and window that own a pane, with their
-// indices. A shelved pane has no window, so ok is false and the shelf is the
-// caller's other case. The caller holds s.mu.
-func (s *server) paneHomeLocked(id string) (ws *session.Workspace, w *session.Window, wsAt, wAt int, ok bool) {
-	for i, ws := range s.st.Workspaces {
-		for j, w := range ws.Windows {
+// paneHomeLocked locates the workspace and window that own a pane. A shelved
+// pane has no window, so ok is false and the shelf is the caller's other case.
+// The caller holds s.mu.
+func (s *server) paneHomeLocked(id string) (ws *session.Workspace, w *session.Window, ok bool) {
+	for _, ws := range s.st.Workspaces {
+		for _, w := range ws.Windows {
 			if layout.FindLeaf(w.Root, id) {
-				return ws, w, i, j, true
+				return ws, w, true
 			}
 		}
 	}
-	return nil, nil, 0, 0, false
+	return nil, nil, false
 }
 
 // windowRectsLocked is one window's layout geometry, whatever workspace it is
@@ -248,17 +248,24 @@ func (s *server) projectSnapshotLocked(pane string, snap *wire.Snapshot) *wire.S
 	out.Windows = []wire.WindowInfo{}
 	out.Workspace = ""
 	out.ActiveWindow = 0
-	switch ws, w, _, wAt, ok := s.paneHomeLocked(pane); {
+	switch ws, w, ok := s.paneHomeLocked(pane); {
 	case ok:
 		out.Workspace = ws.Name
-		out.ActiveWindow = wAt
+		// The projected window list holds this one window, so its index is
+		// zero whatever the pane's window is in the session's own list: an
+		// index outside the slice names no window a consumer can resolve.
+		out.ActiveWindow = 0
 		out.Windows = []wire.WindowInfo{{ID: w.ID, Name: w.Name, Named: w.Named, Layout: w.Layout}}
 		out.Sync = w.Sync
 		out.Panes = []wire.PaneInfo{s.paneInfoLocked(pane, s.windowRectsLocked(ws, w)[pane])}
 	default:
 		// A shelved pane has no window and no rect, and the shelf flag is the
-		// whole of its place.
+		// whole of its place. A pane that is in neither a window nor the shelf
+		// has left the session: the projection fails closed with no pane at
+		// all, rather than leaving the shallow copy's sibling metadata in the
+		// broadcast snapshot and the list replies.
 		out.Sync = false
+		out.Panes = nil
 		for _, id := range s.st.Shelf {
 			if id != pane {
 				continue
