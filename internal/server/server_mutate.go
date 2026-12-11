@@ -229,35 +229,15 @@ type writeOpts struct {
 }
 
 func (s *server) writeTo(id, text string, o writeOpts) error {
-	s.mu.Lock()
-	pc := s.panes[id]
-	known := s.paneInTreeLocked(id)
-	s.mu.Unlock()
-	if !known {
-		return fmt.Errorf("no pane %q", id)
-	}
-	if pc == nil {
-		// A pane can exist in the layout but not be adopted yet.
-		if err := s.ensurePane(id); err != nil {
-			return err
-		}
-		s.watchPane(id)
-		s.mu.Lock()
-		pc = s.panes[id]
-		s.mu.Unlock()
-	}
-	if pc == nil {
-		return fmt.Errorf("no pane %q", id)
+	pc, err := s.livePaneConn(id)
+	if err != nil {
+		return err
 	}
 	s.mu.Lock()
 	dsts, synced := s.syncDestsLocked(id)
 	s.mu.Unlock()
 	if !synced {
-		err := pc.send(wire.Msg{Action: "write", Msg: text, Enter: o.enter, Paste: o.paste})
-		if err != nil {
-			s.rearmPaneWatcher(id)
-		}
-		return err
+		return s.sendToPane(pc, wire.Msg{Action: "write", Msg: text, Enter: o.enter, Paste: o.paste})
 	}
 	for _, p := range dsts {
 		if err := p.send(wire.Msg{Action: "write", Msg: text, Enter: o.enter, Paste: o.paste}); err != nil {
@@ -265,6 +245,65 @@ func (s *server) writeTo(id, text string, o writeOpts) error {
 		}
 	}
 	return nil
+}
+
+// livePaneConn resolves a pane's live connection, adopting a pane that is in
+// the layout but not yet running. It is the one door the write paths take, so
+// the single-pane path and the synced one refuse a dead pane the same way.
+func (s *server) livePaneConn(id string) (*paneConn, error) {
+	s.mu.Lock()
+	pc := s.panes[id]
+	known := s.paneInTreeLocked(id)
+	s.mu.Unlock()
+	if !known {
+		return nil, fmt.Errorf("no pane %q", id)
+	}
+	if pc == nil {
+		// A pane can exist in the layout but not be adopted yet.
+		if err := s.ensurePane(id); err != nil {
+			return nil, err
+		}
+		s.watchPane(id)
+		s.mu.Lock()
+		pc = s.panes[id]
+		s.mu.Unlock()
+	}
+	if pc == nil {
+		return nil, fmt.Errorf("no pane %q", id)
+	}
+	return pc, nil
+}
+
+// sendToPane writes one frame to one pane conn and re-arms a wedged pane's
+// watcher when the send fails, the way every single-pane write does.
+func (s *server) sendToPane(pc *paneConn, m wire.Msg) error {
+	if err := pc.send(m); err != nil {
+		s.rearmPaneWatcher(pc.id)
+		return err
+	}
+	return nil
+}
+
+// writeToPane is the write path that never leaves one pane: an agent's write
+// reaches the pane it names and no sibling of a synced window. Synchronize
+// panes is the operator's gesture over a window the agent does not own, so it
+// is not a second route to a pane outside the role's scope.
+func (s *server) writeToPane(id, text string, o writeOpts) error {
+	pc, err := s.livePaneConn(id)
+	if err != nil {
+		return err
+	}
+	return s.sendToPane(pc, wire.Msg{Action: "write", Msg: text, Enter: o.enter, Paste: o.paste})
+}
+
+// writeToFor is the write path one client's request takes: an agent's write
+// stays in its own pane, and every other client keeps the synced fan-out it
+// has always had.
+func (s *server) writeToFor(cl *client, id, text string, o writeOpts) error {
+	if cl.role == wire.RoleAgent {
+		return s.writeToPane(id, text, o)
+	}
+	return s.writeTo(id, text, o)
 }
 
 // syncPaneIDsLocked returns the pane ids a synced write must reach: nil when
@@ -315,11 +354,7 @@ func (s *server) sendKeys(id string, keys []byte) error {
 		return fmt.Errorf("no pane %q", id)
 	}
 	if !synced {
-		err := pc.send(wire.Msg{Action: "write", Keys: keys})
-		if err != nil {
-			s.rearmPaneWatcher(id)
-		}
-		return err
+		return s.sendToPane(pc, wire.Msg{Action: "write", Keys: keys})
 	}
 	for _, p := range dsts {
 		if err := p.send(wire.Msg{Action: "write", Keys: keys}); err != nil {
@@ -327,6 +362,27 @@ func (s *server) sendKeys(id string, keys []byte) error {
 		}
 	}
 	return nil
+}
+
+// sendKeysPane is the keys path that never leaves one pane: an agent's keys
+// reach the pane it names and no sibling of a synced window.
+func (s *server) sendKeysPane(id string, keys []byte) error {
+	s.mu.Lock()
+	pc := s.panes[id]
+	s.mu.Unlock()
+	if pc == nil {
+		return fmt.Errorf("no pane %q", id)
+	}
+	return s.sendToPane(pc, wire.Msg{Action: "write", Keys: keys})
+}
+
+// sendKeysFor is the keys path one client's frame takes: an agent's keys stay
+// in its own pane, and every other client keeps the synced fan-out.
+func (s *server) sendKeysFor(cl *client, id string, keys []byte) error {
+	if cl.role == wire.RoleAgent {
+		return s.sendKeysPane(id, keys)
+	}
+	return s.sendKeys(id, keys)
 }
 
 // synchronizePanes toggles the active window's sync flag, or sets it when on

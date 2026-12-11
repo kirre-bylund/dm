@@ -159,8 +159,9 @@ func (s *server) serveKeys(cl *client, m wire.Msg) {
 		return
 	}
 	// A synced window takes the keys in every live pane of it; the
-	// off path keeps writing to the one named pane.
-	_ = s.sendKeys(id, m.Keys)
+	// off path keeps writing to the one named pane. An agent never
+	// takes the synced fan-out: its keys stay in its own pane.
+	_ = s.sendKeysFor(cl, id, m.Keys)
 }
 
 // serveResize applies one resize frame: a float, a shelved pane, a claimed
@@ -258,7 +259,7 @@ func (s *server) attach(cl *client, m wire.Msg) {
 		}
 	}
 	s.mu.Unlock()
-	cl.deliver(wire.Msg{Type: "snapshot", Snap: snap})
+	cl.deliver(wire.Msg{Type: "snapshot", Snap: snapshotForClient(cl, snap)})
 	var changed bool
 	if viewer {
 		changed = s.subscribeScreens(cl, ids)
@@ -271,7 +272,7 @@ func (s *server) attach(cl *client, m wire.Msg) {
 		s.mu.Lock()
 		snap = s.snapshotLocked()
 		s.mu.Unlock()
-		cl.deliver(wire.Msg{Type: "snapshot", Snap: snap})
+		cl.deliver(wire.Msg{Type: "snapshot", Snap: snapshotForClient(cl, snap)})
 	}
 	// History is not pushed at attach: the ring is 512 KiB per pane, and a
 	// nested client would carry it through the outer pty. The client asks for
@@ -394,7 +395,7 @@ func (s *server) resyncClient(cl *client) {
 		cl.resetScreensLocked()
 	}
 	s.mu.Unlock()
-	cl.deliver(wire.Msg{Type: "snapshot", Snap: snap})
+	cl.deliver(wire.Msg{Type: "snapshot", Snap: snapshotForClient(cl, snap)})
 	if viewer {
 		s.subscribeScreens(cl, ids)
 		return

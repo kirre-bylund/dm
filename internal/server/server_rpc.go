@@ -6,6 +6,8 @@ import (
 	"log"
 	"strings"
 
+	"dm/internal/layout"
+	"dm/internal/layoutdoc"
 	"dm/internal/wire"
 )
 
@@ -213,9 +215,14 @@ func (s *server) reqTermColours(cl *client, m wire.Msg) {
 // reqList answers the list / ls action.
 func (s *server) reqList(cl *client, m wire.Msg) {
 	s.mu.Lock()
-	snap := s.snapshotLocked()
+	snap := snapshotForClient(cl, s.snapshotLocked())
 	tree := cloneTree(s.st.ActiveWindow().Root)
 	s.mu.Unlock()
+	if cl.role == wire.RoleAgent {
+		// The tree is an aggregate read too: an agent lists its own leaf and
+		// no sibling.
+		tree = &layout.Node{Pane: cl.pane}
+	}
 	s.reply(cl, m, map[string]any{"snapshot": snap, "tree": tree}, nil)
 }
 
@@ -227,7 +234,29 @@ func (s *server) reqLayout(cl *client, m wire.Msg) {
 	s.mu.Lock()
 	doc := s.captureLayoutLocked()
 	s.mu.Unlock()
+	if cl.role == wire.RoleAgent {
+		// A layout document is the whole session's shape and launch data: an
+		// agent gets the one pane its role names and no sibling's folder.
+		doc = projectLayout(doc, cl.pane)
+	}
 	s.reply(cl, m, map[string]any{"layout": doc}, nil)
+}
+
+// projectLayout is a layout document cut to one pane: one workspace, one
+// window, one leaf. It copies the document, so a projection never mutates the
+// capture it was built from.
+func projectLayout(doc *layoutdoc.Doc, pane string) *layoutdoc.Doc {
+	if doc == nil {
+		return nil
+	}
+	out := &layoutdoc.Doc{Version: doc.Version, Name: doc.Name, Panes: map[string]layoutdoc.Pane{}}
+	if p, ok := doc.Panes[pane]; ok {
+		out.Panes[pane] = p
+	}
+	ws := layoutdoc.Workspace{Name: doc.Name, Active: 0}
+	ws.Windows = []layoutdoc.Window{{Name: doc.Name, Focus: pane, Root: &layout.Node{Pane: pane}}}
+	out.Workspaces = []layoutdoc.Workspace{ws}
+	return out
 }
 
 // reqWebInfo answers the web-info action.

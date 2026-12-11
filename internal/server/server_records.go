@@ -77,6 +77,15 @@ func (s *server) recordSubLocked(cl *client, target string) (already bool, err e
 	if s.recClients == nil {
 		s.recClients = map[*client]bool{}
 	}
+	if cl.role == wire.RoleAgent {
+		// An agent subscribes to its own pane. A targetless subscription means
+		// every pane in the session, which is the scope the role exists to
+		// close, so it binds to the agent's pane instead of the session.
+		if target != "" && target != cl.pane {
+			return false, fmt.Errorf("%s", refuseAgentScope)
+		}
+		target = cl.pane
+	}
 	ids := s.sessionPaneIDsLocked()
 	if target != "" {
 		if !slices.Contains(ids, target) {

@@ -141,7 +141,23 @@ The attach frame's `role` fixes what a connection may do for its whole life, and
 | `viewer` | yes | with `input` | with `control` | never | every pane |
 | `agent` | yes | yes | never | never | the one pane in `pane` |
 
-The default is refusal: an action no allowlist names is not run by a subscription, so a new request action cannot quietly hand one the layout or the session's size. An `agent` is a viewer with input rights and one pane: every request whose `target` is set must name that pane, and the pane is fixed for the connection the way the role is.
+The default is refusal: an action no allowlist names is not run by a subscription, so a new request action cannot quietly hand one the layout or the session's size.
+
+An `agent` is a viewer with input rights and one pane, and the pane is fixed for the connection the way the role is. Its scope is a predicate rather than a list of actions, so it holds on every path a target travels:
+
+| path | what the scope does |
+| --- | --- |
+| a request whose `target` is set | refused unless the target resolves to the agent's pane; an `ask-*` or `form-*` target is resolved through the store to the pane that owns the object, so the handler still receives the object id |
+| a `keys` frame | the same scope, and an empty target is the agent's own pane rather than the active window's focus |
+| `write-to`, `exec`, `keys` and `secret-type` on a synced window | the write reaches the agent's pane alone: synchronization is the operator's gesture over a window the agent does not own |
+| the picture and byte lane | `seesPane` drops another pane's `bytes`, `screen`, `scrub`, `replay` and `exit` |
+| a snapshot broadcast or resync | projected to the agent's pane: its own tree leaf, pane info, ask and form, and no sibling's |
+| aggregate reads: `list`, `ls`, `ask-list`, `form-list`, `list-panes`, `status` with no target, `layout` | projected to the agent's pane |
+| `record-sub` | bound to the agent's pane; a targetless subscription is the agent's pane, never the session |
+| `web-info` | refused: the URL carries the session's web token, and the HTTP API behind it reaches every pane |
+| `focus`, `focus-dir`, `next-pane`, `prev-pane` | refused: they ignore `target`, so they would move the session's selection |
+
+The general lesson, worth carrying to any future role: a rights model that gates on request actions is not the same as a rights model that gates on targets. The first is a list; the second is a predicate that must hold on every path a target can travel — request, frame type, broadcast, replay, aggregate read and credential-bearing read.
 
 ## The action matrix
 

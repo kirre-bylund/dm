@@ -440,10 +440,32 @@ func (s *server) reloadConfig() error {
 // config carries an explicit default-fold node. An absent node leaves each
 // window's saved fold state alone.
 
+// broadcastLocked hands one frame to every client, projected to what each
+// client's role may see. It is the session's one fan-out, so a role's scope
+// holds on every path a frame travels: a frame that names a pane reaches only
+// the clients whose lane carries that pane, and a snapshot reaches an agent as
+// its own pane. The caller holds s.mu.
 func (s *server) broadcastLocked(m wire.Msg) {
 	for c := range s.clients {
-		c.deliver(m)
+		s.deliverScopedLocked(c, m)
 	}
+}
+
+// deliverScopedLocked queues one frame to a client, holding the role's scope:
+// an agent takes its own pane's frames and its own pane's snapshot, and no
+// other. Every other role takes the frame unchanged. The caller holds s.mu.
+func (s *server) deliverScopedLocked(cl *client, m wire.Msg) {
+	if cl.role == wire.RoleAgent {
+		switch m.Type {
+		case "snapshot":
+			m.Snap = snapshotForClient(cl, m.Snap)
+		case "bytes", "screen", "scrub", "replay", "exit":
+			if !cl.seesPane(m.Target) {
+				return
+			}
+		}
+	}
+	cl.deliver(m)
 }
 
 // connGone reports whether the peer has closed its side of a unix socket. The

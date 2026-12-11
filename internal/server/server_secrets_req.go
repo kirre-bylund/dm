@@ -477,7 +477,7 @@ func (s *server) secretType(cl *client, m wire.Msg) {
 		}
 	}
 	var missed []string
-	for _, id := range s.secretTypeDests(m.Target) {
+	for _, id := range s.secretTypeDests(cl, m.Target) {
 		if err, ok := failed[id]; ok {
 			missed = append(missed, fmt.Sprintf("%s (%v)", id, err))
 		}
@@ -490,7 +490,7 @@ func (s *server) secretType(cl *client, m wire.Msg) {
 	if warning != "" {
 		log.Print(warning)
 	}
-	if err := s.writeTo(m.Target, value, writeOpts{}); err != nil {
+	if err := s.writeToFor(cl, m.Target, value, writeOpts{}); err != nil {
 		s.reply(cl, m, nil, err)
 		return
 	}
@@ -515,8 +515,13 @@ func secretTypeShape(name, value string) error {
 }
 
 // secretTypeDests names the panes the keystrokes will reach: the whole
-// window when it is synced, the target alone otherwise.
-func (s *server) secretTypeDests(id string) []string {
+// window when it is synced, the target alone otherwise. An agent's type
+// reaches its own pane only, so the redaction set it is checked against is
+// the set its write reaches.
+func (s *server) secretTypeDests(cl *client, id string) []string {
+	if cl.role == wire.RoleAgent {
+		return []string{id}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if dsts := s.syncPaneIDsLocked(id); len(dsts) > 0 {

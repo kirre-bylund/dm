@@ -182,6 +182,53 @@ func (s *server) snapshotLocked() *wire.Snapshot {
 	return snap
 }
 
+// snapshotForClient is the snapshot a client may see: the session's own for
+// every role but an agent, and the agent's pane for an agent.
+func snapshotForClient(cl *client, snap *wire.Snapshot) *wire.Snapshot {
+	if cl.role != wire.RoleAgent || snap == nil {
+		return snap
+	}
+	return projectSnapshot(snap, cl.pane)
+}
+
+// projectSnapshot is the snapshot a role sees when its scope is one pane: the
+// same session, cut to that pane. The pane's own metadata, asks and forms stay,
+// the tree is that one leaf, and no sibling's id, name, question or submitted
+// answer travels. It copies the snapshot, so a broadcast hands every client its
+// own projection and two clients never share one slice.
+func projectSnapshot(snap *wire.Snapshot, pane string) *wire.Snapshot {
+	out := *snap
+	out.Root = &layout.Node{Pane: pane}
+	out.Focus = pane
+	out.Zoom = ""
+	out.ShelfActive = 0
+	out.Panes = nil
+	for _, p := range snap.Panes {
+		if p.ID == pane {
+			out.Panes = append(out.Panes, p)
+		}
+	}
+	out.All = nil
+	for _, p := range snap.All {
+		if p.ID == pane {
+			out.All = append(out.All, p)
+		}
+	}
+	out.Ask = nil
+	for _, a := range snap.Ask {
+		if a.Pane == pane {
+			out.Ask = append(out.Ask, a)
+		}
+	}
+	out.Form = nil
+	for _, f := range snap.Form {
+		if f.Pane == pane {
+			out.Form = append(out.Form, f)
+		}
+	}
+	return &out
+}
+
 // noteStatusChange stamps the second a pane's agent state moved. A repeat of
 // the same state is not a change, so a chatty program that reports working
 // every second keeps its first stamp.
