@@ -458,7 +458,7 @@ func (s *server) deliverScopedLocked(cl *client, m wire.Msg) {
 	if cl.role == wire.RoleAgent {
 		switch m.Type {
 		case "snapshot":
-			m.Snap = snapshotForClient(cl, m.Snap)
+			m.Snap = s.snapshotForClient(cl, m.Snap)
 		case "bytes", "screen", "scrub", "replay", "exit":
 			if !cl.seesPane(m.Target) {
 				return

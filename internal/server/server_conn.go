@@ -110,12 +110,15 @@ func (s *server) serveAttach(cl *client, m wire.Msg) bool {
 	// The role joins the registry in the same step as the client, so
 	// a pane byte that lands between the two never reaches a viewer
 	// as if it were the sizing client. attach sets the same values
-	// again.
-	cl.role = m.Role
-	cl.input, cl.control = roleRights(m.Role, m.Input, m.Control)
-	cl.pane = m.Pane
+	// again, and installing the role revokes the record subscriptions
+	// the conn held before it: state that predates the role must not
+	// outlive it.
+	closing := s.installRoleLocked(cl, m)
 	s.clients[cl] = true
 	s.mu.Unlock()
+	for _, c := range closing {
+		_ = c.Close()
+	}
 	s.attach(cl, m)
 	return true
 }
@@ -219,10 +222,11 @@ func (s *server) attach(cl *client, m wire.Msg) {
 	viewer := subscribes(m.Role)
 	s.mu.Lock()
 	// The role is fixed for the conn's life, and the input flag is only read
-	// for a subscription: a sizing client always has input.
-	cl.role = m.Role
-	cl.input, cl.control = roleRights(m.Role, m.Input, m.Control)
-	cl.pane = m.Pane
+	// for a subscription: a sizing client always has input. Installing it here
+	// too, so a re-attach of the same role is idempotent, and revoking the
+	// subscriptions the role cannot reach: a pane the client subscribed to
+	// before its attach must not keep streaming under the new scope.
+	closing := s.installRoleLocked(cl, m)
 	if !viewer && m.Cols > 20 && m.Rows > 5 {
 		cl.cols, cl.rows = m.Cols, m.Rows
 	}
@@ -235,6 +239,9 @@ func (s *server) attach(cl *client, m wire.Msg) {
 	// claims otherwise. A viewer never wins the role.
 	s.setSizerLocked(cl)
 	s.mu.Unlock()
+	for _, c := range closing {
+		_ = c.Close()
+	}
 	s.pushSizer()
 	// A client that overflows later resyncs from a picture instead of a
 	// backlog: one snapshot, then one screen per pane.
@@ -258,8 +265,9 @@ func (s *server) attach(cl *client, m wire.Msg) {
 			ids = []string{cl.pane}
 		}
 	}
+	scoped := s.snapshotForClient(cl, snap)
 	s.mu.Unlock()
-	cl.deliver(wire.Msg{Type: "snapshot", Snap: snapshotForClient(cl, snap)})
+	cl.deliver(wire.Msg{Type: "snapshot", Snap: scoped})
 	var changed bool
 	if viewer {
 		changed = s.subscribeScreens(cl, ids)
@@ -270,9 +278,9 @@ func (s *server) attach(cl *client, m wire.Msg) {
 		// The pane's alt or mouse mode changed since the snapshot was built.
 		// Send a fresh one so the client's pane info is not one event stale.
 		s.mu.Lock()
-		snap = s.snapshotLocked()
+		scoped = s.snapshotForClient(cl, s.snapshotLocked())
 		s.mu.Unlock()
-		cl.deliver(wire.Msg{Type: "snapshot", Snap: snapshotForClient(cl, snap)})
+		cl.deliver(wire.Msg{Type: "snapshot", Snap: scoped})
 	}
 	// History is not pushed at attach: the ring is 512 KiB per pane, and a
 	// nested client would carry it through the outer pty. The client asks for
@@ -394,8 +402,9 @@ func (s *server) resyncClient(cl *client) {
 		}
 		cl.resetScreensLocked()
 	}
+	scoped := s.snapshotForClient(cl, snap)
 	s.mu.Unlock()
-	cl.deliver(wire.Msg{Type: "snapshot", Snap: snapshotForClient(cl, snap)})
+	cl.deliver(wire.Msg{Type: "snapshot", Snap: scoped})
 	if viewer {
 		s.subscribeScreens(cl, ids)
 		return

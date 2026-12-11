@@ -215,7 +215,7 @@ func (s *server) reqTermColours(cl *client, m wire.Msg) {
 // reqList answers the list / ls action.
 func (s *server) reqList(cl *client, m wire.Msg) {
 	s.mu.Lock()
-	snap := snapshotForClient(cl, s.snapshotLocked())
+	scoped := s.snapshotForClient(cl, s.snapshotLocked())
 	tree := cloneTree(s.st.ActiveWindow().Root)
 	s.mu.Unlock()
 	if cl.role == wire.RoleAgent {
@@ -223,7 +223,7 @@ func (s *server) reqList(cl *client, m wire.Msg) {
 		// no sibling.
 		tree = &layout.Node{Pane: cl.pane}
 	}
-	s.reply(cl, m, map[string]any{"snapshot": snap, "tree": tree}, nil)
+	s.reply(cl, m, map[string]any{"snapshot": scoped, "tree": tree}, nil)
 }
 
 // reqLayout answers the layout action.

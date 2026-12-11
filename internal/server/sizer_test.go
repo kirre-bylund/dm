@@ -427,6 +427,15 @@ func (f *sizerFixture) viewer(t *testing.T, cols, rows int, input bool) *sizerCl
 // attach runs the real serve loop for one conn and sends it m.
 func (f *sizerFixture) attach(t *testing.T, m wire.Msg) *sizerClient {
 	t.Helper()
+	c := f.dial(t)
+	c.send(t, m)
+	return c
+}
+
+// dial runs the real serve loop for one conn and hands it to the test with no
+// frame sent yet, so a test can drive the frames that precede an attach.
+func (f *sizerFixture) dial(t *testing.T) *sizerClient {
+	t.Helper()
 	srv, cli := net.Pipe()
 	served := &servedConn{Conn: srv, served: make(chan struct{})}
 	go f.s.serve(served)
@@ -443,9 +452,6 @@ func (f *sizerFixture) attach(t *testing.T, m wire.Msg) *sizerClient {
 			c.frames <- m
 		}
 	}()
-	if err := wire.WriteMsg(cli, m); err != nil {
-		t.Fatalf("attach: %v", err)
-	}
 	return c
 }
 

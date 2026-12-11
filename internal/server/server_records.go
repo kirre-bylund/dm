@@ -378,8 +378,12 @@ func (s *server) dropRecordConn(id string, rc *recConn) {
 }
 
 // fanOutRecord hands one pane's record to every client that asked for that
-// pane. A client's own queue bounds it: a slow one is evicted by that bound and
-// never holds this goroutine, the pane conn or another client.
+// pane and whose role still reaches it. The role check is not redundant with
+// the subscription map: a subscription can predate the role, so a client may
+// hold a pane its attach frame narrowed away from, and only seesPane proves the
+// lane the record travels is the client's own. A client's own queue bounds it: a
+// slow one is evicted by that bound and never holds this goroutine, the pane
+// conn or another client.
 func (s *server) fanOutRecord(id string, m wire.Msg) {
 	if len(m.Rec) == 0 {
 		return
@@ -387,7 +391,7 @@ func (s *server) fanOutRecord(id string, m wire.Msg) {
 	s.mu.Lock()
 	out := wire.Msg{Type: "record", Target: id, Rec: m.Rec}
 	for cl := range s.recClients {
-		if cl.recPanes[id] {
+		if cl.recPanes[id] && cl.seesPane(id) {
 			_ = cl.deliver(out)
 		}
 	}
@@ -395,7 +399,8 @@ func (s *server) fanOutRecord(id string, m wire.Msg) {
 }
 
 // fanOutRecordDrop tells every client on the lane that one pane will send no
-// records, so a renderer says so instead of showing nothing.
+// records, so a renderer says so instead of showing nothing. Like fanOutRecord,
+// it tells only the clients whose role reaches the pane.
 func (s *server) fanOutRecordDrop(id string) {
 	rec, err := json.Marshal(map[string]any{
 		"v": wire.RecordVersion, "t": "drop", "reason": "pane", "records": 1,
@@ -406,7 +411,7 @@ func (s *server) fanOutRecordDrop(id string) {
 	s.mu.Lock()
 	out := wire.Msg{Type: "record", Target: id, Rec: rec}
 	for cl := range s.recClients {
-		if cl.recPanes[id] {
+		if cl.recPanes[id] && cl.seesPane(id) {
 			_ = cl.deliver(out)
 		}
 	}
