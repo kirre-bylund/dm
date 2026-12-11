@@ -207,7 +207,9 @@ func (s *server) reqStatus(cl *client, m wire.Msg) {
 	pc := s.panes[m.Target]
 	s.mu.Unlock()
 	if m.Target == "" {
-		s.reply(cl, m, s.statuses(), nil)
+		// The untargeted read is the whole fleet's status, keyed by pane id:
+		// an agent's fleet is its own pane.
+		s.reply(cl, m, statusesFor(cl, s.statuses()), nil)
 		return
 	}
 	if pc == nil {
@@ -217,12 +219,25 @@ func (s *server) reqStatus(cl *client, m wire.Msg) {
 	s.reply(cl, m, pc.status(), nil)
 }
 
+// statusesFor is the fleet status a client may read: the session's own for
+// every role but an agent, and the agent's pane for an agent.
+func statusesFor(cl *client, all map[string]wire.Status) map[string]wire.Status {
+	if cl.role != wire.RoleAgent {
+		return all
+	}
+	out := make(map[string]wire.Status, 1)
+	if st, ok := all[cl.pane]; ok {
+		out[cl.pane] = st
+	}
+	return out
+}
+
 // reqWriteTo answers the write-to / exec action.
 func (s *server) reqWriteTo(cl *client, m wire.Msg) {
 	if m.Action == "exec" {
 		m.Enter = true
 	}
-	if err := s.writeTo(m.Target, m.Msg, writeOpts{enter: m.Enter, paste: m.Paste}); err != nil {
+	if err := s.writeToFor(cl, m.Target, m.Msg, writeOpts{enter: m.Enter, paste: m.Paste}); err != nil {
 		s.reply(cl, m, nil, err)
 		return
 	}
@@ -231,7 +246,7 @@ func (s *server) reqWriteTo(cl *client, m wire.Msg) {
 
 // reqKeys answers the keys action.
 func (s *server) reqKeys(cl *client, m wire.Msg) {
-	if err := s.sendKeys(m.Target, m.Keys); err != nil {
+	if err := s.sendKeysFor(cl, m.Target, m.Keys); err != nil {
 		s.reply(cl, m, nil, err)
 		return
 	}

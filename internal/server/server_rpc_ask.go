@@ -55,5 +55,22 @@ func (s *server) reqAskClose(cl *client, m wire.Msg) {
 
 // reqAskList answers the ask-list action.
 func (s *server) reqAskList(cl *client, m wire.Msg) {
-	s.reply(cl, m, ask.ListReply{Asks: s.askList()}, nil)
+	s.reply(cl, m, ask.ListReply{Asks: s.askListFor(cl)}, nil)
+}
+
+// askListFor is the ask list a client may read: the store's own for every role
+// but an agent, and the agent's pane's asks for an agent. An ask carries the
+// question text the operator was shown, so a sibling's ask is sibling data.
+func (s *server) askListFor(cl *client) []ask.Request {
+	asks := s.askList()
+	if cl.role != wire.RoleAgent {
+		return asks
+	}
+	out := asks[:0]
+	for _, a := range asks {
+		if a.Pane == cl.pane {
+			out = append(out, a)
+		}
+	}
+	return out
 }

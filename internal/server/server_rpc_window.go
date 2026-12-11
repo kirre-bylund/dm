@@ -119,7 +119,23 @@ func (s *server) reqListWorkspaces(cl *client, m wire.Msg) {
 
 // reqListPanes answers the list-panes action.
 func (s *server) reqListPanes(cl *client, m wire.Msg) {
-	s.reply(cl, m, map[string]any{"panes": s.paneList()}, nil)
+	s.reply(cl, m, map[string]any{"panes": s.paneListFor(cl)}, nil)
+}
+
+// paneListFor is the fleet a client may list: the session's own for every role
+// but an agent, and the agent's one pane for an agent.
+func (s *server) paneListFor(cl *client) []paneListInfo {
+	panes := s.paneList()
+	if cl.role != wire.RoleAgent {
+		return panes
+	}
+	out := panes[:0]
+	for _, p := range panes {
+		if p.ID == cl.pane {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // reqFocusWindow answers the focus-window action.

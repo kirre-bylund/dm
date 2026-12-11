@@ -49,6 +49,16 @@ const (
 	// refuseAgentNoPane refuses an agent attach that names no pane: the role is
 	// a scope, and a scope with no pane is the whole session.
 	refuseAgentNoPane = "agent refused: the agent role names one pane, and this attach frame named none"
+	// refuseAgentWeb refuses web-info to an agent: the URL it carries is the
+	// session's web token, and the HTTP API behind it reaches every pane, so
+	// the credential would undo the scope the role exists to hold.
+	refuseAgentWeb = "agent refused the request: web-info carries the session's web token, " +
+		"which reaches every pane; attach as a viewer for the session"
+	// refuseAgentNavigation refuses the selection actions to an agent: they
+	// ignore the target they are sent, so a focus or a cycle would move the
+	// session's selection, and a workspace or window with it.
+	refuseAgentNavigation = "agent refused the request: an agent does not move the selection, " +
+		"it stays with the sizing client and the CLI"
 )
 
 // viewerReads are the request actions a viewer may run: the reads, the pictures
@@ -123,11 +133,44 @@ func roleRights(role string, input, control bool) (bool, bool) {
 	return true, true
 }
 
+// agentNavigation are the selection actions an agent may not run. They ignore
+// the target they are sent, so a target that names the agent's own pane proves
+// nothing: next-pane and prev-pane cycle the window's focus, focus-dir reaches
+// a neighbour, and focus activates a pane's workspace and window.
+var agentNavigation = map[string]bool{
+	"focus": true, "focus-dir": true, "next-pane": true, "prev-pane": true,
+}
+
+// targetPane is the pane a request's target names. Most actions name a pane
+// directly. The ask and form actions name an ask or a form, so their target is
+// resolved to the pane that owns it: the scope is the same pane, and the
+// handler still receives the object id it was sent. An id that names nothing
+// resolves to itself, which no pane id equals, so an unresolvable target is
+// refused rather than waved through.
+func (s *server) targetPane(action, target string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch action {
+	case "ask-answer", "ask-await", "ask-close":
+		if i := s.st.AskIndex(target); i >= 0 {
+			return s.st.Ask[i].Pane
+		}
+	case "form-answer", "form-await", "form-close":
+		if i := s.st.FormIndex(target); i >= 0 {
+			return s.st.Form[i].Pane
+		}
+	}
+	return target
+}
+
 // agentScopeRefused answers a frame whose target is not the agent's pane and
 // reports whether it was refused. An empty target names no pane, so it is not
 // a scope escape and is left to the action.
 func (s *server) agentScopeRefused(cl *client, m wire.Msg) bool {
-	if cl.role != wire.RoleAgent || m.Target == "" || m.Target == cl.pane {
+	if cl.role != wire.RoleAgent || m.Target == "" {
+		return false
+	}
+	if s.targetPane(m.Action, m.Target) == cl.pane {
 		return false
 	}
 	s.refuseViewer(cl, m, refuseAgentScope)
@@ -147,6 +190,21 @@ func layoutRefusal(role string) string {
 // names is not run by a viewer, so a new request action cannot quietly hand one
 // the layout or the session's size.
 func (s *server) viewerReqRefused(cl *client, m wire.Msg) bool {
+	if cl.role == wire.RoleAgent {
+		// web-info answers with the URL that carries the session's web token,
+		// and the HTTP API behind it reaches every pane: the credential would
+		// undo the scope the role exists to hold.
+		if m.Action == "web-info" {
+			s.refuseViewer(cl, m, refuseAgentWeb)
+			return true
+		}
+		// The selection actions ignore their target, so they are refused by
+		// name rather than by the scope check they would pass.
+		if agentNavigation[m.Action] {
+			s.refuseViewer(cl, m, refuseAgentNavigation)
+			return true
+		}
+	}
 	if s.agentScopeRefused(cl, m) {
 		return true
 	}
