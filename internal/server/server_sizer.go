@@ -27,7 +27,7 @@ type paneSize struct {
 // for. A viewer never wins the role, so a session with only viewers attached
 // has no sizing client at all. The caller holds s.mu.
 func (s *server) setSizerLocked(cl *client) bool {
-	if cl != nil && cl.role == wire.RoleViewer {
+	if cl != nil && subscribes(cl.role) {
 		return false
 	}
 	if s.sizer == cl {
@@ -48,7 +48,7 @@ func (s *server) setSizerLocked(cl *client) bool {
 func (s *server) newestClientLocked() *client {
 	var best *client
 	for cl := range s.clients {
-		if cl.role == wire.RoleViewer {
+		if subscribes(cl.role) {
 			continue
 		}
 		if best == nil || cl.seq > best.seq {
@@ -86,7 +86,7 @@ func (s *server) pushSizer() {
 // a client's own screen resize, and it is consumed either way.
 func (s *server) claimPaneSize(cl *client, m wire.Msg) {
 	id, cols, rows := m.Target, m.Cols, m.Rows
-	if cl.role == wire.RoleViewer {
+	if subscribes(cl.role) {
 		s.refuseViewer(cl, m, refuseViewerSize)
 		return
 	}
