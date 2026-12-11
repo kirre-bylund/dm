@@ -2,6 +2,8 @@ package server
 
 import (
 	"errors"
+	"net"
+	"slices"
 
 	"dm/internal/layout"
 	"dm/internal/wire"
@@ -59,6 +61,24 @@ const (
 	// session's selection, and a workspace or window with it.
 	refuseAgentNavigation = "agent refused the request: an agent does not move the selection, " +
 		"it stays with the sizing client and the CLI"
+	// refuseAgentUnknownPane refuses an agent attach whose pane this session
+	// does not hold. The pane is the whole scope, so it is validated against
+	// the session's own layout and shelf before it is stored: an unvalidated
+	// string would reach PaneSockAt, and a path-shaped one would dial another
+	// session's socket.
+	refuseAgentUnknownPane = "agent refused: the attach frame's pane is not a pane of this session, " +
+		"name a pane in its layout or shelf"
+	// refuseAgentMessages refuses the box read and subscribe actions to an
+	// agent: each takes a reader pane from its own body and leaves a watch
+	// under it, so an agent could advance or park a sibling's cursor, and the
+	// entries themselves are the session's whole log.
+	refuseAgentMessages = "agent refused the request: the box is session-wide, and its reader " +
+		"identity would park or advance another pane's watch; attach as a viewer for the session"
+	// refuseAgentWorkspaces refuses list-workspaces to an agent: it names every
+	// workspace, every project and every window, which no single pane's scope
+	// covers.
+	refuseAgentWorkspaces = "agent refused the request: the workspace list is the whole session, " +
+		"attach as a viewer for the session"
 )
 
 // viewerReads are the request actions a viewer may run: the reads, the pictures
@@ -141,6 +161,24 @@ var agentNavigation = map[string]bool{
 	"focus": true, "focus-dir": true, "next-pane": true, "prev-pane": true,
 }
 
+// agentAggregateRefused are the reads an agent may not run at all, because
+// their reply is the session's shape and no projection of it is one pane's
+// scope. Each is refused by name: an empty target passes the scope check and
+// these handlers ignore the target anyway.
+var agentAggregateRefused = map[string]string{
+	// list-workspaces names every workspace, its project and every window in
+	// it. An agent has one pane and one window, so there is no honest cut.
+	"list-workspaces": refuseAgentWorkspaces,
+	// The box reads carry the reader pane in their own body rather than in
+	// Target, so the scope check cannot see the pane they name, and each one
+	// leaves a watch under it: an agent could advance or park a sibling's
+	// cursor. The entries they return are the session's whole log besides.
+	"msg-list":     refuseAgentMessages,
+	"msg-wait":     refuseAgentMessages,
+	"msg-sub":      refuseAgentMessages,
+	"msg-watchers": refuseAgentMessages,
+}
+
 // targetPane is the pane a request's target names. Most actions name a pane
 // directly. The ask and form actions name an ask or a form, so their target is
 // resolved to the pane that owns it: the scope is the same pane, and the
@@ -208,6 +246,12 @@ func (s *server) viewerReqRefused(cl *client, m wire.Msg) bool {
 	if s.agentScopeRefused(cl, m) {
 		return true
 	}
+	if cl.role == wire.RoleAgent {
+		if line, refused := agentAggregateRefused[m.Action]; refused {
+			s.refuseViewer(cl, m, line)
+			return true
+		}
+	}
 	if viewerReads[m.Action] {
 		return false
 	}
@@ -242,6 +286,14 @@ func (s *server) viewerAttachRefused(cl *client, m wire.Msg) bool {
 		s.refuseViewer(cl, m, refuseAgentNoPane)
 		return true
 	}
+	if m.Role == wire.RoleAgent && !s.paneHeld(m.Pane) {
+		// The pane is the whole scope, so it is validated against this
+		// session's own layout and shelf before it is stored. An unchecked
+		// string would reach PaneSockAt, where a path-shaped id resolves to
+		// another session's socket.
+		s.refuseViewer(cl, m, refuseAgentUnknownPane)
+		return true
+	}
 	if cl.attached && m.Role != cl.role {
 		s.refuseViewer(cl, m, refuseRoleChange)
 		return true
@@ -255,6 +307,63 @@ func (s *server) viewerAttachRefused(cl *client, m wire.Msg) bool {
 		return true
 	}
 	return false
+}
+
+// paneHeld reports whether id names a pane this session holds: a leaf of any
+// window's layout, or a member of the shelf. It is the one membership test an
+// attach-time pane id is validated against, so no string that is not a pane of
+// this session can become a socket path downstream. It takes s.mu itself.
+func (s *server) paneHeld(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.paneHeldLocked(id)
+}
+
+// paneHeldLocked is paneHeld under a held lock. The caller holds s.mu.
+func (s *server) paneHeldLocked(id string) bool {
+	if id == "" {
+		return false
+	}
+	if s.paneInTreeLocked(id) {
+		return true
+	}
+	return slices.Contains(s.st.Shelf, id)
+}
+
+// installRoleLocked makes the attach frame's role the client's, and revokes the
+// state that predates it. A connection can ask for the record lane before its
+// first attach, so it may hold subscriptions to panes the role it is about to
+// take can never reach; those are released here, before the lane can carry a
+// sibling's records under the new scope. It returns the pane conns the caller
+// must close after unlocking. The caller holds s.mu.
+func (s *server) installRoleLocked(cl *client, m wire.Msg) []net.Conn {
+	cl.role = m.Role
+	cl.input, cl.control = roleRights(m.Role, m.Input, m.Control)
+	cl.pane = m.Pane
+	if cl.role == wire.RoleAgent {
+		return s.revokeForeignRecordsLocked(cl)
+	}
+	return nil
+}
+
+// revokeForeignRecordsLocked drops a client's record subscriptions to panes its
+// role cannot reach, and closes a pane's relay when no client wants it any
+// more. The caller holds s.mu and closes the returned conns after unlocking.
+func (s *server) revokeForeignRecordsLocked(cl *client) []net.Conn {
+	var closing []net.Conn
+	for id := range cl.recPanes {
+		if cl.seesPane(id) {
+			continue
+		}
+		delete(cl.recPanes, id)
+		if s.recPanes == nil || s.paneWantedLocked(id) {
+			continue
+		}
+		if c := s.forgetRecordLocked(id); c != nil {
+			closing = append(closing, c)
+		}
+	}
+	return closing
 }
 
 // Pane coverage

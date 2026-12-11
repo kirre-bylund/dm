@@ -148,12 +148,15 @@ An `agent` is a viewer with input rights and one pane, and the pane is fixed for
 | path | what the scope does |
 | --- | --- |
 | a request whose `target` is set | refused unless the target resolves to the agent's pane; an `ask-*` or `form-*` target is resolved through the store to the pane that owns the object, so the handler still receives the object id |
+| the attach frame's `pane` | validated against the session's own layout and shelf **before** the role is installed; a string the session does not hold is refused, so no unvalidated id ever reaches a pane socket path |
 | a `keys` frame | the same scope, and an empty target is the agent's own pane rather than the active window's focus |
 | `write-to`, `exec`, `keys` and `secret-type` on a synced window | the write reaches the agent's pane alone: synchronization is the operator's gesture over a window the agent does not own |
 | the picture and byte lane | `seesPane` drops another pane's `bytes`, `screen`, `scrub`, `replay` and `exit` |
-| a snapshot broadcast or resync | projected to the agent's pane: its own tree leaf, pane info, ask and form, and no sibling's |
+| a snapshot broadcast or resync | projected to the agent's pane: its own tree leaf, pane info, ask and form, and no sibling's. The pane info is built from its owning window and the live state, so its grid and its alt/mouse/paste flags survive while that window is in the background, and `windows`, `workspace` and `activeWindow` are rebuilt from that window rather than kept from the active one |
 | aggregate reads: `list`, `ls`, `ask-list`, `form-list`, `list-panes`, `status` with no target, `layout` | projected to the agent's pane |
-| `record-sub` | bound to the agent's pane; a targetless subscription is the agent's pane, never the session |
+| `list-workspaces` | refused: it names every workspace, project and window, and no cut of it is one pane |
+| `msg-list`, `msg-wait`, `msg-sub`, `msg-watchers` | refused: each carries its reader pane in the request body rather than in `target`, so the scope check cannot see it, and each leaves or advances a watch under that pane |
+| `record-sub` | bound to the agent's pane; a targetless subscription is the agent's pane, never the session. Subscriptions taken before the attach are revoked when the role is installed, and the fan-out re-checks `seesPane`, so state that predates the role cannot outlive it |
 | `web-info` | refused: the URL carries the session's web token, and the HTTP API behind it reaches every pane |
 | `focus`, `focus-dir`, `next-pane`, `prev-pane` | refused: they ignore `target`, so they would move the session's selection |
 
