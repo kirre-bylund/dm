@@ -331,19 +331,37 @@ func (s *server) paneHeldLocked(id string) bool {
 }
 
 // installRoleLocked makes the attach frame's role the client's, and revokes the
-// state that predates it. A connection can ask for the record lane before its
-// first attach, so it may hold subscriptions to panes the role it is about to
-// take can never reach; those are released here, before the lane can carry a
-// sibling's records under the new scope. It returns the pane conns the caller
-// must close after unlocking. The caller holds s.mu.
+// state that predates it. A connection can ask for the record lane or open a
+// float before its first attach, so it may hold subscriptions and own a float
+// pinned to panes the role it is about to take can never reach; those are
+// released here, before either lane can carry a sibling's output under the new
+// scope. It returns the pane conns the caller must close after unlocking. The
+// caller holds s.mu.
 func (s *server) installRoleLocked(cl *client, m wire.Msg) []net.Conn {
 	cl.role = m.Role
 	cl.input, cl.control = roleRights(m.Role, m.Input, m.Control)
 	cl.pane = m.Pane
 	if cl.role == wire.RoleAgent {
+		s.revokeForeignFloatsLocked(cl)
 		return s.revokeForeignRecordsLocked(cl)
 	}
 	return nil
+}
+
+// revokeForeignFloatsLocked stops the floats a client owns whose id its role
+// cannot reach. A float delivers its bytes and its exit frame straight to its
+// owner, not through the broadcast fan-out, so a float opened on a sibling pane
+// before the first attach would keep feeding a pane-scoped agent after the role
+// was installed. The float is stopped rather than orphaned: its output has no
+// reader left, and leaving the process running would leak it. The caller holds
+// s.mu; stopFloat only signals, so it is safe to call here.
+func (s *server) revokeForeignFloatsLocked(cl *client) {
+	for id, f := range s.floats {
+		if f.owner != cl || cl.seesPane(id) {
+			continue
+		}
+		s.stopFloat(f)
+	}
 }
 
 // revokeForeignRecordsLocked drops a client's record subscriptions to panes its
