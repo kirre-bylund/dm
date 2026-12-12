@@ -43,6 +43,14 @@ func TestAltArrowEncodings(t *testing.T) {
 		// The escape-doubled form of a plain key still nests, which is what a
 		// terminal without an alt encoding sends for alt+enter.
 		{"alt+enter by escape", "\x1b\r", "alt+enter", 2},
+
+		// The same modifier form names the other keys a terminal spells this way:
+		// a modified home, end, delete or page key. Without these the sequence
+		// is consumed whole and the key does nothing.
+		{"ctrl+end", "\x1b[1;5F", "ctrl+end", 6},
+		{"ctrl+home", "\x1b[1;5H", "ctrl+home", 6},
+		{"ctrl+pgup", "\x1b[5;5~", "ctrl+pgup", 6},
+		{"ctrl+delete", "\x1b[3;5~", "ctrl+delete", 6},
 	}
 	for _, c := range cases {
 		k, n, ok := Decode([]byte(c.in))
@@ -82,6 +90,7 @@ func TestAltArrowCountMatchesBytes(t *testing.T) {
 	for _, in := range []string{
 		"\x1b\x1b[A", "\x1b\x1b[B", "\x1b\x1b[C", "\x1b\x1b[D",
 		"\x1b[1;2A", "\x1b[1;3A", "\x1b[1;4A", "\x1b[1;5A", "\x1b[1;6A", "\x1b[1;7A", "\x1b[1;8A",
+		"\x1b[1;5H", "\x1b[1;5F", "\x1b[5;5~", "\x1b[3;5~",
 	} {
 		_, n, ok := Decode([]byte(in))
 		if !ok {

@@ -226,27 +226,43 @@ func decodeCSIu(seq []byte) (string, bool) {
 	return modName(name, mods-1)
 }
 
-// decodeCSIMods names a key from the CSI modifier form, ESC [ 1 ; mods A,
-// where mods is one plus a bit mask: 1 shift, 2 alt, 4 ctrl. The arrows are the
-// keys a terminal spells this way, so the final byte picks the key and the mask
-// composes the name. 3 is alt, so ESC [ 1 ; 3 A is alt+up.
+// decodeCSIMods names a key from the CSI modifier form, ESC [ code ; mods final,
+// where mods is one plus a bit mask: 1 shift, 2 alt, 4 ctrl. The final byte picks
+// the key and the mask composes the name. 3 is alt, so ESC [ 1 ; 3 A is alt+up.
 //
-// This is the same grammar decodeCSIu reads, for the final bytes a terminal
-// gives a modified arrow: it shares modName, so a mask cannot mean one thing in
-// one form and something else in the other.
+// The code is 1 for the keys with no parameter of their own, which is how a
+// terminal spells a modified arrow, home or end: ESC [ 1 ; 5 F is ctrl+end. The
+// codes 2 to 8 are the same modifier form for insert, delete, home, end, page up
+// and page down, which is what xterm sends and what a terminal in application
+// mode sends for them.
+//
+// This is the same grammar decodeCSIu reads: it shares modName, so a mask cannot
+// mean one thing in one form and something else in the other.
 func decodeCSIMods(seq []byte) (string, bool) {
 	if len(seq) < 5 || seq[1] != '[' {
 		return "", false
 	}
 	final := seq[len(seq)-1]
-	arrows := map[byte]string{'A': "up", 'B': "down", 'C': "right", 'D': "left"}
-	base, ok := arrows[final]
-	if !ok {
-		return "", false
+	keys := map[byte]map[string]string{
+		'A': {"1": "up"},
+		'B': {"1": "down"},
+		'C': {"1": "right"},
+		'D': {"1": "left"},
+		'H': {"1": "home", "7": "home"},
+		'F': {"1": "end", "8": "end"},
+		'~': {"2": "insert", "3": "delete", "5": "pgup", "6": "pgdown"},
 	}
 	body := string(seq[2 : len(seq)-1])
 	codePart, modsPart, hasMods := strings.Cut(body, ";")
-	if !hasMods || codePart != "1" {
+	if !hasMods {
+		return "", false
+	}
+	byCode, ok := keys[final]
+	if !ok {
+		return "", false
+	}
+	base, ok := byCode[codePart]
+	if !ok {
 		return "", false
 	}
 	mods, err := strconv.Atoi(modsPart)
