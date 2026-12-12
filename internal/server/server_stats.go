@@ -129,6 +129,11 @@ type statsReply struct {
 	// reader must not read a flat pair as "no save happened".
 	BoxSaves     int64 `json:"boxSaves"`
 	BoxSaveNanos int64 `json:"boxSaveNanos"`
+	// Stages is the per-stage summary of the stamped chunks this server
+	// forwarded: the queue and write halves of produce-to-write, which the
+	// producer's own stamp cannot separate. Its Chunks is the count every mean
+	// beside it is over, so a zero mean with zero chunks reads as unmeasured.
+	Stages stageStats `json:"stages"`
 }
 
 // reqStats answers the stats action.
@@ -260,6 +265,7 @@ func (s *server) statsReply() statsReply {
 	// never smaller than the sum of the rows below it.
 	out.Totals.FramesWritten = sessionFrames
 	out.Process = proc
+	out.Stages = s.stageSamples.snapshot()
 	return out
 }
 
@@ -297,6 +303,11 @@ func (c *client) statsOf() clientStats {
 // statsOptIn is the attach frame's res body for the stats action.
 type statsOptIn struct {
 	Stats bool `json:"stats"`
+	// Stamp asks for the stage stamp, and defaults to on when Stats is on. It
+	// exists so a benchmark can take the server counters without paying for
+	// the per-frame clock and lock the stamp costs: a run that prices the
+	// program must be able to leave the measurement out of it.
+	Stamp *bool `json:"stamp"`
 }
 
 // statsAsked reports whether an attach frame asked for the stats counters.
@@ -309,6 +320,26 @@ func statsAsked(res json.RawMessage) bool {
 		return false
 	}
 	return o.Stats
+}
+
+// stampsAsked reports whether an attach frame asked for the stage stamp. The
+// stats opt-in has to be on for it to mean anything: a stamp with no counters
+// would be a clock read whose answer nobody can read.
+func stampsAsked(res json.RawMessage) bool {
+	if len(res) == 0 {
+		return false
+	}
+	var o statsOptIn
+	if err := json.Unmarshal(res, &o); err != nil {
+		return false
+	}
+	if !o.Stats {
+		return false
+	}
+	if o.Stamp == nil {
+		return true
+	}
+	return *o.Stamp
 }
 
 // noteProducedLocked adds one forwarded bytes frame to its pane's count. The

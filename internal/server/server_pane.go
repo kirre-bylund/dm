@@ -216,5 +216,29 @@ func (s *server) adoptPane(id string, c net.Conn) error {
 	// A daemon that outlived a server has gone wherever its shell went, so
 	// ask it where that is instead of trusting the state file.
 	s.setPaneCwd(id, s.liveCwd(id))
+	// A stamped session arms the daemon it adopts, the same way the attach
+	// that asked arms the panes it already holds. Without this a pane split
+	// into a measured session would arrive unstamped and its frames would read
+	// as an unmeasured stage.
+	if s.stampWanted() {
+		s.armStampSub(id)
+	}
 	return nil
+}
+
+// stampWanted reports whether any client of this session asked for the stage
+// stamp, so an adopt in an unmeasured session pays no request.
+func (s *server) stampWanted() bool {
+	s.mu.Lock()
+	clients := make([]*client, 0, len(s.clients))
+	for cl := range s.clients {
+		clients = append(clients, cl)
+	}
+	s.mu.Unlock()
+	for _, cl := range clients {
+		if cl.stamped() {
+			return true
+		}
+	}
+	return false
 }
