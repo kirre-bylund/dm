@@ -242,6 +242,15 @@ func (s *ChunkStamp) Takes() bool {
 	return s != nil && s.Produced > 0 && s.Enqueued >= s.Produced
 }
 
+// TakesThrough reports whether the stamp carries its wire stages AND a decode
+// time at or after the enqueue. It is the one rule a reader applies to a stamp
+// it has just decoded, so the client and the server do not each keep a copy of
+// "the stages are in order": Takes holds the wire half and this adds the
+// reader's own leg, in the same place.
+func (s *ChunkStamp) TakesThrough(decoded int64) bool {
+	return s.Takes() && decoded >= s.Enqueued
+}
+
 // ReplayRange is the slice of a pane's ring a replay reply carries.
 type ReplayRange struct {
 	// Offset is the absolute byte index in the pane's stream where the

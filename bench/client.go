@@ -265,13 +265,13 @@ type stageLens struct {
 	Off int64
 }
 
-// add folds one frame's stamp into the client's stage samples. It uses
-// wire.ChunkStamp.Takes for the wire half rather than repeating its rule by
-// hand, so the two cannot drift: Takes is the one place that says what a whole
-// stamp on the wire looks like. The decode leg is checked here because it is
-// this client's own clock and the wire has no opinion on it.
+// add folds one frame's stamp into the client's stage samples. It asks
+// wire.ChunkStamp.TakesThrough, which is Takes plus the reader's own decode leg,
+// rather than restating either rule here: the wire package is the one place that
+// says what a whole stamp looks like, so this client and the server cannot drift
+// apart on it.
 func (s *stageLens) add(st *wire.ChunkStamp, decoded int64) {
-	if !st.Takes() || decoded < st.Enqueued {
+	if !st.TakesThrough(decoded) {
 		s.Off++
 		return
 	}

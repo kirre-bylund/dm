@@ -706,22 +706,26 @@ func (r *Rig) writeLayout(cfg, work string) ([]string, error) {
 func (r *Rig) loop() ([]Sample, error) {
 	out := bufio.NewWriter(r.opts.out())
 	defer out.Flush()
+	// The two baselines are taken BEFORE the ticker starts, not after. The
+	// producer baseline parses every status file, which costs hundreds of
+	// milliseconds on a grown file; a ticker started first would spend that
+	// read inside the first sample's window and every later sample would be
+	// divided by a window short by the read. That is the rig's own cost counted
+	// as the program's, which is the defect class this plan exists to prevent.
+	//
+	// The baseline also charges every byte the producers wrote while the
+	// session was booting to nobody rather than to second one, so the byte
+	// total the verdict divides by is the run's own output.
+	produced := &producedReader{}
+	prevProduced := produced.add(r.statuses)
+	// The CPU reading is a difference over the second, so the first one is
+	// taken here too, before the first tick opens the window.
+	r.prev = r.readCPU()
+
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var samples []Sample
 	var deliveredTotal int64
-	// The producer totals are read once before the first tick, so every byte
-	// the producers wrote while the session was booting is charged to nobody
-	// rather than to second one. Without this baseline the first sample carries
-	// about a second and a half of production and the byte total the verdict
-	// divides by is roughly ten percent too large. DriftPct reports the anomaly,
-	// but the figure must not depend on a reader noticing it.
-	produced := &producedReader{}
-	prevProduced := produced.add(r.statuses)
-	// The CPU reading is a difference over the second, so the first one is
-	// taken before the first tick. It is taken here rather than in boot, so
-	// the window is exactly the second each sample covers.
-	r.prev = r.readCPU()
 	for i := 1; i <= r.sc.Seconds(); i++ {
 		<-tick.C
 		s := r.sample(i)

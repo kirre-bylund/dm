@@ -123,12 +123,11 @@ func TestE1RefusesAZeroMeasurement(t *testing.T) {
 			s[0].PaneCPU = Unmeasured
 			return s
 		}()},
-		// The case the review found missing: a measured ZERO, which is what a
-		// broken /proc read or a server that never got scheduled produces. It
-		// is not a free run and it must not pass the line.
-		{"server measured zero", madeRun(5, 0, 0.01, 1<<20)},
-		{"pane measured zero", madeRun(5, 0.01, 0, 1<<20)},
-		{"both measured zero", madeRun(5, 0, 0, 1<<20)},
+		// A measured ZERO in every second, which is what a broken /proc read or
+		// a server that never got scheduled produces throughout a run.
+		{"server zero every second", madeRun(5, 0, 0.01, 1<<20)},
+		{"pane zero every second", madeRun(5, 0.01, 0, 1<<20)},
+		{"both zero every second", madeRun(5, 0, 0, 1<<20)},
 		// A counter that went backwards, which is what a restart produces. The
 		// rig turns that into Unmeasured per second, so a hand-built sample
 		// carrying a negative total is the other shape: the verdict must refuse
@@ -341,14 +340,17 @@ func TestE1(t *testing.T) {
 		if dirErr == nil {
 			// A record per run, so the median is reproducible from the files it
 			// was taken over. A second run of one commit is refused by the
-			// writer, which is the rule: the record names the run in its own
-			// directory so five runs of one case do not overwrite each other.
+			// writer, which is the rule the record documents for itself: the
+			// overwrite flag is the caller saying it means to replace a record,
+			// and a bulk path that always sets it silently destroys the first
+			// run. A fresh tree writes; a re-run reports what exists and says
+			// to clear the tree.
 			caseDir := filepath.Join(dir, hw.GitSHA+"-"+c.Corpus+"-"+strconv.Itoa(c.Secrets))
 			for i, res := range results {
 				res.Hardware = hw
 				res.RecordedAt = time.Now().UTC()
 				runDir := filepath.Join(caseDir, "run-"+strconv.Itoa(i+1))
-				if _, err := WriteResult(runDir, res, true); err != nil {
+				if _, err := WriteResult(runDir, res, false); err != nil {
 					t.Logf("%s secrets=%d run %d: not recorded: %v", c.Corpus, c.Secrets, i+1, err)
 				}
 			}
@@ -357,7 +359,7 @@ func TestE1(t *testing.T) {
 			t.Logf("%s secrets=%d run %d: %s", c.Corpus, c.Secrets, i+1, r.String())
 		}
 		out.Rows = append(out.Rows, v)
-		t.Logf("%s (median of %d, p99 %.1f%%)", v.String(), v.Runs, v.P99Percent)
+		t.Logf("%s (median of %d, max %.1f%%)", v.String(), v.Runs, v.MaxPercent)
 	}
 	var passed, failed, skipped int
 	for _, r := range out.Rows {
@@ -432,24 +434,26 @@ func TestE1RepeatDropsTheWarmRun(t *testing.T) {
 // were generated while nothing read a record into it; this is the mechanism
 // that makes the sentence true, and it fails rather than drifting.
 //
-// It skips when there is no record for this commit, which is the state of a
-// tree that has not run E1. A skip is not a pass: the page has no table to
-// contradict.
+// It compares against the NEWEST record set under bench/results, not against
+// HEAD. A record holds the commit that ran it, so pointing the guard at HEAD
+// made it skip at every commit after the one that holds the records: green
+// exactly when nothing had happened. It skips only when there is no record set
+// at all, which is a tree that has never run E1.
 func TestE1DocsMatchRecords(t *testing.T) {
 	dir, err := RecordDir()
 	if err != nil {
 		t.Skip("no record directory: " + err.Error())
 	}
-	sha := ReadHardware("..").GitSHA
-	if sha == "" {
-		t.Skip("no git sha for this tree")
+	sha, err := NewestRecordSHA(dir)
+	if err != nil {
+		t.Skip("no record set: " + err.Error())
 	}
 	var rows []E1Verdict
 	var hw Hardware
 	for i, c := range E1Cases() {
 		v, err := VerdictsFromRecords(c, dir, sha)
 		if err != nil {
-			t.Skipf("no record for %s secrets=%d at %s: %v", c.Corpus, c.Secrets, sha, err)
+			t.Fatalf("the newest record set %s is incomplete: %s secrets=%d: %v", sha, c.Corpus, c.Secrets, err)
 		}
 		rows = append(rows, v)
 		if i == 0 {
@@ -485,7 +489,10 @@ func TestE1DocsUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sha := ReadHardware("..").GitSHA
+	sha, err := NewestRecordSHA(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var rows []E1Verdict
 	var hw Hardware
 	for i, c := range E1Cases() {
@@ -539,7 +546,8 @@ func E1GeneratedBlock(hw Hardware, rows []E1Verdict) string {
 	b.WriteString("\n")
 	b.WriteString("Regenerate with:\n")
 	b.WriteString("\n")
-	b.WriteString("    DM_BENCH=1 go test ./bench/ -run 'TestE1$' -count=1\n")
+	b.WriteString("    rm -rf bench/results   # WriteResult refuses a second run of one sha\n")
+	b.WriteString("    DM_BENCH=1 DM_BENCH_PIN=2-5 go test ./bench/ -run 'TestE1$' -count=1\n")
 	b.WriteString("    go test ./bench/ -run TestE1DocsUpdate -count=1 -update\n")
 	b.WriteString("\n")
 	b.WriteString(e1BlockEnd)
@@ -556,4 +564,65 @@ func replaceBetweenMarkers(t *testing.T, page, block string) string {
 		t.Fatalf("the page has no %s ... %s block to replace", e1BlockStart, e1BlockEnd)
 	}
 	return page[:start] + block + page[end+len(e1BlockEnd):]
+}
+
+// TestE1RefusesAMixedZeroRun pins the review's own repro: a run with real
+// readings in some seconds and a zero in others. The earlier check rejected
+// only a zero TOTAL, so six zeroed seconds of ten turned a 50 percent FAIL into
+// a 20 percent PASS. Each count is asserted to be unmeasured, not a verdict.
+func TestE1RefusesAMixedZeroRun(t *testing.T) {
+	c := CorpusCase{Corpus: PlainCorpus}
+	// 0.1 + 0.15 CPU s per second over ten seconds is 25 percent of one core,
+	// so the clean run sits right at the line and the zeroed ones fall under
+	// it: the shape that flipped a FAIL to a PASS.
+	base := madeRun(10, 0.10, 0.15, 1<<20)
+	for _, zeroed := range []int{0, 5, 6, 7} {
+		samples := make([]Sample, len(base))
+		copy(samples, base)
+		for i := 0; i < zeroed && i < len(samples); i++ {
+			// A zero in BOTH halves, which is what a short window produces:
+			// the reading was taken over microseconds and found nothing.
+			samples[i].ServerCPU = 0
+			samples[i].PaneCPU = 0
+		}
+		v, _, err := VerdictE1(c, E1Scenario(c), samples)
+		if err != nil {
+			t.Fatalf("%d zeroed: %v", zeroed, err)
+		}
+		if zeroed == 0 {
+			if v.Pass == nil {
+				t.Fatalf("the clean run produced no verdict: %s", v.Reason)
+			}
+			continue
+		}
+		if v.Pass != nil {
+			t.Fatalf("%d of %d seconds zeroed produced a verdict %+v, want unmeasured: six broken seconds must not turn a FAIL into a PASS",
+				zeroed, len(samples), v)
+		}
+		if !strings.Contains(v.Reason, "zero CPU reading") {
+			t.Fatalf("%d zeroed: the reason does not name the zero reading: %q", zeroed, v.Reason)
+		}
+	}
+}
+
+// TestE1RefusesAZeroWindow proves a run with no measured window is refused
+// rather than rescued by the tick count. An earlier version fell back to
+// len(samples), which published a broken measurement under a guessed
+// denominator.
+func TestE1RefusesAZeroWindow(t *testing.T) {
+	c := CorpusCase{Corpus: PlainCorpus}
+	samples := madeRun(5, 0.01, 0.01, 1<<20)
+	for i := range samples {
+		samples[i].WindowSeconds = 0
+	}
+	v, _, err := VerdictE1(c, E1Scenario(c), samples)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Pass != nil {
+		t.Fatalf("a run with no measured window produced a verdict %+v", v)
+	}
+	if !strings.Contains(v.Reason, "window") {
+		t.Fatalf("the reason does not name the missing window: %q", v.Reason)
+	}
 }

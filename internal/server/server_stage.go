@@ -50,11 +50,12 @@ type stageSummary struct {
 // once per stamped frame the writer put on the socket, never for a frame nobody
 // asked to have stamped.
 func (ss *stageSummary) note(produced, enqueued, written int64) {
-	// Takes is the wire's own rule for a stamp that crossed it, and it is
-	// asked here rather than restated: a server and a client that each carry
-	// their own copy of "produced before enqueued" is how the two drift.
+	// TakesThrough is the wire's own rule for a stamp that crossed it, plus
+	// this server's own write leg, and it is asked here rather than restated: a
+	// server and a client that each carry their own copy of "produced before
+	// enqueued" is how the two drift.
 	st := wire.ChunkStamp{Produced: produced, Enqueued: enqueued, Written: written}
-	if !st.Takes() || written < enqueued {
+	if !st.TakesThrough(written) {
 		// A stamp the pipeline did not produce in order is a clock step or a
 		// bug. It is counted as dropped rather than folded in as a negative,
 		// which one bad sample would otherwise use to pull a mean down.

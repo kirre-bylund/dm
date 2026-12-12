@@ -34,6 +34,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -114,11 +115,13 @@ type E1Verdict struct {
 	// frames.
 	PerFrame float64 `json:"cpuSecondsPerFrame"`
 	Pass     *bool   `json:"pass"`
-	// Runs is how many measured runs the median was taken over, and
-	// P99Percent is the largest core share among them. A single run sets Runs
-	// to one; a reduced row sets it above one.
+	// Runs is how many measured runs the median was taken over, and MaxPercent
+	// is the largest core share among them. It is named Max and not p99
+	// deliberately: with four runs there is no p99 to compute, and a field
+	// labelled p99 that holds the maximum is a statistic claiming a resolution
+	// the sample cannot support.
 	Runs       int     `json:"runs"`
-	P99Percent float64 `json:"p99Percent"`
+	MaxPercent float64 `json:"maxPercent"`
 	// Reason says why a row could not be measured, or how the median was
 	// reduced. Empty on a clean run.
 	Reason string `json:"reason,omitempty"`
@@ -159,12 +162,20 @@ func VerdictE1(c CorpusCase, sc Scenario, samples []Sample) (E1Verdict, Result, 
 	}
 	unmeasured := 0
 	zeros := 0
+	// busyZero counts the seconds the producers wrote bytes in but a CPU
+	// reading was zero anyway. That is the shape that matters: a run with real
+	// output and a broken reading beside it is not a cheap run, it is a run the
+	// rig failed to measure. Six such seconds turned a 50 percent FAIL into a
+	// 20 percent PASS before this count existed.
+	busyZero := 0
 	for _, s := range samples {
+		srvZero := s.ServerCPU == 0
+		paneZero := s.PaneCPU == 0
 		if s.ServerCPU == Unmeasured {
 			unmeasured++
 		} else {
 			v.ServerCPU += s.ServerCPU
-			if s.ServerCPU == 0 {
+			if srvZero {
 				zeros++
 			}
 		}
@@ -172,9 +183,12 @@ func VerdictE1(c CorpusCase, sc Scenario, samples []Sample) (E1Verdict, Result, 
 			unmeasured++
 		} else {
 			v.PaneCPU += s.PaneCPU
-			if s.PaneCPU == 0 {
+			if paneZero {
 				zeros++
 			}
+		}
+		if (srvZero || paneZero) && s.ProducedBytes > 0 {
+			busyZero++
 		}
 		v.Bytes += s.ProducedBytes
 		// The server frame count is cumulative in the sample, so the last one
@@ -189,10 +203,13 @@ func VerdictE1(c CorpusCase, sc Scenario, samples []Sample) (E1Verdict, Result, 
 		// not the time asked for.
 		v.WallSeconds += s.WindowSeconds
 	}
+	// A window of zero is not a run of no duration: it is a rig that failed to
+	// record one, and dividing by the tick count in its place would rescue a
+	// broken measurement and publish it under a guessed denominator. It is
+	// refused rather than guessed at.
 	if v.WallSeconds <= 0 {
-		// A run whose samples carry no window is a base that predates the
-		// field. Fall back to the tick count rather than dividing by zero.
-		v.WallSeconds = float64(len(samples))
+		v.Reason = "no measured window over the run: the samples carry no window, so the core share has no honest denominator"
+		return v, Result{}, nil
 	}
 	if unmeasured > 0 {
 		// A run with any unmeasured second cannot answer the pass line: the
@@ -202,6 +219,18 @@ func VerdictE1(c CorpusCase, sc Scenario, samples []Sample) (E1Verdict, Result, 
 	}
 	if v.Bytes <= 0 {
 		v.Reason = "the producers wrote no bytes, so there is no per-byte figure"
+		return v, Result{}, nil
+	}
+	// A zero reading in a second the producers wrote bytes in is a broken
+	// measurement, whatever the rest of the run says. A pane that produced
+	// output and used no CPU cannot exist, so the reading failed: the process
+	// was not scheduled yet, /proc answered nothing, or the window was too
+	// short. Rejecting only a zero TOTAL let six zeroed seconds of ten pass at
+	// 20 percent. The count is checked per second, not summed, because a total
+	// hides exactly this shape.
+	if busyZero > 0 {
+		v.Reason = fmt.Sprintf("%d of %d seconds produced bytes with a zero CPU reading: a broken measurement, not a free run",
+			busyZero, len(samples))
 		return v, Result{}, nil
 	}
 	// A measured zero is not a measurement. A server that never got scheduled,
@@ -246,7 +275,7 @@ func VerdictE1(c CorpusCase, sc Scenario, samples []Sample) (E1Verdict, Result, 
 	pass := v.Percent < E1PassPercent
 	v.Pass = &pass
 	v.Runs = 1
-	v.P99Percent = v.Percent
+	v.MaxPercent = v.Percent
 	return v, Result{Scenario: sc, Samples: samples}, nil
 }
 
@@ -301,9 +330,9 @@ func MedianE1(rows []E1Verdict) E1Verdict {
 	pass := out.Percent < E1PassPercent
 	out.Pass = &pass
 	out.Runs = len(measured)
-	// The p99 of the core share across the runs, so a median that looks fine
+	// The maximum core share across the runs, so a median that looks fine
 	// cannot hide one slow run. With one run it is that run.
-	out.P99Percent = measured[len(measured)-1].Percent
+	out.MaxPercent = measured[len(measured)-1].Percent
 	if skipped > 0 {
 		// The median is of the runs that measured; the count says how many did
 		// not, so a row built from two of five runs is not read as five.
@@ -325,7 +354,17 @@ func MeasureE1Repeat(c CorpusCase, opts Options) ([]E1Verdict, E1Verdict, []Resu
 	runs := make([]E1Verdict, 0, E1Repeat)
 	results := make([]Result, 0, E1Repeat)
 	for i := 0; i < E1Repeat; i++ {
-		v, res, err := MeasureE1(c, opts)
+		// Each run owns a fresh root. Reusing one across five runs lets the
+		// producers append to the same status files, so the next run's
+		// baseline read grows with everything the earlier runs wrote: by run
+		// five that read cost 1.4 seconds and the first sample's window
+		// collapsed to half a millisecond. A run measured in a tree another run
+		// has already filled is not the run the scenario describes.
+		runOpts := opts
+		if opts.Root != "" {
+			runOpts.Root = filepath.Join(opts.Root, "run-"+strconv.Itoa(i+1))
+		}
+		v, res, err := MeasureE1(c, runOpts)
 		if err != nil {
 			return runs, E1Verdict{}, results, err
 		}
@@ -442,4 +481,44 @@ func VerdictsFromRecords(c CorpusCase, resultsDir, sha string) (E1Verdict, error
 		measured = measured[1:]
 	}
 	return MedianE1(measured), nil
+}
+
+// NewestRecordSHA is the sha the newest E1 record set under dir is named for.
+// It is not HEAD: a record holds the commit that ran it, and every commit after
+// that one would otherwise make a drift guard skip. The newest set is the one
+// the page was last generated from, and the guard must compare against that.
+//
+// "Newest" is the lexically largest sha among the record directories' names,
+// which for git shas of the same length is not chronological. The distinction
+// does not matter here: what the guard needs is a set that exists in full, and
+// the selector prefers a sha that has all six cases over one that has fewer.
+func NewestRecordSHA(resultsDir string) (string, error) {
+	entries, err := os.ReadDir(resultsDir)
+	if err != nil {
+		return "", err
+	}
+	// caseCount counts the cases each sha has a directory for, so a half-written
+	// run cannot win.
+	caseCount := map[string]int{}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		// A directory is named <sha>-<corpus>-<secrets> or, from an older
+		// layout, just <sha>. Both are accepted.
+		name := e.Name()
+		if len(name) > 40 {
+			caseCount[name[:40]]++
+		}
+	}
+	best, bestCount := "", 0
+	for sha, n := range caseCount {
+		if n > bestCount || (n == bestCount && sha > best) {
+			best, bestCount = sha, n
+		}
+	}
+	if best == "" || bestCount == 0 {
+		return "", fmt.Errorf("bench: no record set under %s", resultsDir)
+	}
+	return best, nil
 }

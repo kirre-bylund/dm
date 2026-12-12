@@ -130,20 +130,21 @@ and p99 are taken over the other four, which is the validity rule's shape.
 
 Hardware line, from the record's own `hardware` block:
 
-    16 cores 13th Gen Intel(R) Core(TM) i5-13400F governor=powersave kernel=7.3.7-2-cachyos sha=566c6724c53b go1.27.4 pinned=2-5
+    16 cores 13th Gen Intel(R) Core(TM) i5-13400F governor=powersave kernel=7.3.7-2-cachyos sha=e5351c0b4130 go1.27.4 pinned=2-5; gitSHA: the tree has uncommitted changes, so this is the commit it was cut from, not the program it measured
 
 | corpus | secrets | server CPU | pane CPU | core share | server frames | lines/frame | us/frame | verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| plain | 0 | 6.160 s | 23.360 s | 307.6% | 307788 | 3.07 | 95.91 | FAIL |
-| plain | 50 | 5.140 s | 21.370 s | 311.0% | 289741 | 3.08 | 91.50 | FAIL |
-| sgr | 0 | 5.110 s | 19.480 s | 288.4% | 285040 | 3.13 | 86.27 | FAIL |
-| sgr | 50 | 5.120 s | 22.610 s | 312.4% | 275572 | 3.30 | 100.63 | FAIL |
-| osc | 0 | 6.490 s | 19.510 s | 293.3% | 348931 | 2.61 | 74.51 | FAIL |
-| osc | 50 | 6.290 s | 21.300 s | 299.3% | 326156 | 2.84 | 84.59 | FAIL |
+| plain | 0 | 5.830 s | 24.110 s | 299.4% | 286931 | 3.36 | 104.35 | FAIL |
+| plain | 50 | 5.050 s | 24.260 s | 293.1% | 246111 | 3.95 | 119.09 | FAIL |
+| sgr | 0 | 6.280 s | 23.570 s | 298.5% | 302162 | 3.19 | 98.79 | FAIL |
+| sgr | 50 | 5.830 s | 25.450 s | 312.8% | 285819 | 3.37 | 109.44 | FAIL |
+| osc | 0 | 6.510 s | 21.120 s | 276.3% | 316131 | 3.05 | 87.40 | FAIL |
+| osc | 50 | 6.090 s | 22.280 s | 283.7% | 294755 | 3.27 | 96.25 | FAIL |
 
 Regenerate with:
 
-    DM_BENCH=1 go test ./bench/ -run 'TestE1$' -count=1
+    rm -rf bench/results   # WriteResult refuses a second run of one sha
+    DM_BENCH=1 DM_BENCH_PIN=2-5 go test ./bench/ -run 'TestE1$' -count=1
     go test ./bench/ -run TestE1DocsUpdate -count=1 -update
 
 <!-- E1:generated:end -->
