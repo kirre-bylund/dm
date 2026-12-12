@@ -35,6 +35,14 @@ type Client struct {
 	lines     int64
 	latency   []time.Duration
 	tails     map[string][]byte
+	// stages holds the wire stamp stages this client measured: what the server
+	// queued and wrote, and what this process decoded. A frame with no stamp
+	// adds nothing, so an unarmed run pays one nil check per frame.
+	stages stageLens
+	// stageOffTotal is the cumulative count of out-of-order stamps, kept
+	// beside the per-window copy Take hands out: the window resets every
+	// second, and a defect has to be readable across the whole run.
+	stageOffTotal int64
 
 	reqM    sync.Mutex
 	nextID  int
@@ -61,6 +69,23 @@ func NewClient(name, sock string) (*Client, error) {
 	}, nil
 }
 
+// optInAsk is the attach frame's res body, per what the client wants counted.
+// Every rig client takes the server counters, because they cost a few
+// nanoseconds per frame and they are the only way to name a loss. The stage
+// stamp is different: it takes a clock read on every publish and a server lock
+// on every frame, so it is the measurement's own cost and a run that means to
+// price the program must be able to leave it off.
+func optInAsk(stamps bool) []byte {
+	if stamps {
+		return []byte(`{"stats":true}`)
+	}
+	return []byte(`{"stats":true,"stamp":false}`)
+}
+
+// Stamps is the attach option that asks for the stage stamp. Off means the
+// server counters still arrive and the stage stamp stays out of the run.
+type Stamps bool
+
 // Attach sends the attach frame. Every rig client is a viewer: it reads the
 // session and never sizes it, so M clients add no size negotiation to the run.
 // The res body asks for the server counters. A server that has no stats action
@@ -70,6 +95,19 @@ func (c *Client) Attach() error {
 		Type: "attach",
 		Role: wire.RoleViewer,
 		Res:  []byte(`{"stats":true}`),
+	}
+	return c.send(attach)
+}
+
+// AttachWith sends the attach frame asking for, or not asking for, the stage
+// stamp. A client that leaves it out is charged no clock read on the publish
+// path, which is what a run that prices the program rather than the measurement
+// wants.
+func (c *Client) AttachWith(stamps bool) error {
+	attach := wire.Msg{
+		Type: "attach",
+		Role: wire.RoleViewer,
+		Res:  optInAsk(stamps),
 	}
 	return c.send(attach)
 }
@@ -98,11 +136,21 @@ func (c *Client) Stream() error {
 // client's work beyond decoding, which is what "never render" means here.
 func (c *Client) count(m wire.Msg) {
 	var lines []time.Duration
+	// The decode stage is taken here, before the locks: it is the moment this
+	// process held the frame, and a wait on a mutex is this client's own cost
+	// rather than the stage's.
+	var decoded int64
+	if m.Stamp != nil {
+		decoded = time.Now().UnixNano()
+	}
 	c.mu.Lock()
 	c.frames++
 	if m.Type == "bytes" && len(m.Data) > 0 {
 		c.delivered += int64(len(m.Data))
 		lines = c.parseLocked(m.Target, m.Data)
+	}
+	if m.Stamp != nil {
+		c.stages.add(m.Stamp, decoded)
 	}
 	c.mu.Unlock()
 	if len(lines) > 0 {
@@ -202,6 +250,35 @@ func (c *Client) Request(m wire.Msg, wait time.Duration) (wire.Msg, error) {
 	}
 }
 
+// stageLens is the wire stamps one client measured, as duration slices in
+// nanoseconds. Queue is enqueued minus produced, and Read is decoded minus
+// enqueued: the second leg spans the socket write, the kernel and this
+// process's own read, which is why it cannot be split here. The server's
+// Written stage is known only after the frame left, so it rides the stats reply
+// rather than the frame itself; a client cannot see its own frame's write time
+// because the frame was marshalled before that write happened.
+type stageLens struct {
+	Queue []int64
+	Read  []int64
+	// Off counts the stamps whose stages did not come back in order, so a clock
+	// step or a bug is visible rather than folded into a negative sample.
+	Off int64
+}
+
+// add folds one frame's stamp into the client's stage samples. It uses
+// wire.ChunkStamp.Takes for the wire half rather than repeating its rule by
+// hand, so the two cannot drift: Takes is the one place that says what a whole
+// stamp on the wire looks like. The decode leg is checked here because it is
+// this client's own clock and the wire has no opinion on it.
+func (s *stageLens) add(st *wire.ChunkStamp, decoded int64) {
+	if !st.Takes() || decoded < st.Enqueued {
+		s.Off++
+		return
+	}
+	s.Queue = append(s.Queue, st.Enqueued-st.Produced)
+	s.Read = append(s.Read, decoded-st.Enqueued)
+}
+
 // Counters is one client's totals at the moment it is read, plus the latencies
 // it measured. The caller owns the returned slice.
 type Counters struct {
@@ -210,6 +287,11 @@ type Counters struct {
 	Delivered int64
 	Lines     int64
 	Latency   []time.Duration
+	// Stages is the wire-stamp samples this client took since the last call.
+	// Empty on a client that never armed the stamp. Stages.Off counts the
+	// stamps that did not come back in order, so the rig can report a stepped
+	// clock instead of folding it into a mean.
+	Stages stageLens
 }
 
 // Take returns what the client saw since the last call and starts a new
@@ -225,10 +307,23 @@ func (c *Client) Take() Counters {
 		Delivered: c.delivered,
 		Lines:     c.lines,
 		Latency:   c.latency,
+		Stages:    c.stages,
 	}
+	c.stageOffTotal += c.stages.Off
 	c.frames, c.delivered, c.lines, c.latency = 0, 0, 0, nil
+	c.stages = stageLens{}
 	return out
 }
 
 // Close shuts the socket, which ends Stream.
 func (c *Client) Close() error { return c.conn.Close() }
+
+// StagesOff reports how many stamps this client has received whose stages did
+// not read in order, over the whole run. It is cumulative rather than per
+// window: a clock step is one event, and a per-second count would hide it in
+// whichever second it did not happen in.
+func (c *Client) StagesOff() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stageOffTotal
+}

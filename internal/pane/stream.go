@@ -82,13 +82,23 @@ func (p *paneProc) syncFilter(f *osc.Filter) {
 
 // publishLocked feeds one clean chunk to the screen, the ring and the
 // subscribers, and arms the quiet flush. The caller holds p.mu.
+//
+// The stage stamp is taken here and only when a subscriber asked for it: the
+// clock read and the per-subscriber copy it forces are the measurement's own
+// cost, and a session nobody measures must not pay either. One read serves
+// every subscriber of this chunk, so the billed cost is one clock call per
+// publish rather than one per consumer.
 func (p *paneProc) publishLocked(b []byte) {
 	oldTransitions := p.vt.Grid().AltTransitions()
 	p.vt.Write(b)
 	p.ring.Write(b)
 	p.produced += int64(len(b))
 	p.published++
-	p.broadcastLocked(wire.Msg{Type: "bytes", Seq: p.published, Data: b})
+	frame := wire.Msg{Type: "bytes", Seq: p.published, Data: b}
+	if p.wantsStampsLocked() {
+		frame.Stamp = &wire.ChunkStamp{Seq: p.published, Produced: time.Now().UnixNano()}
+	}
+	p.broadcastLocked(frame)
 	p.schedulePicsLocked()
 	p.syncRecordsLocked()
 	p.armFlushLocked()
@@ -201,7 +211,17 @@ func (p *paneProc) broadcastLocked(m wire.Msg) {
 		if m.Type == "bytes" && (sc.pics || sc.recs) {
 			continue
 		}
-		_ = sc.send(m)
+		out := m
+		if out.Stamp != nil && !sc.stamps {
+			// The opt-in is per subscriber, so the frame is stripped on the
+			// way out for a conn that never asked. The copy matters: clearing
+			// the pointer on the shared frame would strip it for every
+			// subscriber after this one. The clock is still one read for the
+			// whole publish, and no unarmed conn sees a field it did not ask
+			// for.
+			out.Stamp = nil
+		}
+		_ = sc.send(out)
 	}
 }
 
@@ -321,4 +341,16 @@ func (p *paneProc) ptyFrame() ptyspawn.Pty {
 		}
 		time.Sleep(time.Millisecond)
 	}
+}
+
+// wantsStampsLocked reports whether any subscriber asked for the stage stamp,
+// so the pane pays one clock read per publish rather than one per subscriber.
+// The caller holds p.mu.
+func (p *paneProc) wantsStampsLocked() bool {
+	for sc := range p.subs {
+		if sc.stamps {
+			return true
+		}
+	}
+	return false
 }

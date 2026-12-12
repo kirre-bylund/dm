@@ -8,6 +8,11 @@
 // duration are fields, so an experiment varies them without touching this
 // code.
 //
+// A run records itself: a Result carries the scenario, the hardware line and
+// the samples, and WriteResult puts it in bench/results/<sha>.json at 0600. The
+// hardware line is what makes two runs comparable or visibly not, and a second
+// run of one commit is refused rather than silently replacing the first.
+//
 // The rig is opt-in, the way internal/esctest is opt-in. A test that runs it
 // skips unless DM_BENCH is set, so `go test ./...` stays green on a machine
 // that has no patience for a ten second soak.

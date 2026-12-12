@@ -391,6 +391,12 @@ type server struct {
 	// including conns that since left. Atomic: the writers add to it and the
 	// stats action reads it without holding c.mu.
 	framesOut atomic.Int64
+	// stageSamples is the per-stage summary the stats answer carries: the
+	// stages of every stamped chunk this server finished forwarding, kept as
+	// running counters so an answer costs no sort and no lock of its own.
+	// Guarded by its own mutex, taken once per stamped frame and never by a
+	// frame nobody asked to have stamped, so the unstamped path pays nothing.
+	stageSamples stageSummary
 	// startedAt is when this server began, so the stats answer can say how long
 	// the numbers below have been accumulating. Guarded by mu.
 	startedAt time.Time

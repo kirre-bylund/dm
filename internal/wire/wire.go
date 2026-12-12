@@ -148,6 +148,11 @@ type Msg struct {
 	// carries. It is nil when the request asked for the whole ring, so that
 	// reply stays the frame it always was.
 	Range *ReplayRange `json:"range,omitempty"`
+	// Stamp rides a bytes frame that a client asked to have stamped. It is a
+	// pointer so a frame nobody asked about carries no key at all: the hot
+	// path marshals exactly what it always did, and a nil stamp is the whole
+	// of the opt-in's cost when it is off.
+	Stamp *ChunkStamp `json:"stamp,omitempty"`
 	// Rec is one record of a pane's record stream, on a "record" frame. It is
 	// the pane's own JSON object, passed through untouched: a renderer reads
 	// the record, not a copy of it, so the envelope never restates its shape.
@@ -192,6 +197,50 @@ type Msg struct {
 // on the alternate screen painted. A pane daemon outlives the server that dials
 // it, so the name is the contract between them, and both sides read it here.
 const ActionAltFrames = "alt-frames"
+
+// ChunkStamp is one chunk's position in time as it crosses the pipeline.
+// Produced is set where the pane's write loop takes the bytes and Enqueued where
+// the server queues the frame for one client; both ride the wire, so a client
+// measures the two legs it can see. Written is when that client's socket write
+// returns, and Decoded when the client read the frame. Neither can ride this
+// frame: the stamp is marshalled before the write that would fill Written, and
+// the reader has its own clock. Written is therefore summed into the stats
+// reply's stage block, and Decoded is taken by the reading client.
+//
+// So the field carries two stages on the wire and the other two are recorded
+// where they happen. A reader comparing the halves must not expect all four in
+// one object.
+//
+// The times are nanoseconds since the unix epoch, the same base the producer's
+// own stamp uses, so a rig can subtract one stage from another across the three
+// processes on one host. Clock steps are possible; a step backwards shows up as
+// a stage that ran before the one ahead of it, which is why Takes refuses an
+// order the pipeline cannot produce rather than reporting a negative. The four
+// stages are read where they are taken and never re-derived later.
+type ChunkStamp struct {
+	// Seq orders the chunks of one pane, so a reader can say which frame a
+	// stage belongs to when two panes interleave.
+	Seq uint64 `json:"seq"`
+	// Produced is when the pane took the bytes to publish.
+	Produced int64 `json:"produced"`
+	// Enqueued is when the server put this frame in this client's queue.
+	Enqueued int64 `json:"enqueued,omitempty"`
+	// Written is when the socket write of this frame returned. It is filled on
+	// the writer's own copy after the frame left, so it never travels with
+	// this frame; the stats reply carries its sum.
+	Written int64 `json:"written,omitempty"`
+	// Decoded is when a client read the frame. It never crosses the wire: a
+	// client sets it on its own copy for its own reading.
+	Decoded int64 `json:"decoded,omitempty"`
+}
+
+// Takes reports whether the stamp carries the two stages that ride the wire, in
+// the order the pipeline produces them, so a reader that subtracts them cannot
+// report a negative. A stamp a stage has not reached carries a zero there, and
+// subtracting that would call the stage instantaneous rather than missing.
+func (s *ChunkStamp) Takes() bool {
+	return s != nil && s.Produced > 0 && s.Enqueued >= s.Produced
+}
 
 // ReplayRange is the slice of a pane's ring a replay reply carries.
 type ReplayRange struct {

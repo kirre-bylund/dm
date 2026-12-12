@@ -266,6 +266,12 @@ type subConn struct {
 	// sendTimeout bounds one write to the socket; zero uses subSendTimeout.
 	// A field, not a package var, so a test's stand-in lives on its own conn.
 	sendTimeout time.Duration
+
+	// stamps is true when this subscriber asked for the stage stamp on its
+	// bytes frames: it opted in to the measurement. A subscriber that never
+	// asked gets the frame it always got, with no stamp key and no clock read
+	// on the publish path. Guarded by the pane's mu, like pics and recs.
+	stamps bool
 }
 
 // send queues one frame and reports whether it went into the queue. A frame
