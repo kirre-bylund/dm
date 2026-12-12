@@ -282,6 +282,13 @@ type Sample struct {
 	ServerCPU float64   `json:"serverCpu"`
 	PaneCPU   float64   `json:"paneCpu"`
 	PaneCPUs  []float64 `json:"paneCpus"`
+	// FloorReadings counts the CPU readings in this second that sit below one
+	// clock tick, which is the resolution /proc counts at. A reading there is a
+	// valid zero at the measurement's floor, not an exact figure, and a run
+	// whose total is built mostly of floors says so rather than publishing a
+	// silent zero. A reading that is Unmeasured is not a floor: that process did
+	// not answer at all.
+	FloorReadings int `json:"floorReadings"`
 	// PaneRSS is one entry per pane daemon in panes order, and PaneRSSMax is
 	// the largest of them: a sum divided by a count hides the one daemon over
 	// its limit. A daemon the rig could not read is Unmeasured.
@@ -304,7 +311,7 @@ var SampleKeys = []string{
 	"resyncs", "staleMarks", "droppedBytes", "droppedPictures",
 	"framesWritten", "framesTotal", "windowSeconds", "stagesOff", "stages",
 	"goroutines", "rssBytes", "serverCpu", "paneCpu",
-	"paneCpus", "paneRss", "paneRssMax", "procSource", "statsSource",
+	"paneCpus", "floorReadings", "paneRss", "paneRssMax", "procSource", "statsSource",
 }
 
 // Rig is one run: the scratch session, the clients and the sample loop.
@@ -375,6 +382,13 @@ func cpuTicks(pid int) (int64, bool) {
 // clock ticks into seconds. Linux reports it through AT_CLKTCK, which is 100 on
 // every architecture dm builds for, and it is not settable from userspace.
 const clockTicks = 100
+
+// ReadFloorSeconds is the smallest CPU figure a /proc reading can distinguish
+// from zero: one clock tick. Everything below it is reported as a floor, not as
+// an exact number, because /proc counts whole ticks and a live process that
+// spent less than one in a second is indistinguishable from one that spent
+// none.
+const ReadFloorSeconds = 1.0 / clockTicks
 
 // readCPU takes one CPU reading for the server and for every pane daemon. A
 // pane id whose daemon has gone is left out of the map, so the difference a
@@ -471,6 +485,47 @@ func cpuSeconds(now, before int64) float64 {
 		return Unmeasured
 	}
 	return float64(now-before) / clockTicks
+}
+
+// CPUSample is one process's CPU over one window, with the fact that makes the
+// figure mean something kept beside it.
+//
+// The invariant, stated once here because this is the type every reading passes
+// through: a CPU reading is valid exactly when the process answered /proc at
+// BOTH ends of the window. That is the whole rule. It follows from it that:
+//
+//   - A reading of zero from a live process is VALID. /proc counts whole clock
+//     ticks, so a process that spent under one tick in the second reports the
+//     same counter at both ends. That is a real measurement of a sub-tick cost,
+//     not a broken one. A pane at 1 KB/s does it most seconds.
+//   - A reading below one tick cannot be told from zero, so it is a valid zero
+//     with Floor set, and the floor is recorded rather than rounded away
+//     silently.
+//   - A process that did not answer at either end is Unmeasured, which is a
+//     different fact from zero and is never folded into a total.
+//   - Whether bytes were produced in the second is not part of the rule. Output
+//     is not evidence about a process's CPU: a quiet pane still spends ticks,
+//     and a busy one can round to zero. A second with no output must neither
+//     pass nor refuse a run on that ground alone.
+//
+// The count of sub-floor readings is carried up to the verdict so a run whose
+// total is built mostly of floors can say so instead of publishing a zero as if
+// it were exact.
+type CPUSample struct {
+	// Seconds is the difference over the window, or Unmeasured.
+	Seconds float64
+	// Floor is true when Seconds is below ReadFloorSeconds: the reading is a
+	// valid zero at the measurement's resolution, not an exact one.
+	Floor bool
+}
+
+// cpuSample turns two ticks into a CPUSample under the invariant above.
+func cpuSample(now, before int64) CPUSample {
+	sec := cpuSeconds(now, before)
+	if sec == Unmeasured {
+		return CPUSample{Seconds: Unmeasured}
+	}
+	return CPUSample{Seconds: sec, Floor: sec < ReadFloorSeconds}
 }
 
 // Run boots a scratch session for sc, attaches the clients, samples once per
@@ -856,8 +911,12 @@ func (r *Rig) takeProcess(s *Sample) {
 	}
 	measured := 0
 	asked := 1 // the server
-	s.ServerCPU = cpuSeconds(now.server, r.prev.server)
-	if now.server >= 0 && r.prev.server >= 0 {
+	srv := cpuSample(now.server, r.prev.server)
+	s.ServerCPU = srv.Seconds
+	if srv.Floor {
+		s.FloorReadings++
+	}
+	if srv.Seconds >= 0 {
 		measured++
 	}
 
@@ -865,9 +924,14 @@ func (r *Rig) takeProcess(s *Sample) {
 		asked++
 		pid := readPID(filepath.Join(r.dir, "panes", pane+".sock.pid"))
 		cpu := float64(Unmeasured)
+		var cs CPUSample
 		if cur, ok := now.panes[pane]; ok {
 			if before, seen := r.prev.panes[pane]; seen {
-				cpu = cpuSeconds(cur, before)
+				cs = cpuSample(cur, before)
+				cpu = cs.Seconds
+				if cs.Floor {
+					s.FloorReadings++
+				}
 			}
 		}
 		if cpu >= 0 {

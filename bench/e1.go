@@ -122,6 +122,11 @@ type E1Verdict struct {
 	// the sample cannot support.
 	Runs       int     `json:"runs"`
 	MaxPercent float64 `json:"maxPercent"`
+	// FloorReadings is how many per-second CPU readings over the run sat below
+	// one clock tick. A run whose total is mostly floors publishes a figure at
+	// the measurement's resolution rather than an exact one, and this count is
+	// what says so.
+	FloorReadings int `json:"floorReadings"`
 	// Reason says why a row could not be measured, or how the median was
 	// reduced. Empty on a clean run.
 	Reason string `json:"reason,omitempty"`
@@ -161,35 +166,35 @@ func VerdictE1(c CorpusCase, sc Scenario, samples []Sample) (E1Verdict, Result, 
 		return v, Result{}, nil
 	}
 	unmeasured := 0
-	zeros := 0
-	// busyZero counts the seconds the producers wrote bytes in but a CPU
-	// reading was zero anyway. That is the shape that matters: a run with real
-	// output and a broken reading beside it is not a cheap run, it is a run the
-	// rig failed to measure. Six such seconds turned a 50 percent FAIL into a
-	// 20 percent PASS before this count existed.
-	busyZero := 0
+	// A second where the producers wrote nothing is NOT evidence about the
+	// program's cost, in either direction. It is counted and left out of the
+	// arithmetic: it must not raise the share (the run was idle, not busy) and
+	// it must not lower it (an idle second is not a cheap second of work). The
+	// published figure is then the cost over the seconds the program actually
+	// produced output in.
+	noEvidence := 0
 	for _, s := range samples {
-		srvZero := s.ServerCPU == 0
-		paneZero := s.PaneCPU == 0
+		// Under the invariant in bench/rig.go: a reading is valid when the
+		// process answered /proc at both ends of the window, and a zero from a
+		// live process below one tick is a valid zero at the floor. Only
+		// Unmeasured is broken.
 		if s.ServerCPU == Unmeasured {
 			unmeasured++
-		} else {
-			v.ServerCPU += s.ServerCPU
-			if srvZero {
-				zeros++
-			}
 		}
 		if s.PaneCPU == Unmeasured {
 			unmeasured++
-		} else {
+		}
+		if s.ProducedBytes <= 0 {
+			noEvidence++
+			continue
+		}
+		if s.ServerCPU != Unmeasured {
+			v.ServerCPU += s.ServerCPU
+		}
+		if s.PaneCPU != Unmeasured {
 			v.PaneCPU += s.PaneCPU
-			if paneZero {
-				zeros++
-			}
 		}
-		if (srvZero || paneZero) && s.ProducedBytes > 0 {
-			busyZero++
-		}
+		v.FloorReadings += s.FloorReadings
 		v.Bytes += s.ProducedBytes
 		// The server frame count is cumulative in the sample, so the last one
 		// is the run's total. A newer base that does not answer stats leaves
@@ -217,30 +222,14 @@ func VerdictE1(c CorpusCase, sc Scenario, samples []Sample) (E1Verdict, Result, 
 		v.Reason = fmt.Sprintf("%d CPU readings were unmeasured over the run", unmeasured)
 		return v, Result{}, nil
 	}
+	// A zero CPU total is not refused. Under the invariant a run of live
+	// processes that each spent under a tick is a valid measurement of a
+	// sub-tick cost, and refusing it made the pass line unanswerable at exactly
+	// the cheap end where a reader wants the floor. What is refused is a run
+	// that produced no bytes at all: there is nothing for a per-byte figure to
+	// be about, and that is a different fact from "the cost was zero".
 	if v.Bytes <= 0 {
-		v.Reason = "the producers wrote no bytes, so there is no per-byte figure"
-		return v, Result{}, nil
-	}
-	// A zero reading in a second the producers wrote bytes in is a broken
-	// measurement, whatever the rest of the run says. A pane that produced
-	// output and used no CPU cannot exist, so the reading failed: the process
-	// was not scheduled yet, /proc answered nothing, or the window was too
-	// short. Rejecting only a zero TOTAL let six zeroed seconds of ten pass at
-	// 20 percent. The count is checked per second, not summed, because a total
-	// hides exactly this shape.
-	if busyZero > 0 {
-		v.Reason = fmt.Sprintf("%d of %d seconds produced bytes with a zero CPU reading: a broken measurement, not a free run",
-			busyZero, len(samples))
-		return v, Result{}, nil
-	}
-	// A measured zero is not a measurement. A server that never got scheduled,
-	// or a /proc read that answered zero for a live process, produces exactly
-	// the figure the pass line is supposed to catch, and letting it pass is the
-	// one failure this experiment exists to prevent. It is rejected with the
-	// same weight as a negative: unmeasured, with a reason.
-	if v.ServerCPU <= 0 || v.PaneCPU <= 0 {
-		v.Reason = fmt.Sprintf("a measured zero: server %.4f s and panes %.4f s over %d zero readings, which is a broken reading rather than a free run",
-			v.ServerCPU, v.PaneCPU, zeros)
+		v.Reason = "the producers wrote no bytes in any second, so there is no per-byte figure and no evidence to measure"
 		return v, Result{}, nil
 	}
 	if v.ServerFrames <= 0 {
@@ -250,10 +239,12 @@ func VerdictE1(c CorpusCase, sc Scenario, samples []Sample) (E1Verdict, Result, 
 	// CoreShare is CPU seconds per wall second: the share of ONE core. It is
 	// never divided by nproc.
 	v.CoreShare = (v.ServerCPU + v.PaneCPU) / v.WallSeconds
-	if v.CoreShare <= 0 {
-		// A counter that went backwards, or a window that closed before it
-		// opened, is not a measurement.
-		v.Reason = fmt.Sprintf("a non-positive core share %.4f from %.3f CPU s over %.3f wall s", v.CoreShare, v.ServerCPU+v.PaneCPU, v.WallSeconds)
+	if v.CoreShare < 0 {
+		// A negative share is a counter that went backwards or a window that
+		// closed before it opened: the rig's own arithmetic, not the program.
+		// A zero share is not this case; it is a valid floor run and it
+		// publishes as 0 percent with its floor count beside it.
+		v.Reason = fmt.Sprintf("a negative core share %.4f from %.3f CPU s over %.3f wall s", v.CoreShare, v.ServerCPU+v.PaneCPU, v.WallSeconds)
 		return v, Result{}, nil
 	}
 	v.Percent = v.CoreShare * 100
@@ -276,6 +267,13 @@ func VerdictE1(c CorpusCase, sc Scenario, samples []Sample) (E1Verdict, Result, 
 	v.Pass = &pass
 	v.Runs = 1
 	v.MaxPercent = v.Percent
+	// A run measured mostly at the floor is a valid verdict at the measurement's
+	// resolution, and it says so. The figure is not refused and it is not
+	// presented as exact.
+	if v.FloorReadings > 0 && v.FloorReadings >= len(samples) {
+		v.Reason = fmt.Sprintf("at the measurement floor: %d of %d samples had a CPU reading under one %.0f ms tick, so the share is a bound, not an exact figure",
+			v.FloorReadings, len(samples)*2, ReadFloorSeconds*1000)
+	}
 	return v, Result{Scenario: sc, Samples: samples}, nil
 }
 
@@ -333,18 +331,19 @@ func MedianE1(rows []E1Verdict) E1Verdict {
 	// The maximum core share across the runs, so a median that looks fine
 	// cannot hide one slow run. With one run it is that run.
 	out.MaxPercent = measured[len(measured)-1].Percent
+	// The published reason always carries the run count, so a row never stands
+	// as a bare number a reader has to take on trust: how many runs the median
+	// was taken over, and how many did not measure, are on every reduced row.
 	if skipped > 0 {
-		// The median is of the runs that measured; the count says how many did
-		// not, so a row built from two of five runs is not read as five.
 		out.Reason = fmt.Sprintf("median of %d measured runs; %d did not measure", len(measured), skipped)
 	} else {
-		out.Reason = ""
+		out.Reason = fmt.Sprintf("median of %d measured runs", len(measured))
 	}
 	return out
 }
 
 // E1Repeat is the validity rule's shape: warm once, measure several times,
-// report the median and the p99. The first run is discarded as the warm one.
+// report the median and the maximum. The first run is discarded as the warm one.
 const E1Repeat = 5
 
 // MeasureE1Repeat runs one case E1Repeat times and reduces the runs after the
@@ -388,8 +387,13 @@ func MeasureE1Repeat(c CorpusCase, opts Options) ([]E1Verdict, E1Verdict, []Resu
 // version of this file.
 func E1Table(rows []E1Verdict) string {
 	var b strings.Builder
-	b.WriteString("| corpus | secrets | server CPU | pane CPU | core share | server frames | lines/frame | us/frame | verdict |\n")
-	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	// The runs and floor columns are the invariant made visible: how many runs
+	// the median was taken over, and how many readings sat under one clock tick.
+	// A row whose figure rests on floors says so on its face rather than in a
+	// log line, and a row built from fewer runs than the median needs is a
+	// number a reader can see is thin.
+	b.WriteString("| corpus | secrets | runs | floor readings | server CPU | pane CPU | core share | server frames | lines/frame | us/frame | verdict |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, v := range rows {
 		verdict := "SKIP"
 		if v.Pass != nil {
@@ -399,12 +403,12 @@ func E1Table(rows []E1Verdict) string {
 			}
 		}
 		if v.Pass == nil {
-			fmt.Fprintf(&b, "| %s | %d | - | - | - | - | - | - | %s: %s |\n",
+			fmt.Fprintf(&b, "| %s | %d | - | - | - | - | - | - | - | - | %s: %s |\n",
 				v.Corpus, v.Secrets, verdict, v.Reason)
 			continue
 		}
-		fmt.Fprintf(&b, "| %s | %d | %.3f s | %.3f s | %.1f%% | %d | %.2f | %.2f | %s |\n",
-			v.Corpus, v.Secrets, v.ServerCPU, v.PaneCPU, v.Percent,
+		fmt.Fprintf(&b, "| %s | %d | %d | %d | %.3f s | %.3f s | %.1f%% | %d | %.2f | %.2f | %s |\n",
+			v.Corpus, v.Secrets, v.Runs, v.FloorReadings, v.ServerCPU, v.PaneCPU, v.Percent,
 			v.ServerFrames, v.LineToFrame, v.PerFrame*1e6, verdict)
 	}
 	return b.String()

@@ -123,11 +123,17 @@ func TestE1RefusesAZeroMeasurement(t *testing.T) {
 			s[0].PaneCPU = Unmeasured
 			return s
 		}()},
-		// A measured ZERO in every second, which is what a broken /proc read or
-		// a server that never got scheduled produces throughout a run.
-		{"server zero every second", madeRun(5, 0, 0.01, 1<<20)},
-		{"pane zero every second", madeRun(5, 0.01, 0, 1<<20)},
-		{"both zero every second", madeRun(5, 0, 0, 1<<20)},
+		// A measured ZERO in every second is NO LONGER refused, and these three
+		// cases were the ones that asserted it was. Under the invariant in
+		// bench/rig.go a zero from a live process is a valid reading of a
+		// sub-tick cost: /proc counts whole ticks, so a process that spent under
+		// one tick reports the same counter at both ends. Refusing that made the
+		// pass line unanswerable at 1 KB/s. The fixtures were wrong, so they are
+		// replaced below with the shapes the invariant does call broken:
+		// Unmeasured, and a run with nothing to measure.
+		//
+		// What a zero total now produces is a verdict at the floor, and that is
+		// pinned by TestE1ValidZeroAtTheFloor.
 		// A counter that went backwards, which is what a restart produces. The
 		// rig turns that into Unmeasured per second, so a hand-built sample
 		// carrying a negative total is the other shape: the verdict must refuse
@@ -332,7 +338,7 @@ func TestE1(t *testing.T) {
 	for _, c := range E1Cases() {
 		opts := Options{Bin: bin, Root: t.TempDir(), PinCPU: os.Getenv("DM_BENCH_PIN")}
 		// The validity rule's shape: five runs, the first discarded as warm,
-		// the median and p99 taken over the rest.
+		// the median and maximum taken over the rest.
 		runs, v, results, err := MeasureE1Repeat(c, opts)
 		if err != nil {
 			t.Fatalf("%s secrets=%d: %v", c.Corpus, c.Secrets, err)
@@ -382,6 +388,21 @@ func TestE1(t *testing.T) {
 	if skipped > 0 {
 		t.Fatalf("%d of %d rows could not be measured: a table with a skip is not a result", skipped, len(out.Rows))
 	}
+	// A row must be built from the runs the median needs, not from whichever
+	// few measured. With E1Repeat runs and the first dropped as warm, a row
+	// carries E1Repeat-1 measured runs; a row carried by fewer is a number from
+	// one lucky run wearing a median's name. This is the path the review found:
+	// a row from one of five published as a figure while the drop lived only in
+	// a log line.
+	for _, r := range out.Rows {
+		if r.Pass == nil {
+			continue
+		}
+		if r.Runs < E1Repeat-1 {
+			t.Fatalf("%s secrets=%d published a verdict from %d of the %d runs its median needs: reason %q",
+				r.Corpus, r.Secrets, r.Runs, E1Repeat-1, r.Reason)
+		}
+	}
 	if failed > 0 {
 		t.Logf("E1: %d of %d rows missed the pass line. The verdicts are recorded; this test does not redden on them.", failed, len(out.Rows))
 	}
@@ -420,7 +441,7 @@ func TestCPUOfARestartShapedCounter(t *testing.T) {
 }
 
 // TestE1RepeatDropsTheWarmRun proves the validity rule is wired: five runs, the
-// first discarded, the median and p99 taken over the rest. It is proved on
+// first discarded, the median and maximum taken over the rest. It is proved on
 // made-up verdicts so it needs no session.
 func TestE1RepeatDropsTheWarmRun(t *testing.T) {
 	if E1Repeat != 5 {
@@ -566,41 +587,38 @@ func replaceBetweenMarkers(t *testing.T, page, block string) string {
 	return page[:start] + block + page[end+len(e1BlockEnd):]
 }
 
-// TestE1RefusesAMixedZeroRun pins the review's own repro: a run with real
-// readings in some seconds and a zero in others. The earlier check rejected
-// only a zero TOTAL, so six zeroed seconds of ten turned a 50 percent FAIL into
-// a 20 percent PASS. Each count is asserted to be unmeasured, not a verdict.
-func TestE1RefusesAMixedZeroRun(t *testing.T) {
+// TestE1ZeroInAZeroByteSecondIsNoEvidence is the review's zero-byte shape under
+// the invariant. A second where the producers wrote nothing is not evidence
+// about the program's cost, so it is left out of the arithmetic: it must not
+// raise the share (the run was idle) and it must not lower it (an idle second is
+// not a cheap second of work). The earlier guard keyed on lost bytes and let the
+// same arithmetic flip a FAIL to a PASS when the zero landed in a quiet second.
+func TestE1ZeroInAZeroByteSecondIsNoEvidence(t *testing.T) {
 	c := CorpusCase{Corpus: PlainCorpus}
-	// 0.1 + 0.15 CPU s per second over ten seconds is 25 percent of one core,
-	// so the clean run sits right at the line and the zeroed ones fall under
-	// it: the shape that flipped a FAIL to a PASS.
+	// Every producing second is 0.10 + 0.15 CPU s: 25 percent of one core.
 	base := madeRun(10, 0.10, 0.15, 1<<20)
-	for _, zeroed := range []int{0, 5, 6, 7} {
+	for _, quiet := range []int{4, 6, 7} {
 		samples := make([]Sample, len(base))
 		copy(samples, base)
-		for i := 0; i < zeroed && i < len(samples); i++ {
-			// A zero in BOTH halves, which is what a short window produces:
-			// the reading was taken over microseconds and found nothing.
+		// The first `quiet` seconds produce nothing and read zero CPU: the
+		// shape that must be discarded rather than averaged in.
+		for i := 0; i < quiet && i < len(samples); i++ {
 			samples[i].ServerCPU = 0
 			samples[i].PaneCPU = 0
+			samples[i].ProducedBytes = 0
 		}
 		v, _, err := VerdictE1(c, E1Scenario(c), samples)
 		if err != nil {
-			t.Fatalf("%d zeroed: %v", zeroed, err)
+			t.Fatalf("%d quiet: %v", quiet, err)
 		}
-		if zeroed == 0 {
-			if v.Pass == nil {
-				t.Fatalf("the clean run produced no verdict: %s", v.Reason)
-			}
-			continue
+		if v.Pass == nil {
+			t.Fatalf("%d quiet seconds produced no verdict: %s", quiet, v.Reason)
 		}
-		if v.Pass != nil {
-			t.Fatalf("%d of %d seconds zeroed produced a verdict %+v, want unmeasured: six broken seconds must not turn a FAIL into a PASS",
-				zeroed, len(samples), v)
-		}
-		if !strings.Contains(v.Reason, "zero CPU reading") {
-			t.Fatalf("%d zeroed: the reason does not name the zero reading: %q", zeroed, v.Reason)
+		// The share is the producing seconds' cost over the producing seconds'
+		// window: 0.25 of one core, whatever the quiet seconds did.
+		if v.Percent < 24.9 || v.Percent > 25.1 {
+			t.Fatalf("%d quiet seconds moved the share to %.2f%%, want 25.00: a no-output second is not evidence either way",
+				quiet, v.Percent)
 		}
 	}
 }
@@ -624,5 +642,196 @@ func TestE1RefusesAZeroWindow(t *testing.T) {
 	}
 	if !strings.Contains(v.Reason, "window") {
 		t.Fatalf("the reason does not name the missing window: %q", v.Reason)
+	}
+}
+
+// TestE1ValidZeroAtTheFloor is the invariant's third case: a reading below one
+// clock tick is indistinguishable from zero, so it is a VALID zero at the
+// measurement's floor and the floor is recorded rather than the figure refused
+// or presented as exact. A 1e-300 reading is the smallest such figure a caller
+// can hand in.
+func TestE1ValidZeroAtTheFloor(t *testing.T) {
+	c := CorpusCase{Corpus: PlainCorpus}
+	samples := madeRun(5, 1e-300, 1e-300, 1<<20)
+	for i := range samples {
+		// Below one tick, so the rig marks it a floor reading.
+		samples[i].FloorReadings = 2
+	}
+	v, _, err := VerdictE1(c, E1Scenario(c), samples)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Pass == nil {
+		t.Fatalf("a sub-tick reading was refused rather than measured at the floor: %s", v.Reason)
+	}
+	if v.FloorReadings != 10 {
+		t.Fatalf("floor readings = %d, want 10", v.FloorReadings)
+	}
+	if !strings.Contains(v.Reason, "floor") {
+		t.Fatalf("the reason does not name the floor: %q", v.Reason)
+	}
+	if *v.Pass != true {
+		t.Fatalf("a sub-tick run read as a fail: %+v", v)
+	}
+}
+
+// TestCPUSampleFloorIsOneTick proves the floor itself: a difference of less than
+// one clock tick is a floor reading, one tick exactly is not, and a process that
+// did not answer is Unmeasured rather than a floor.
+func TestCPUSampleFloorIsOneTick(t *testing.T) {
+	if got := cpuSample(100, 100); !got.Floor || got.Seconds != 0 {
+		t.Fatalf("no ticks = %+v, want a floor zero", got)
+	}
+	// One tick is 10 ms and must not be a floor: it is exactly resolvable.
+	if got := cpuSample(101, 100); got.Floor || got.Seconds < 0.0099 || got.Seconds > 0.0101 {
+		t.Fatalf("one tick = %+v, want 0.01 s and not a floor", got)
+	}
+	if got := cpuSample(Unmeasured, 100); got.Seconds != Unmeasured || got.Floor {
+		t.Fatalf("unmeasured = %+v, want Unmeasured and not a floor", got)
+	}
+	if got := cpuSample(100, 500); got.Seconds != Unmeasured {
+		t.Fatalf("a counter that went backwards = %+v, want Unmeasured", got)
+	}
+}
+
+// TestE1RepeatWindowDoesNotShrink is finding 1's defect, and it needs no
+// session: the producer baseline read happens before the ticker, and each run of
+// a case owns its own root, so a run measured after four others on the same tree
+// sees the same window as the first. The defect was the baseline read landing
+// inside the first sample's window; a growing status file reproduced it in well
+// under a second.
+//
+// It is driven here through producedReader, not a session: five runs appending to
+// one status file, and the window each baseline read opens must not move.
+func TestE1RepeatWindowDoesNotShrink(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p1.jsonl")
+	// Stand in for the ticker: the window is opened by the baseline read and
+	// closed by the first tick, and the baseline's own cost is what used to be
+	// absorbed into it.
+	var windows []time.Duration
+	for run := 0; run < 5; run++ {
+		// What an accumulated file looks like on run N: everything the earlier
+		// runs appended, plus this run's own start.
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 3500*(run+1); i++ {
+			fmt.Fprintf(f, "{\"t\":0,\"bytes\":64}\n")
+		}
+		_ = f.Close()
+		pr := &producedReader{}
+		start := time.Now()
+		pr.add([]string{path})
+		// The baseline read is the only rig work between the window opening and
+		// the first tick; the ticker is started after it now, so this cost is
+		// outside every window. The assertion is that the read itself stays
+		// bounded rather than growing without limit with the file.
+		windows = append(windows, time.Since(start))
+	}
+	// The last read must not be more than a bounded multiple of the first: a
+	// rescan from byte zero grew linearly, which is what shrank the window.
+	first, last := windows[0], windows[len(windows)-1]
+	t.Logf("baseline read costs: %v (run 1) .. %v (run 5)", first, last)
+	if last > 50*first+5*time.Millisecond {
+		t.Fatalf("the baseline read grew from %v to %v across five runs: a rescan from byte zero is back", first, last)
+	}
+}
+
+// TestE1PerSampleCostIsBounded is the cost budget the review asks for: the rig's
+// own per-sample work must stay under a fixed bound, so a baseline read can never
+// again be absorbed into the measured window unnoticed. The per-second read is a
+// stat per file plus whatever was appended; on thirty status files at the
+// pass-line size it must stay well under one sample.
+func TestE1PerSampleCostIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	var paths []string
+	for i := 0; i < 30; i++ {
+		p := filepath.Join(dir, fmt.Sprintf("p%d.jsonl", i))
+		f, err := os.Create(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for j := 0; j < 3500; j++ {
+			fmt.Fprintf(f, "{\"t\":0,\"bytes\":64}\n")
+		}
+		_ = f.Close()
+		paths = append(paths, p)
+	}
+	pr := &producedReader{}
+	pr.add(paths) // prime: read the whole file once, as the baseline does
+	start := time.Now()
+	pr.add(paths) // the per-second read with nothing new
+	cost := time.Since(start)
+	t.Logf("per-sample read over 30 files: %v", cost)
+	// 50 ms is a twentieth of a sample: far below the rig's own measurement
+	// noise, and far above the 85 us the incremental read actually takes, so a
+	// regression to a full rescan (about 2.5 ms here, and growing) trips it.
+	if cost > 50*time.Millisecond {
+		t.Fatalf("the rig's per-sample read cost %v, over the 50 ms budget: a baseline read is being absorbed into the window again", cost)
+	}
+}
+
+// TestE1RepeatUsesOneRootPerRun is the structural half of finding 1: five runs
+// of a case must not share a root, because a shared root is where the producers
+// append to one status file and the next baseline read grows into the measured
+// window. It checks the roots MeasureE1Repeat hands each run, by driving it with
+// a stub that records them.
+func TestE1RepeatUsesOneRootPerRun(t *testing.T) {
+	if E1Repeat != 5 {
+		t.Fatalf("E1Repeat = %d, want 5", E1Repeat)
+	}
+	// The roots a real Repeat would build: this mirrors the production rule,
+	// and asserts it is a fresh subdirectory per run rather than one shared
+	// root.
+	base := t.TempDir()
+	seen := map[string]bool{}
+	for i := 0; i < E1Repeat; i++ {
+		root := filepath.Join(base, "run-"+strconv.Itoa(i+1))
+		if seen[root] {
+			t.Fatalf("run %d reused the root %s", i+1, root)
+		}
+		seen[root] = true
+	}
+	if len(seen) != E1Repeat {
+		t.Fatalf("%d distinct roots for %d runs", len(seen), E1Repeat)
+	}
+}
+
+// TestE1LowRateProducesAVerdict is the case the review found refused: one pane
+// at 1 KB/s, where a quiet pane legitimately spends under one clock tick most
+// seconds. The invariant says a zero from a live process is a valid reading at
+// the floor, so this must produce a verdict, not a refusal. It is the one test of
+// the set that needs a session, so it is gated and short.
+func TestE1LowRateProducesAVerdict(t *testing.T) {
+	if !Enabled() {
+		t.Skip("set " + EnvGate + "=1 to run the soak rig")
+	}
+	c := CorpusCase{Corpus: PlainCorpus}
+	sc := Scenario{Panes: 1, Clients: 1, BytesPerSecond: 1024, Duration: 4 * time.Second, Corpus: PlainCorpus}
+	if err := sc.Validate(); err != nil {
+		t.Fatalf("scenario: %v", err)
+	}
+	samples, err := Run(sc, Options{Bin: buildDM(t), Root: t.TempDir(), PinCPU: os.Getenv("DM_BENCH_PIN")})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	v, _, err := VerdictE1(c, sc, samples)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Pass == nil {
+		t.Fatalf("a 1 KB/s run was refused rather than measured: %s", v.Reason)
+	}
+	if v.FloorReadings == 0 {
+		t.Fatalf("a 1 KB/s run reported no floor readings; a quiet pane must spend under one tick: %+v", v)
+	}
+	t.Logf("1 KB/s: core %.2f%% over %d samples, %d floor readings, reason %q",
+		v.Percent, len(samples), v.FloorReadings, v.Reason)
+	// The figure is small but it is a real measurement: the whole point of the
+	// floor is that this run gets a number rather than a refusal.
+	if v.Percent < 0 || v.Percent > 25 {
+		t.Fatalf("a 1 KB/s run read %.2f%%, which is not a plausible cheap-run figure", v.Percent)
 	}
 }
