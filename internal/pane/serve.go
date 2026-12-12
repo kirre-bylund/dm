@@ -59,6 +59,8 @@ func (p *paneProc) action(sc *subConn, m wire.Msg) {
 		p.actionReflow(sc, m)
 	case "screen-sub":
 		p.actionScreenSub(sc, m)
+	case "stamp-sub":
+		p.actionStampSub(sc, m)
 	case "record-sub":
 		p.actionRecordSub(sc, m)
 	case "yank":
@@ -493,4 +495,22 @@ func (p *paneProc) actionKill(sc *subConn, m wire.Msg) {
 		_ = os.Remove(p.sock)
 		os.Exit(0)
 	}()
+}
+
+// ActionStampSub is the pane request that turns the stage stamp on for one
+// subscriber. It is its own action rather than a field on the attach frame
+// because a pane daemon outlives a server, and a server that restarted has to be
+// able to arm a daemon it adopted: the request is the seam, and the name is the
+// contract between the two.
+const ActionStampSub = "stamp-sub"
+
+// actionStampSub arms or disarms the stage stamp for one subscriber. A frame
+// carrying on:false turns it off again, so a rig can stop paying for the clock
+// on a live session.
+func (p *paneProc) actionStampSub(sc *subConn, m wire.Msg) {
+	on := m.On == nil || *m.On
+	p.mu.Lock()
+	sc.stamps = on
+	p.mu.Unlock()
+	_ = sc.send(wire.Msg{Type: "resp", ID: m.ID, OK: true})
 }

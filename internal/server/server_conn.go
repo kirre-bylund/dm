@@ -112,8 +112,17 @@ func (s *server) serveAttach(cl *client, m wire.Msg) bool {
 	// be refused for the rest of its life. Only a frame that asks can set it.
 	if statsAsked(m.Res) {
 		cl.mu.Lock()
+		was := cl.stampOn
 		cl.wantsStats = true
+		cl.stampOn = stampsAsked(m.Res)
 		cl.mu.Unlock()
+		if cl.stampOn && !was {
+			// The stamps ride the same opt-in unless the frame turns them off,
+			// so the first frame that asks arms every pane this session holds.
+			// It is done once per conn, not once per attach frame: a second
+			// attach that repeats the request must not re-arm every daemon.
+			s.armStampPanes()
+		}
 	}
 	s.mu.Lock()
 	// The role joins the registry in the same step as the client, so

@@ -708,3 +708,72 @@ func TestOwnerWire(t *testing.T) {
 		t.Fatalf("all-pane round trip = %+v, want the owner kept", ap)
 	}
 }
+
+// TestChunkStampRoundTrip proves a stamped bytes frame carries every stage that
+// rides the wire back out unchanged, so a rig reads what the pane wrote rather
+// than a zero it cannot tell from a fast stage.
+func TestChunkStampRoundTrip(t *testing.T) {
+	st := &wire.ChunkStamp{Seq: 42, Produced: 1000, Enqueued: 1200}
+	m := wire.Msg{Type: "bytes", Target: "w1p1", Seq: 42, Data: []byte("hi"), Stamp: st}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got wire.Msg
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Stamp == nil {
+		t.Fatalf("the stamp was dropped: %s", b)
+	}
+	if *got.Stamp != *st {
+		t.Fatalf("stamp round trip = %+v, want %+v", *got.Stamp, *st)
+	}
+	if !got.Stamp.Takes() {
+		t.Fatalf("the round-tripped stamp does not read as whole: %+v", *got.Stamp)
+	}
+}
+
+// TestUnstampedBytesFrameIsUnchanged pins the off path against a literal. A
+// bytes frame nobody asked to have stamped must marshal to exactly these bytes:
+// the hot path is every frame of every session, so a key that appears when the
+// opt-in is off is a regression in the shape of the whole stream, not a
+// cosmetic difference. The literal is written out on purpose. Comparing against
+// a marshal of the same struct would pass whatever the struct did.
+func TestUnstampedBytesFrameIsUnchanged(t *testing.T) {
+	m := wire.Msg{Type: "bytes", Target: "w1p1", Seq: 7, Data: []byte("abc")}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"type":"bytes","target":"w1p1","data":"YWJj","seq":7}`
+	if string(b) != want {
+		t.Fatalf("unstamped bytes frame = %s,\nwant %s", b, want)
+	}
+	if bytes.Contains(b, []byte("stamp")) {
+		t.Fatalf("the off path still carries a stamp key: %s", b)
+	}
+}
+
+// TestChunkStampTakesRefusesAZeroStage proves a stage the pipeline has not
+// reached reads as missing rather than instantaneous: subtracting a zero
+// Enqueued from Produced would report a negative, and a reader that swallowed
+// it would print a stage that ran before its own cause.
+func TestChunkStampTakesRefusesAZeroStage(t *testing.T) {
+	cases := []struct {
+		name  string
+		st    *wire.ChunkStamp
+		takes bool
+	}{
+		{"nil", nil, false},
+		{"produced only", &wire.ChunkStamp{Produced: 10}, false},
+		{"enqueued before produced", &wire.ChunkStamp{Produced: 10, Enqueued: 5}, false},
+		{"whole", &wire.ChunkStamp{Produced: 10, Enqueued: 10}, true},
+		{"zero produced", &wire.ChunkStamp{Enqueued: 10}, false},
+	}
+	for _, tc := range cases {
+		if got := tc.st.Takes(); got != tc.takes {
+			t.Errorf("%s: Takes = %v, want %v", tc.name, got, tc.takes)
+		}
+	}
+}

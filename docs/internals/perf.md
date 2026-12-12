@@ -100,6 +100,55 @@ A row is filled by the tier that can answer it. E1 is tier 1. E5 and E6 are tier
 2. The rest are tier 2 with the rig's scenario values varied. No row has a
 number yet. Each one is the sentence a result has to beat.
 
+## Results
+
+Every row below comes from a `bench.Result` a run wrote. Nothing here is typed
+by hand: the hardware line is `bench.Hardware.Line`, the table is
+`bench.E1Table` over the reduced verdicts, and `TestE1DocsMatchRecords` fails
+when this page and the records under `bench/results/` disagree. The block
+between the markers is rewritten by the `-update` test the block itself names.
+
+### E1, the per-byte cost of a pane
+
+Produced by:
+
+    DM_BENCH=1 go test ./bench/ -run 'TestE1$' -count=1
+
+The figure is a share of ONE core: `(server CPU seconds + pane CPU seconds) /
+wall seconds`. It is never divided by nproc.
+
+What the figure is: server CPU plus pane daemon CPU. What it is not: the
+producer's own CPU is excluded, and so is the rig's own and the kernel's socket
+work. The producer is a real process the rig started and it writes a status row
+per line, so the machine cost of the scenario is higher than this figure by
+roughly the producer's share.
+
+Each case is five runs: the first is discarded as the warm one and the median
+and p99 are taken over the other four, which is the validity rule's shape.
+
+<!-- E1:generated:start -->
+
+Hardware line, from the record's own `hardware` block:
+
+    16 cores 13th Gen Intel(R) Core(TM) i5-13400F governor=powersave kernel=7.3.7-2-cachyos sha=4240ef494b71 go1.27.4 pinned=2-5
+
+| corpus | secrets | runs | floor readings | server CPU | pane CPU | core share | server frames | lines/frame | us/frame | verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| plain | 0 | 4 | 0 | 5.680 s | 23.470 s | 291.5% | 278749 | 3.46 | 104.57 | FAIL |
+| plain | 50 | 4 | 0 | 5.720 s | 25.510 s | 312.3% | 279366 | 3.46 | 111.79 | FAIL |
+| sgr | 0 | 4 | 0 | 5.550 s | 22.960 s | 285.1% | 263117 | 3.67 | 108.35 | FAIL |
+| sgr | 50 | 4 | 0 | 5.090 s | 25.760 s | 308.5% | 238259 | 4.06 | 129.48 | FAIL |
+| osc | 0 | 4 | 0 | 6.660 s | 21.830 s | 284.9% | 316263 | 3.05 | 90.08 | FAIL |
+| osc | 50 | 4 | 0 | 6.070 s | 22.200 s | 282.7% | 270650 | 3.56 | 104.45 | FAIL |
+
+Regenerate with:
+
+    rm -rf bench/results   # WriteResult refuses a second run of one sha
+    DM_BENCH=1 DM_BENCH_PIN=2-5 go test ./bench/ -run 'TestE1$' -count=1
+    go test ./bench/ -run TestE1DocsUpdate -count=1 -update
+
+<!-- E1:generated:end -->
+
 ## Tier 3, the procedure
 
 Run `scripts/perf-tier3.sh` from a shell outside dm. The script builds the

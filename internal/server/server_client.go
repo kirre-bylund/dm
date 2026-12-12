@@ -86,6 +86,12 @@ type client struct {
 	// costs a few nanoseconds while the reply that would carry it costs a
 	// marshal of the whole table on every frame. Guarded by mu.
 	wantsStats bool
+	// stampOn is true when this conn's attach frame asked for the stage stamp,
+	// which is the stats opt-in unless the frame carried {"stamp": false}. It
+	// gates the clock read and the per-frame lock the stamp costs, so a
+	// benchmark can take the counters and leave the measurement's own cost out
+	// of the run. Guarded by mu.
+	stampOn bool
 	// resyncs counts the repairs this client armed, one per armResyncLocked
 	// that found the flag clear. Guarded by mu.
 	resyncs int64
@@ -152,6 +158,20 @@ func (c *client) deliverErr(m wire.Msg) error {
 func (c *client) enqueue(m wire.Msg) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if m.Stamp != nil {
+		// The opt-in is per client and it is decided here, on the frame: a
+		// client that never asked is handed the frame it always got. stampOn
+		// is read under c.mu, which this holds, so the strip cannot race an
+		// attach frame setting it.
+		if !c.stampOn {
+			m.Stamp = nil
+		} else {
+			// The enqueue stage is this client's, not the pane's: the same
+			// frame goes to every client and each one queues it at its own
+			// moment.
+			m = c.stampEnqueued(m)
+		}
+	}
 	return c.enqueueLocked(m)
 }
 
@@ -357,6 +377,14 @@ func (c *client) writeLoop() {
 		if err := wire.WriteMsg(c.c, m); err != nil {
 			c.shutdown()
 			return
+		}
+		if m.Stamp != nil && c.srv != nil {
+			// The frame is on the socket now, so this is the Written stage:
+			// the moment the kernel took it, not the moment it reached the
+			// peer. The difference is the kernel's and the peer's, and it is
+			// exactly what the reader's own Decoded stage measures.
+			m.Stamp.Written = time.Now().UnixNano()
+			c.srv.stageSamples.note(m.Stamp.Produced, m.Stamp.Enqueued, m.Stamp.Written)
 		}
 		// One frame left the socket. The per-client atomic is the rig's view of
 		// one conn; the server total survives this conn detaching, so an
