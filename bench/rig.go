@@ -22,8 +22,14 @@ import (
 // Scenario is the independent variables of a soak run. It is a value so an
 // experiment varies it without touching the rig: the panes, the clients, the
 // rate the producers write at, and how long the run lasts. Two scenarios are
-// comparable only when all four match, so a sample carries the second only and
-// the run's shape lives beside it.
+// comparable only when all of them match, so a sample carries the second only
+// and the run's shape lives beside it.
+//
+// Which fields the rig acts on today: Panes, Clients, BytesPerSecond and
+// Duration. Corpus, Secrets, Mutations, StallAfterSecond, StallSeconds and
+// RestartAfterSecond are declared and validated here, and the rig does not act
+// on them yet: a scenario that sets one states the shape, and the unit that
+// lands the behaviour gives it effect. Update this note in that unit.
 type Scenario struct {
 	// Panes is how many panes the session holds. Every pane runs one producer,
 	// so the rate is spread across them.
@@ -35,14 +41,45 @@ type Scenario struct {
 	// Duration is how long the run lasts. A run emits one line per whole
 	// second of it.
 	Duration time.Duration
+	// Corpus is the byte shape the producer writes: plain, sgr or osc. Plain
+	// is bare text, sgr wraps each line's payload in colour codes and resets,
+	// and osc emits an OSC 8 hyperlink and a window title per line. Empty
+	// means plain, so a scenario written before this field wrote plain text
+	// and still does.
+	Corpus string
+	// Secrets is how many secret values the session registers. Scrubbing is
+	// linear in the needle count, so the count is an independent variable of
+	// its own. Zero means none.
+	Secrets int
+	// Mutations is how many whole-tree mutations per second the rig applies
+	// after the run starts: split, close, focus, rename and resize. Zero means
+	// none.
+	Mutations int
+	// StallAfterSecond is the second a designated client stops reading, and
+	// StallSeconds is how long it stays stalled. Zero in either means never.
+	StallAfterSecond int
+	StallSeconds     int
+	// RestartAfterSecond is the second the session's server is asked to
+	// restart, so a run can adopt its panes after one. Zero means never.
+	RestartAfterSecond int
 }
+
+// The corpus names a scenario may ask for. The empty string is PlainCorpus,
+// because a scenario that never names one writes plain text.
+const (
+	PlainCorpus = "plain"
+	SGRCorpus   = "sgr"
+	OSCCorpus   = "osc"
+)
 
 // Seconds is the number of whole seconds a run of this scenario emits.
 func (s Scenario) Seconds() int { return int(s.Duration / time.Second) }
 
 // Validate refuses a scenario the rig cannot run honestly. A rate under one
 // line per second per pane cannot be spread over the second, and a run shorter
-// than a second emits no sample at all.
+// than a second emits no sample at all. The knobs are checked here too, so a
+// scenario the rig cannot express fails before a session starts, and the
+// bounds on the stall and the restart are held to the run's own length.
 func (s Scenario) Validate() error {
 	switch {
 	case s.Panes < 1:
@@ -54,8 +91,38 @@ func (s Scenario) Validate() error {
 			s.BytesPerSecond, lineWidth, s.Panes)
 	case s.Seconds() < 1:
 		return errors.New("bench: a scenario shorter than one second emits no sample")
+	case !s.corpusKnown():
+		return fmt.Errorf("bench: corpus %q is not one of %q, %q or %q",
+			s.Corpus, PlainCorpus, SGRCorpus, OSCCorpus)
+	case s.Secrets < 0:
+		return fmt.Errorf("bench: %d secret values is negative", s.Secrets)
+	case s.Mutations < 0:
+		return fmt.Errorf("bench: %d mutations per second is negative", s.Mutations)
+	case s.StallAfterSecond < 0:
+		return fmt.Errorf("bench: stall after second %d is negative", s.StallAfterSecond)
+	case s.StallSeconds < 0:
+		return fmt.Errorf("bench: %d stalled seconds is negative", s.StallSeconds)
+	case s.StallAfterSecond > 0 && s.StallAfterSecond > s.Seconds():
+		return fmt.Errorf("bench: a stall at second %d is past the run's %d seconds",
+			s.StallAfterSecond, s.Seconds())
+	case s.RestartAfterSecond < 0:
+		return fmt.Errorf("bench: restart after second %d is negative", s.RestartAfterSecond)
+	case s.RestartAfterSecond > 0 && s.RestartAfterSecond > s.Seconds():
+		return fmt.Errorf("bench: a restart at second %d is past the run's %d seconds",
+			s.RestartAfterSecond, s.Seconds())
 	}
 	return nil
+}
+
+// corpusKnown reports whether Corpus names a byte shape the producer can write.
+// The empty string is plain, so a scenario written before the field existed
+// stays valid and means what it always did.
+func (s Scenario) corpusKnown() bool {
+	switch s.Corpus {
+	case "", PlainCorpus, SGRCorpus, OSCCorpus:
+		return true
+	}
+	return false
 }
 
 // Options is the infrastructure a run needs: the binary under test and the
