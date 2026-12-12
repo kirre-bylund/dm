@@ -130,16 +130,16 @@ and p99 are taken over the other four, which is the validity rule's shape.
 
 Hardware line, from the record's own `hardware` block:
 
-    16 cores 13th Gen Intel(R) Core(TM) i5-13400F governor=powersave kernel=7.3.7-2-cachyos sha=30760a4692d7 go1.27.4 pinned=2-5; gitSHA: the tree has uncommitted changes, so this is the commit it was cut from, not the program it measured
+    16 cores 13th Gen Intel(R) Core(TM) i5-13400F governor=powersave kernel=7.3.7-2-cachyos sha=4240ef494b71 go1.27.4 pinned=2-5
 
 | corpus | secrets | runs | floor readings | server CPU | pane CPU | core share | server frames | lines/frame | us/frame | verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| plain | 0 | 4 | 0 | 5.630 s | 23.440 s | 290.7% | 273917 | 3.53 | 106.13 | FAIL |
-| plain | 50 | 4 | 0 | 5.440 s | 25.010 s | 304.5% | 262551 | 3.69 | 115.98 | FAIL |
-| sgr | 0 | 4 | 0 | 5.910 s | 22.830 s | 287.4% | 276649 | 3.49 | 103.89 | FAIL |
-| sgr | 50 | 4 | 0 | 5.090 s | 24.790 s | 298.8% | 234119 | 4.12 | 127.63 | FAIL |
-| osc | 0 | 4 | 0 | 7.280 s | 22.100 s | 293.8% | 347011 | 2.78 | 84.67 | FAIL |
-| osc | 50 | 4 | 0 | 6.330 s | 22.080 s | 284.1% | 293262 | 3.29 | 96.88 | FAIL |
+| plain | 0 | 4 | 0 | 5.680 s | 23.470 s | 291.5% | 278749 | 3.46 | 104.57 | FAIL |
+| plain | 50 | 4 | 0 | 5.720 s | 25.510 s | 312.3% | 279366 | 3.46 | 111.79 | FAIL |
+| sgr | 0 | 4 | 0 | 5.550 s | 22.960 s | 285.1% | 263117 | 3.67 | 108.35 | FAIL |
+| sgr | 50 | 4 | 0 | 5.090 s | 25.760 s | 308.5% | 238259 | 4.06 | 129.48 | FAIL |
+| osc | 0 | 4 | 0 | 6.660 s | 21.830 s | 284.9% | 316263 | 3.05 | 90.08 | FAIL |
+| osc | 50 | 4 | 0 | 6.070 s | 22.200 s | 282.7% | 270650 | 3.56 | 104.45 | FAIL |
 
 Regenerate with:
 
