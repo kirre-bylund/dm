@@ -56,5 +56,22 @@ func (s *server) reqFormClose(cl *client, m wire.Msg) {
 
 // reqFormList answers the form-list action.
 func (s *server) reqFormList(cl *client, m wire.Msg) {
-	s.reply(cl, m, form.ListReply{Forms: s.formList()}, nil)
+	s.reply(cl, m, form.ListReply{Forms: s.formListFor(cl)}, nil)
+}
+
+// formListFor is the form list a client may read: the store's own for every
+// role but an agent, and the agent's pane's forms for an agent. A form carries
+// the answer the reader submitted, so a sibling's form is sibling data.
+func (s *server) formListFor(cl *client) []form.Request {
+	forms := s.formList()
+	if cl.role != wire.RoleAgent {
+		return forms
+	}
+	out := forms[:0]
+	for _, f := range forms {
+		if f.Pane == cl.pane {
+			out = append(out, f)
+		}
+	}
+	return out
 }

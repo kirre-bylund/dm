@@ -20,7 +20,7 @@ import (
 func (s *server) fitToClientsLocked() bool {
 	cols, rows := 0, 0
 	for cl := range s.clients {
-		if cl.role == wire.RoleViewer {
+		if subscribes(cl.role) {
 			continue
 		}
 		if cl.cols > cols {
@@ -146,23 +146,7 @@ func (s *server) snapshotLocked() *wire.Snapshot {
 		snap.Windows = append(snap.Windows, wire.WindowInfo{ID: w.ID, Name: w.Name, Named: w.Named, Layout: w.Layout})
 	}
 	paneInfo := func(id string, rect layout.Rect) wire.PaneInfo {
-		info := wire.PaneInfo{ID: id, Rect: rect}
-		if pc := s.panes[id]; pc != nil {
-			st := pc.status()
-			info.Status = st.State
-			info.Message = st.Message
-			info.Alt = pc.alt
-			info.Mouse = pc.mouse
-			info.Paste = pc.paste
-		}
-		if ps := s.st.Panes[id]; ps != nil {
-			info.Name = ps.Name
-			info.Cols, info.Rows = ps.Cols, ps.Rows
-			if ps.Restarted {
-				info.Restart = true
-			}
-		}
-		return info
+		return s.paneInfoLocked(id, rect)
 	}
 	for _, id := range layout.AllPanes(win.Root) {
 		snap.Panes = append(snap.Panes, paneInfo(id, rects[id]))
@@ -180,6 +164,136 @@ func (s *server) snapshotLocked() *wire.Snapshot {
 	snap.ShelfFolded = s.st.ShelfFolded
 	snap.All = s.allPanesLocked()
 	return snap
+}
+
+// paneInfoLocked is the metadata one pane carries in a snapshot: its rectangle
+// and the live and recorded facts behind it. The caller holds s.mu.
+func (s *server) paneInfoLocked(id string, rect layout.Rect) wire.PaneInfo {
+	info := wire.PaneInfo{ID: id, Rect: rect}
+	if pc := s.panes[id]; pc != nil {
+		st := pc.status()
+		info.Status = st.State
+		info.Message = st.Message
+		info.Alt = pc.alt
+		info.Mouse = pc.mouse
+		info.Paste = pc.paste
+	}
+	if ps := s.st.Panes[id]; ps != nil {
+		info.Name = ps.Name
+		info.Cols, info.Rows = ps.Cols, ps.Rows
+		if ps.Restarted {
+			info.Restart = true
+		}
+	}
+	return info
+}
+
+// paneHomeLocked locates the workspace and window that own a pane. A shelved
+// pane has no window, so ok is false and the shelf is the caller's other case.
+// The caller holds s.mu.
+func (s *server) paneHomeLocked(id string) (ws *session.Workspace, w *session.Window, ok bool) {
+	for _, ws := range s.st.Workspaces {
+		for _, w := range ws.Windows {
+			if layout.FindLeaf(w.Root, id) {
+				return ws, w, true
+			}
+		}
+	}
+	return nil, nil, false
+}
+
+// windowRectsLocked is one window's layout geometry, whatever workspace it is
+// in. The zoom is the operator's view of the active window, so it applies only
+// there and never moves a background window's rectangles. The caller holds
+// s.mu.
+func (s *server) windowRectsLocked(ws *session.Workspace, w *session.Window) map[string]layout.Rect {
+	area := layout.PaneAreaForWithTabBar(s.cols, s.rows, s.railLocked())
+	pad := s.cfg.Padding()
+	rects := map[string]layout.Rect{}
+	layout.Layout(w.Root, area, pad, rects)
+	if _, ok := rects[s.zoom]; ok && s.zoom != "" && w == s.st.ActiveWindow() {
+		rects[s.zoom] = layout.InsetBox(area, pad)
+	}
+	return rects
+}
+
+// snapshotForClient is the snapshot a client may see: the session's own for
+// every role but an agent, and the agent's pane for an agent. The caller holds
+// s.mu: an agent's projection reads the live layout for its pane's own window,
+// which the snapshot may not carry when that window is not the active one.
+func (s *server) snapshotForClient(cl *client, snap *wire.Snapshot) *wire.Snapshot {
+	if cl.role != wire.RoleAgent || snap == nil {
+		return snap
+	}
+	return s.projectSnapshotLocked(cl.pane, snap)
+}
+
+// projectSnapshotLocked is the snapshot a role sees when its scope is one pane:
+// the same session, cut to that pane. The pane's own metadata, asks and forms
+// stay, the tree is that one leaf, and no sibling's id, name, question or
+// submitted answer travels. The window list, the workspace name and the active
+// window index are rebuilt from the pane's own window rather than kept from the
+// active workspace, so a sibling window's id and name never ride along. The
+// pane's info is read from the live state, so it carries its dimensions and its
+// alt, mouse and paste flags even while its window is in the background. It
+// copies the snapshot, so a broadcast hands every client its own projection and
+// two clients never share one slice. The caller holds s.mu.
+func (s *server) projectSnapshotLocked(pane string, snap *wire.Snapshot) *wire.Snapshot {
+	out := *snap
+	out.Root = &layout.Node{Pane: pane}
+	out.Focus = pane
+	out.Zoom = ""
+	out.ShelfActive = 0
+	out.ShelfFolded = false
+	out.Windows = []wire.WindowInfo{}
+	out.Workspace = ""
+	out.ActiveWindow = 0
+	switch ws, w, ok := s.paneHomeLocked(pane); {
+	case ok:
+		out.Workspace = ws.Name
+		// The projected window list holds this one window, so its index is
+		// zero whatever the pane's window is in the session's own list: an
+		// index outside the slice names no window a consumer can resolve.
+		out.ActiveWindow = 0
+		out.Windows = []wire.WindowInfo{{ID: w.ID, Name: w.Name, Named: w.Named, Layout: w.Layout}}
+		out.Sync = w.Sync
+		out.Panes = []wire.PaneInfo{s.paneInfoLocked(pane, s.windowRectsLocked(ws, w)[pane])}
+	default:
+		// A shelved pane has no window and no rect, and the shelf flag is the
+		// whole of its place. A pane that is in neither a window nor the shelf
+		// has left the session: the projection fails closed with no pane at
+		// all, rather than leaving the shallow copy's sibling metadata in the
+		// broadcast snapshot and the list replies.
+		out.Sync = false
+		out.Panes = nil
+		for _, id := range s.st.Shelf {
+			if id != pane {
+				continue
+			}
+			info := s.paneInfoLocked(pane, layout.Rect{})
+			info.Shelf = true
+			out.Panes = []wire.PaneInfo{info}
+		}
+	}
+	out.All = nil
+	for _, p := range snap.All {
+		if p.ID == pane {
+			out.All = append(out.All, p)
+		}
+	}
+	out.Ask = nil
+	for _, a := range snap.Ask {
+		if a.Pane == pane {
+			out.Ask = append(out.Ask, a)
+		}
+	}
+	out.Form = nil
+	for _, f := range snap.Form {
+		if f.Pane == pane {
+			out.Form = append(out.Form, f)
+		}
+	}
+	return &out
 }
 
 // noteStatusChange stamps the second a pane's agent state moved. A repeat of

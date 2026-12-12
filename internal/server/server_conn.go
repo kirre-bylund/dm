@@ -54,7 +54,7 @@ func (s *server) serveFrame(cl *client, m wire.Msg) bool {
 		// The request path reaches the same effects the frames above do:
 		// keys as a req action, the layout through set-rail, the size
 		// through a split. A viewer is gated by effect, not by frame type.
-		if cl.role == wire.RoleViewer && s.viewerReqRefused(cl, m) {
+		if subscribes(cl.role) && s.viewerReqRefused(cl, m) {
 			return false
 		}
 		s.handleReq(cl, m)
@@ -110,12 +110,15 @@ func (s *server) serveAttach(cl *client, m wire.Msg) bool {
 	// The role joins the registry in the same step as the client, so
 	// a pane byte that lands between the two never reaches a viewer
 	// as if it were the sizing client. attach sets the same values
-	// again.
-	cl.role = m.Role
-	cl.input = m.Role != wire.RoleViewer || m.Input
-	cl.control = m.Role != wire.RoleViewer || m.Control
+	// again, and installing the role revokes the record subscriptions
+	// the conn held before it: state that predates the role must not
+	// outlive it.
+	closing := s.installRoleLocked(cl, m)
 	s.clients[cl] = true
 	s.mu.Unlock()
+	for _, c := range closing {
+		_ = c.Close()
+	}
 	s.attach(cl, m)
 	return true
 }
@@ -124,22 +127,35 @@ func (s *server) serveAttach(cl *client, m wire.Msg) bool {
 func (s *server) serveKeys(cl *client, m wire.Msg) {
 	// A read-only viewer may not change what a program sees: keys,
 	// mouse reports and pastes all ride this frame, so one refusal
-	// covers all three.
-	if cl.role == wire.RoleViewer && !cl.input {
+	// covers all three. An agent has input, so it types into its own
+	// pane and no other.
+	if subscribes(cl.role) && !cl.input {
 		s.refuseViewer(cl, m, refuseViewerKeys)
+		return
+	}
+	if s.agentScopeRefused(cl, m) {
 		return
 	}
 	// The keys go to the pane the message names: that is the row the
 	// dashboard's footer, preview and paste frame describe. An empty
-	// target is the pane the active window has focus. A target that
-	// names a float takes the keys instead: the client is typing into
-	// its own floating command.
+	// target is the pane the active window has focus, or, for an agent,
+	// the one pane its role reaches. A target that names a float takes
+	// the keys instead: the client is typing into its own floating
+	// command. An agent never takes that branch: a float id is the
+	// caller's, so another client can open one under the agent's pane
+	// id, and the lookup would route the agent's own keys into it.
 	s.mu.Lock()
 	id := m.Target
 	if id == "" {
 		id = s.st.ActiveWindow().Focus
+		if cl.role == wire.RoleAgent {
+			id = cl.pane
+		}
 	}
-	f := s.floats[id]
+	var f *floatProc
+	if cl.role != wire.RoleAgent {
+		f = s.floats[id]
+	}
 	pc := s.panes[id]
 	s.mu.Unlock()
 	if f != nil {
@@ -151,8 +167,9 @@ func (s *server) serveKeys(cl *client, m wire.Msg) {
 		return
 	}
 	// A synced window takes the keys in every live pane of it; the
-	// off path keeps writing to the one named pane.
-	_ = s.sendKeys(id, m.Keys)
+	// off path keeps writing to the one named pane. An agent never
+	// takes the synced fan-out: its keys stay in its own pane.
+	_ = s.sendKeysFor(cl, id, m.Keys)
 }
 
 // serveResize applies one resize frame: a float, a shelved pane, a claimed
@@ -160,8 +177,9 @@ func (s *server) serveKeys(cl *client, m wire.Msg) {
 func (s *server) serveResize(cl *client, m wire.Msg) {
 	// A viewer sizes no pty at all: not the session, not a pane, not
 	// a shelved pane and not a float. A named target is a claim, an
-	// empty one is the client's own screen.
-	if cl.role == wire.RoleViewer {
+	// empty one is the client's own screen. An agent is a viewer here
+	// too: it never sizes anything.
+	if subscribes(cl.role) {
 		if m.Target != "" {
 			s.refuseViewer(cl, m, refuseViewerSize)
 		} else {
@@ -191,7 +209,7 @@ func (s *server) serveResize(cl *client, m wire.Msg) {
 	// A bare resize is the client's own screen, which is how a sizing
 	// client sets the session's size. A viewer is refused it, so its
 	// screen never moves the session.
-	if cl.role == wire.RoleViewer {
+	if subscribes(cl.role) {
 		s.refuseViewer(cl, m, refuseViewerScreen)
 		return
 	}
@@ -206,12 +224,14 @@ func (s *server) serveResize(cl *client, m wire.Msg) {
 }
 
 func (s *server) attach(cl *client, m wire.Msg) {
-	viewer := m.Role == wire.RoleViewer
+	viewer := subscribes(m.Role)
 	s.mu.Lock()
 	// The role is fixed for the conn's life, and the input flag is only read
-	// for a viewer: a sizing client always has input.
-	cl.role = m.Role
-	cl.input = !viewer || m.Input
+	// for a subscription: a sizing client always has input. Installing it here
+	// too, so a re-attach of the same role is idempotent, and revoking the
+	// subscriptions the role cannot reach: a pane the client subscribed to
+	// before its attach must not keep streaming under the new scope.
+	closing := s.installRoleLocked(cl, m)
 	if !viewer && m.Cols > 20 && m.Rows > 5 {
 		cl.cols, cl.rows = m.Cols, m.Rows
 	}
@@ -224,6 +244,9 @@ func (s *server) attach(cl *client, m wire.Msg) {
 	// claims otherwise. A viewer never wins the role.
 	s.setSizerLocked(cl)
 	s.mu.Unlock()
+	for _, c := range closing {
+		_ = c.Close()
+	}
 	s.pushSizer()
 	// A client that overflows later resyncs from a picture instead of a
 	// backlog: one snapshot, then one screen per pane.
@@ -240,11 +263,16 @@ func (s *server) attach(cl *client, m wire.Msg) {
 	if viewer {
 		// A viewer subscribes to the whole session, so its picture covers
 		// every pane in every workspace and every window, not the active
-		// window's. A quiet pane nobody is looking at still needs one.
+		// window's. A quiet pane nobody is looking at still needs one. An
+		// agent subscribes to the one pane its role names.
 		ids = s.sessionPaneIDsLocked()
+		if cl.role == wire.RoleAgent {
+			ids = []string{cl.pane}
+		}
 	}
+	scoped := s.snapshotForClient(cl, snap)
 	s.mu.Unlock()
-	cl.deliver(wire.Msg{Type: "snapshot", Snap: snap})
+	cl.deliver(wire.Msg{Type: "snapshot", Snap: scoped})
 	var changed bool
 	if viewer {
 		changed = s.subscribeScreens(cl, ids)
@@ -255,9 +283,9 @@ func (s *server) attach(cl *client, m wire.Msg) {
 		// The pane's alt or mouse mode changed since the snapshot was built.
 		// Send a fresh one so the client's pane info is not one event stale.
 		s.mu.Lock()
-		snap = s.snapshotLocked()
+		scoped = s.snapshotForClient(cl, s.snapshotLocked())
 		s.mu.Unlock()
-		cl.deliver(wire.Msg{Type: "snapshot", Snap: snap})
+		cl.deliver(wire.Msg{Type: "snapshot", Snap: scoped})
 	}
 	// History is not pushed at attach: the ring is 512 KiB per pane, and a
 	// nested client would carry it through the outer pty. The client asks for
@@ -371,13 +399,17 @@ func (s *server) resyncClient(cl *client) {
 	s.mu.Lock()
 	snap := s.snapshotLocked()
 	ids := layout.AllPanes(s.st.ActiveWindow().Root)
-	viewer := cl.role == wire.RoleViewer
+	viewer := subscribes(cl.role)
 	if viewer {
 		ids = s.sessionPaneIDsLocked()
+		if cl.role == wire.RoleAgent {
+			ids = []string{cl.pane}
+		}
 		cl.resetScreensLocked()
 	}
+	scoped := s.snapshotForClient(cl, snap)
 	s.mu.Unlock()
-	cl.deliver(wire.Msg{Type: "snapshot", Snap: snap})
+	cl.deliver(wire.Msg{Type: "snapshot", Snap: scoped})
 	if viewer {
 		s.subscribeScreens(cl, ids)
 		return
