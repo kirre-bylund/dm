@@ -130,6 +130,27 @@ func (m *model) layoutOf() layout {
 	return l
 }
 
+// newerTop is the body row the "new messages" bar paints on, or -1 when the bar
+// has nothing to say. The bar is an overlay, not a piece of the layout: it sits
+// on the body's last row, over whatever the window put there, so it costs the
+// conversation no row and appears without moving anything.
+//
+// It speaks only while rows have arrived below a window the operator left above
+// the tail. A frame with the tail in view has nothing below it, and a window
+// above the tail with nothing new behind it has nothing to report.
+func (m *model) newerTop(l layout) int {
+	if m.blockOpen() {
+		return -1
+	}
+	if l.bodyRows <= 0 || l.bodyTop+l.bodyRows > m.rows {
+		return -1
+	}
+	if m.offset <= 0 || m.newerCount() <= 0 {
+		return -1
+	}
+	return l.bodyTop + l.bodyRows - 1
+}
+
 // frame is the whole frame's rows, top to bottom.
 func (m *model) frame() []rowRun {
 	if m.cols <= 0 || m.rows <= 0 {
@@ -172,6 +193,49 @@ func (m *model) frame() []rowRun {
 	if l.footer >= 0 {
 		rows[l.footer] = rowRun{segs: m.footerRow(l), caret: -1}
 	}
+	// The "new messages" bar is painted last, over the body's last row, so it is
+	// an overlay on the page rather than a row taken from it.
+	if y := m.newerTop(l); y >= 0 {
+		rows[y] = rowRun{segs: m.newerSegs(l), caret: -1}
+	}
+	return rows
+}
+
+// newerText is the bar's words: an arrow, the fact, and the key that reaches
+// the rows it names. The whole bar is one string so its width is measured once.
+const newerText = " ↓ New messages · Ctrl+End  now "
+
+// newerBare is the bar for a row too narrow for the key. It is the shortest
+// shape that still says what it is.
+const newerBare = " ↓ New messages "
+
+// newerSegs is the "new messages" bar: rows arrived below the window while the
+// operator was reading above them, and this bar says so and says how to reach
+// them. It is pushed to the right edge of the body's last row, so a message the
+// operator is reading stays readable for all of it but the last few cells.
+//
+// It is an overlay, so it paints over whatever the window put on the row rather
+// than taking a row of its own. The ground is the raised one, so it reads as a
+// thing on top of the page and not as a part of it.
+func (m *model) newerSegs(l layout) []segment.Seg {
+	text := newerText
+	if cells.Cells(text) > l.width {
+		text = newerBare
+	}
+	if l.width <= 0 || cells.Cells(text) > l.width {
+		return nil
+	}
+	bg := th.Palette.RailFocusBG
+	// The bar is painted on the whole row, margins included, so the raised
+	// ground reads as a band across the pane and not as a patch in the middle of
+	// a page. That is also what keeps the row exactly cols cells wide.
+	lead := m.cols - cells.Cells(text)
+	rows := []segment.Seg{{Text: strings.Repeat(" ", max(lead, 0)), BG: bg}}
+	// The arrow is the accent, the tone the queued strip uses for what waits,
+	// and the fact after it carries the theme's own text ink.
+	mark, rest, _ := strings.Cut(text, "New messages")
+	rows = append(rows, segment.Seg{Text: mark, FG: th.Palette.BarAccent, BG: bg, Bold: true})
+	rows = append(rows, segment.Seg{Text: "New messages" + rest, FG: th.Palette.RailHeader, BG: bg})
 	return rows
 }
 
@@ -194,7 +258,11 @@ func (m *model) body(l layout) [][]segment.Seg {
 	default:
 		rows = append([][]segment.Seg{}, m.transcript(l.width)...)
 		rows = append(rows, m.liveRows(l.width)...)
-		rows = window(rows, l.bodyRows, l.width, &m.offset)
+		// The window is placed from its anchor here, from the rows just built, so
+		// a rewrap, a new record or a streamed tick that moved them cannot slide
+		// the page under the operator's eye.
+		m.settleWindow(len(rows), l.bodyRows)
+		rows, m.offset = window(rows, l.bodyRows, l.width, m.offset)
 	}
 	return m.withMargins(l, rows)
 }
@@ -218,33 +286,32 @@ func (m *model) withMargins(l layout, rows [][]segment.Seg) [][]segment.Seg {
 // window clips the rows to the body, following the tail unless the operator
 // scrolled up. A short conversation sits at the bottom, against the prompt, the
 // way a conversation grows upward from where it is typed.
-func window(rows [][]segment.Seg, height, width int, offset *int) [][]segment.Seg {
+//
+// offset is how many rows the window keeps below itself. It comes back clamped
+// to the rows there are, so the caller stores what was painted and the footer,
+// the wheel and the paint cannot disagree about where the window is.
+func window(rows [][]segment.Seg, height, width, offset int) ([][]segment.Seg, int) {
 	ground := segment.Seg{
 		Text: strings.Repeat(" ", max(width, 0)),
 		FG:   th.Palette.RailBG,
 		BG:   th.Palette.RailBG,
 	}
-	if *offset < 0 {
-		*offset = 0
-	}
+	offset = max(offset, 0)
 	if len(rows) <= height {
-		*offset = 0
 		out := make([][]segment.Seg, 0, height)
 		for i := 0; i < height-len(rows); i++ {
 			out = append(out, []segment.Seg{ground})
 		}
-		return append(out, rows...)
+		return append(out, rows...), 0
 	}
-	if maxOffset := len(rows) - height; *offset > maxOffset {
-		*offset = maxOffset
-	}
-	end := len(rows) - *offset
+	offset = min(offset, len(rows)-height)
+	end := len(rows) - offset
 	start := max(0, end-height)
 	out := append([][]segment.Seg{}, rows[start:end]...)
 	for len(out) < height {
 		out = append(out, []segment.Seg{ground})
 	}
-	return out
+	return out, offset
 }
 
 // panelRows is a transient view over the body: the title, then the lines,
@@ -260,7 +327,8 @@ func (m *model) panelRows(l layout) [][]segment.Seg {
 			}})
 		}
 	}
-	return window(rows, l.bodyRows, l.width, &m.panelScroll)
+	rows, m.panelScroll = window(rows, l.bodyRows, l.width, m.panelScroll)
+	return rows
 }
 
 // The picker's shape: the list sets its names in from the content margin, the
@@ -305,7 +373,9 @@ func (m *model) pickerBody(l layout) [][]segment.Seg {
 	if above := l.bodyRows - len(block); above > 0 {
 		conv := append([][]segment.Seg{}, m.transcript(l.width)...)
 		conv = append(conv, m.liveRows(l.width)...)
-		return append(window(conv, above, l.width, &m.offset), block...)
+		var rowsAbove [][]segment.Seg
+		rowsAbove, m.offset = window(conv, above, l.width, m.offset)
+		return append(rowsAbove, block...)
 	}
 	return block
 }
@@ -578,7 +648,8 @@ func (m *model) previewRows(width, budget int) [][]segment.Seg {
 			BG:   th.Palette.RailBG,
 		}}}
 	}
-	return window(rows, budget, width, new(int))
+	rows, _ = window(rows, budget, width, 0)
+	return rows
 }
 
 // previewBytes bounds the tail a preview reads. A long session is tens of

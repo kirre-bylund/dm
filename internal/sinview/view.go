@@ -228,7 +228,26 @@ type model struct {
 
 	// offset is how many transcript rows the operator scrolled up from the
 	// tail. Zero follows the tail, which is where a conversation lives.
+	//
+	// held and anchor are the same place said the other way: anchor is the row
+	// the window starts on while the operator is reading above the tail. A
+	// conversation grows at its tail, so a window placed by its distance from
+	// the tail slides one row down for every row that arrives, and the page
+	// moves under the operator's eye while they read it. The anchor does not
+	// move, so the rows that arrive are the ones the overlay below is for.
+	//
+	// seen is the row count the conversation had when the window was last at
+	// the tail. Whatever the count is now is what arrived while the operator
+	// read above it, which is the only thing a bar that reads "new messages"
+	// may say.
+	//
+	// built is the row count the last painted body held. It is read from the
+	// rows the paint already built, so the bar costs no second pass over them.
 	offset int
+	held   bool
+	anchor int
+	seen   int
+	built  int
 
 	// showThink puts the model's reasoning in the transcript. Off by default:
 	// the answer is the product, the thinking is the working.
@@ -591,9 +610,9 @@ func (m *model) key(k tui.Key) []tui.Cmd {
 	case "pgdown":
 		m.scrollBy(-max(1, m.bodyRows()/2))
 	case "home":
-		m.offset = m.maxOffset()
-	case "end":
-		m.offset = 0
+		m.scrollBy(m.maxOffset())
+	case "end", "ctrl+end":
+		m.scrollBy(-m.maxOffset())
 	case "ctrl+g":
 		return m.edit()
 	case "ctrl+v":
@@ -724,10 +743,76 @@ func (m *model) mouse(ev tui.Mouse) {
 }
 
 // scrollBy moves the transcript up by n rows. A negative n walks back toward
-// the tail, and either end clamps: offset is the tail or a real row above it,
-// never a number past the head, because the footer reports it.
+// the tail, and either end clamps: the window is the tail or a real row above
+// it, never a number past the head, because the footer reports it.
 func (m *model) scrollBy(n int) {
+	was := m.offset
 	m.offset = min(max(0, m.offset+n), m.maxOffset())
+	// The rows are counted once per key, never per frame: a key is a gesture the
+	// operator made, and the paint settles from the rows it builds itself.
+	rows := m.rowCount()
+	top := max(rows-m.bodyRows(), 0)
+	switch {
+	case m.offset == 0:
+		m.held = false
+		m.seen = rows
+	case was == 0:
+		// Leaving the tail: the rows there now are the ones the operator has
+		// seen, and anything that arrives after this is news.
+		m.seen = rows
+	}
+	if m.offset > 0 {
+		m.anchor = top - m.offset
+		m.held = true
+	}
+}
+
+// rowCount is how many transcript rows the body scrolls over, measured the way
+// the paint measures them. The transcript rows come from the frame's cache, so
+// the cost is the live tail's, which is one build. A key path calls this once;
+// the paint settles from the rows it built and calls it not at all.
+func (m *model) rowCount() int {
+	l := m.layoutOf()
+	return len(m.transcript(l.width)) + len(m.liveRows(l.width))
+}
+
+// settleWindow keeps the window on the row the operator was reading while the
+// conversation grows past it. A held window is placed by anchor, so the rows
+// that arrive land below it and cannot slide the page; placing it by its
+// distance from the tail would move it one row per row the turn writes.
+//
+// rows is the row count the frame just built and height is the rows it has, so
+// the caller that already holds both does not count them again. The paint calls
+// this from the rows it built, so a rewrap or a record written by something else
+// moves the window with no key and no tick, and the reading position survives
+// both.
+func (m *model) settleWindow(rows, height int) {
+	m.built = rows
+	if !m.held {
+		return
+	}
+	top := max(rows-height, 0)
+	m.offset = top - min(m.anchor, top)
+	if m.offset <= 0 {
+		m.held = false
+		m.seen = rows
+	}
+}
+
+// newerCount is how many rows sit below the window that the operator has not
+// seen: the rows the conversation has grown by since they were last at the
+// tail. A window at the tail has nothing below it, so the bar has nothing to
+// say, and a window above the tail with no arrival behind it has nothing new to
+// name either.
+//
+// It reads the count the last body built, never the conversation: the bar is
+// painted from the same frame as the rows it describes, and a second pass over
+// them would be work the operator cannot see.
+func (m *model) newerCount() int {
+	if !m.held && m.offset == 0 {
+		return 0
+	}
+	return max(m.built-m.seen, 0)
 }
 
 // panelBeyond is how many panel rows sit above the viewport: the whole panel,
@@ -754,8 +839,7 @@ func (m *model) maxOffset() int {
 	if m.panel != nil {
 		return m.panelBeyond(l)
 	}
-	rows := len(m.transcript(l.width)) + len(m.liveRows(l.width))
-	return max(0, rows-l.bodyRows)
+	return max(0, m.rowCount()-l.bodyRows)
 }
 
 // enter sends the line, or runs the command it names. The trim takes the
@@ -997,8 +1081,12 @@ func (m *model) applyTurn(done turnDone) {
 	// from the loop. A cut-short turn kept its lines, and this is what makes
 	// them visible and restorable again.
 	m.syncQueued()
-	// A turn writes to the tail; the operator sees what they just did.
-	m.offset = 0
+	// A turn writes to the tail, and a window with the tail in view follows it,
+	// so the operator sees what they just did. A window held above the tail stays
+	// where it is: the rows that turn wrote land below it, and the bar says so.
+	if !m.held {
+		m.offset = 0
+	}
 }
 
 // applyLocal takes the loop's answer to a local command. The transcript draws
@@ -1017,7 +1105,11 @@ func (m *model) applyLocal(done localDone) {
 	case done.err != nil:
 		m.notice, m.noticeErr = "! "+done.err.Error(), true
 	}
-	m.offset = 0
+	// The rows the command wrote land at the tail. A window held above them stays
+	// where the operator left it, and the bar names what is below it.
+	if !m.held {
+		m.offset = 0
+	}
 }
 
 // announceReady reports sin idle, once, after the first frame is painted. It is
@@ -1446,6 +1538,14 @@ func (m *model) commandPickerOpen() bool {
 	return !m.resumeOpen && !m.modelOpen && m.pickerOpen()
 }
 
+// blockOpen reports whether something other than the conversation owns the
+// body: a panel, a session picker, the model list, or the command picker. The
+// transcript's window is held only while none of them is open, because each
+// measures its own scroll against the block it paints.
+func (m *model) blockOpen() bool {
+	return m.panel != nil || m.resumeOpen || m.modelOpen || m.pickerOpen()
+}
+
 // pickerQuery is the line after the slash, which is what the filter ranks.
 func (m *model) pickerQuery() string {
 	return strings.TrimPrefix(string(m.prompt), "/")
@@ -1547,6 +1647,7 @@ var keySections = []struct {
 		{"ctrl+u", "clear the line"},
 		{"pgup / pgdown", "scroll the conversation half a screen"},
 		{"home / end", "jump to the top / tail"},
+		{"ctrl+end", "jump to the tail without losing your place first"},
 		{"ctrl+g", "edit the line in $EDITOR"},
 		{"ctrl+v", "attach a clipboard image"},
 		{"ctrl+x", "drop the attachments"},
@@ -1639,7 +1740,9 @@ func (m *model) switchSession(id string) {
 	m.sessionOpened(next)
 	m.session = id
 	m.histIdx, m.recalling, m.draft, m.draftPos = 0, false, "", 0
-	m.offset = 0
+	// A held window belongs to the log it was read from, so a switch lets it go,
+	// and the new log's rows are all unseen until the operator scrolls.
+	m.offset, m.held, m.anchor, m.seen = 0, false, 0, 0
 	m.live, m.think = "", ""
 	m.panel = nil
 	m.prompt, m.caret = nil, 0
